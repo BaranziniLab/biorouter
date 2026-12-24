@@ -60,8 +60,8 @@ pub(super) struct Pace {
     pub(super) jitter: (f64, f64),
     /// A dropped link is dialled at once, but not sooner than this after its last dial.
     pub(super) after_own_dial: Duration,
-    /// A link up for less than this keeps the gap it had: one that keeps breaking would fill the
-    /// workspace's places for this account.
+    /// A link up for less than this makes the next gap longer: one that keeps breaking would fill
+    /// the workspace's places for this account.
     pub(super) steady_after: Duration,
     /// Dials at once, for how long one counts among them, and the most `ssh` at any moment.
     pub(super) places: usize,
@@ -530,6 +530,9 @@ struct Link {
     look_again: bool,
     /// Failed dials and short lives in a row.
     failures: u32,
+    /// The short lives alone, since it was last up for longer. A dial that never got through
+    /// took none of the workspace's places, so only these make the gap after a drop longer.
+    short_lives: u32,
     last_dial: Option<Duration>,
     /// Another service is dialling the same login, or its server is to be left alone.
     not_before: Duration,
@@ -1485,6 +1488,7 @@ impl Link {
             route: None,
             look_again: false,
             failures: 0,
+            short_lives: 0,
             last_dial: None,
             not_before: Duration::ZERO,
             by: By::Start,
@@ -1620,6 +1624,7 @@ impl State {
             if !link.wanted {
                 // Its own waits go with it; what a server said about a login does not.
                 link.failures = 0;
+                link.short_lives = 0;
                 if matches!(link.stage, Stage::Trying(_)) {
                     self.cancel(&id);
                 }
@@ -2096,8 +2101,9 @@ impl State {
                 link.check = None;
                 link.not_before = Duration::ZERO;
                 if by_person {
-                    link.failures = 0;
+                    link.short_lives = 0;
                 }
+                link.failures = link.short_lives;
                 record.fact = Fact::Worked {
                     id: id.into(),
                     logins: link.logins(),
@@ -2170,8 +2176,9 @@ impl State {
         link.not_before = Duration::ZERO;
         let rested = link.last_dial.map_or(now, |at| at + pace.after_own_dial);
         let short = now.saturating_sub(since) < pace.steady_after;
-        let before = if short { link.failures } else { 0 };
-        link.failures = before + u32::from(short);
+        let before = if short { link.short_lives } else { 0 };
+        link.short_lives = before + u32::from(short);
+        link.failures = link.short_lives;
         if before == 0 && rested <= now {
             return;
         }

@@ -852,6 +852,34 @@ async fn a_short_life_keeps_the_gap() {
     assert_eq!(bench.state_of("a"), LinkState::Connected);
 }
 
+/// A dial that never got through took none of the workspace's places, so a long outage says
+/// nothing about how soon a link that came back and broke may be dialled again.
+#[tokio::test(start_paused = true)]
+async fn an_outage_does_not_lengthen_the_gap_after_a_short_life() {
+    for does in [Host::Dead, Host::Closes] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        bench.world.set("lab", does);
+        minutes(3 * 60).await;
+        bench.world.set("lab", Host::Works);
+        minutes(40).await;
+        assert_eq!(bench.state_of("a"), LinkState::Connected, "{does:?}");
+        // Up for a while, away for hours again, and back.
+        bench.world.set("lab", does);
+        bench.keeper.dropped("a");
+        minutes(3 * 60).await;
+        bench.world.set("lab", Host::Works);
+        let before = bench.world.count();
+        bench.world.until(|dials| dials.len() > before).await;
+        tokio::time::sleep(5 * SECOND).await;
+        assert_eq!(bench.state_of("a"), LinkState::Connected, "{does:?}");
+
+        bench.keeper.dropped("a");
+        assert_eq!(bench.state_of("a"), LinkState::Reconnecting, "{does:?}");
+        tokio::time::sleep(25 * SECOND).await;
+        assert_eq!(bench.state_of("a"), LinkState::Connected, "{does:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_the_person_does_ends_a_dial_and_its_result() {
     let bench = Bench::new(&[("a", &["me@lab"])]);
