@@ -274,7 +274,13 @@ def _sign_in_needed(record):
         checks.add("not banned", bans is not None and bans[1] == 0, bans, "0 bans, with fail2ban running")
     cut = record["server"]["penalties"]
     checks.add("source not penalised", cut["dropped"] == 0 and cut["active"] == 0, cut, "no penalty in force")
-    all_wait(checks, record)
+    over = record["marks"].get("handed_over")
+    all_wait(checks, record, over)
+    for one in record["connections"]:
+        # Of two services one keeps the connections. In the other a wanted one reads off (DESIGN.md 2.8).
+        state = last_state(record, one["id"])
+        checks.add(f"{one['name']} says so to the end", over and (state == "off" or waits_for_person(state)),
+                   state, "needs_you, or off in the service that no longer keeps it")
     never_asked(checks, record)
     checks.add("the service was restarted and doubled", record["restarts"] >= 2 and record["second_service"],
                [record["restarts"], record["second_service"]], "2 restarts, 1 second service")

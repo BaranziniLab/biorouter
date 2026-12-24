@@ -398,6 +398,7 @@ def sign_in_needed(ctx):
             for one in ctx.ids() * 2:
                 ctx.service.connect(one)
         if minute == 10:
+            ctx.mark("handed_over")  # the second service keeps the connections from here on
             ctx.restart_service()
     ctx.finish(prove=False)
 

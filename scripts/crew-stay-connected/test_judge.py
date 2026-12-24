@@ -94,7 +94,8 @@ def good_disconnected():
 
 
 def good_sign_in():
-    record = waiting(base("sign-in-needed", 2, fault=T + 10), T + 14)
+    record = waiting(base("sign-in-needed", 2, fault=T + 10, handed_over=T + 670), T + 14)
+    waiting(record, T + 672, "off")
     record["server"]["logins"] += [refusal(T + 13), refusal(T + 1300)]
     record.update(restarts=3, second_service=True)
     return record
@@ -249,6 +250,9 @@ SPOILED = {
         (lambda r: r["dials"].pop(), "came back by itself"),
         (lambda r: r["events_sent"].clear(), "events sent")],
     "sign-in-needed": [
+        (lambda r: r["states"]["a"].insert(-1, [T + 600, "reconnecting"]), "waits for the person"),
+        (lambda r: r["marks"].pop("handed_over"), "says so to the end"),
+        (more(["states", "b"], [T + 700, "reconnecting"]), "says so to the end"),
         (more(["server", "logins"], refusal(T + 60)), "first 20 minutes"),
         (more(["server", "logins"], refusal(T + 2600)), "in all"),
         (lambda r: r["server"].update(logins=[taken(T - 5)]), "first 20 minutes"),
