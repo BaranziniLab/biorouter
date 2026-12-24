@@ -113,9 +113,9 @@
 
       <h2 id="jupyter">Use Biorouter inside JupyterLab</h2>
       <p>The Jupyter AI persona lets you type <code>@Biorouter</code> in Jupyter AI's chat panel and talk to your own configured Biorouter agent, with the same model, extensions, skills, workflows, knowledge bases and permissions as in the desktop app.</p>
-      <p>Each turn runs <code>biorouter acp</code> over standard input and output. Jupyter AI draws the chat, shows tool calls and permission prompts, handles cancellation and passes its own notebook tools into the session; everything else stays with Biorouter. The package lives in the <a href="https://github.com/BaranziniLab/biorouter/tree/main/integrations/jupyter-ai">integrations/jupyter-ai folder of the Biorouter repository</a>, and it needs:</p>
+      <p>Each turn runs <code>biorouter acp</code> over standard input and output. Jupyter AI draws the chat, shows tool calls and permission prompts, handles cancellation and passes its own notebook tools into the session; everything else stays with Biorouter. A message you send during a reply waits for its turn. The package lives in the <a href="https://github.com/BaranziniLab/biorouter/tree/main/integrations/jupyter-ai">integrations/jupyter-ai folder of the Biorouter repository</a>, and it needs:</p>
       <ul>
-        <li>Python 3.9 to 3.12, with JupyterLab 4.5.9 and Jupyter AI 3.0.1 in the same environment.</li>
+        <li>Python 3.10 to 3.12, with JupyterLab 4.5.9 and Jupyter AI 3.0.1 in the same environment.</li>
         <li>The <code>biorouter</code> command on your PATH, or <code>BIOROUTER_EXECUTABLE</code> set to its full path.</li>
         <li>A provider and model already configured in Biorouter.</li>
       </ul>
@@ -123,10 +123,11 @@
 <pre><code>uv venv ~/biorouter-jupyter/.venv --python 3.12
 uv pip install --python ~/biorouter-jupyter/.venv/bin/python \
   "jupyterlab==4.5.9" "jupyter-ai==3.0.1" \
-  "jupyter-ai-acp-client&gt;=0.1.5,&lt;0.2.0" \
+  "jupyter-ai-acp-client==0.1.5" \
   "jupyter-ai-persona-manager&gt;=0.0.11,&lt;0.1.0" \
   -e integrations/jupyter-ai
 ~/biorouter-jupyter/.venv/bin/jupyter-lab</code></pre>
+      <p>To give the persona only some of your extensions, set <code>c.BioRouterSettings.only_extensions</code> in <code>jupyter_server_config.py</code>. JupyterLab saves approval cards in full in the <code>.chat</code> file, so protect that file like the data you used.</p>
       <p>If <code>@Biorouter</code> does not appear in the mention menu, the package is probably in a different Python environment from JupyterLab; install it there and restart JupyterLab.</p>
 
       <h3 id="jupyterhub">On a JupyterHub</h3>

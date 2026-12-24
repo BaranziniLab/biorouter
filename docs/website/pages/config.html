@@ -39,7 +39,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><strong>Chats</strong></td><td><code>~/.local/share/biorouter/sessions/sessions.db</code>. Only your account can open the <code>sessions</code> folder. Biorouter will not open your chats when that folder or a database file in it is a link or belongs to another account. To keep chats somewhere else, set <code class="code-token">BIOROUTER_PATH_ROOT</code>, which moves all of Biorouter's folders, instead of linking the folder.</td></tr>
     <tr><td><strong>Speech models</strong></td><td><code>~/.local/share/biorouter/dictation/models/&lt;id&gt;/</code>. On Windows they sit in <code>%LOCALAPPDATA%\UCSF\biorouter\data\dictation\models\</code>, beside the cache, so they never roam.</td></tr>
     <tr><td><strong>Schedules</strong></td><td><code>~/.local/share/biorouter/schedule.json</code>, with a copy of each scheduled workflow in <code>scheduled_workflows/</code> beside it</td></tr>
-    <tr><td><strong>Logs</strong></td><td><code>~/.local/state/biorouter/logs/</code>, with the request logs; see <a href="#providers-request-log">Request logs</a>.</td></tr>
+    <tr><td><strong>Logs</strong></td><td><code>~/.local/state/biorouter/logs/</code>, with the request logs; see <a href="#providers-request-log">Request logs</a>. By default they hold no messages, replies, or tool input and output. On macOS and Linux only your account can open the folder, and Biorouter refuses an agent's tool call that names it.</td></tr>
   </tbody>
 </table></div>
 <p>Speech models are installed from <strong>Models&nbsp;→&nbsp;Speech models</strong> or with <code>biorouter dictation install</code>, and the Models page shows the model folder. Managed policy can turn dictation off or narrow it with its <code>dictation</code> block. An administrator's policy file sits outside your profile; see <a href="#vaulting-managed-policy">Managed policy</a>. <code class="code-token">BIOROUTER_PATH_ROOT</code> moves everything above under one folder, in <code>config/</code>, <code>data/</code> and <code>state/</code>.</p>
@@ -131,7 +131,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
 <ul>
   <li><code>0</code> lets the event go on. The hook can print JSON to say more; see the table below. On <code>SessionStart</code> and <code>UserPromptSubmit</code>, plain text it prints is given to the model.</li>
   <li><code>2</code> blocks. What the hook wrote to standard error is the reason.</li>
-  <li>Any other code, a crash or a timeout is logged and ignored. A broken hook never stops the agent.</li>
+  <li>Any other code, a crash or a timeout is logged and ignored. A broken hook never stops the agent. To see its error, run its command by hand.</li>
 </ul>
 <div class="doc-table-scroll"><table class="doc-options">
   <thead><tr><th>JSON field</th><th>What it does</th></tr></thead>
@@ -166,7 +166,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
   <li>A managed policy that requires approval for the tool.</li>
   <li>Reading, saving or deleting a global memory.</li>
   <li>Deleting a knowledge base.</li>
-  <li>In Autonomous mode only: a write or delete under a protected system folder, your home folder itself or a credential store such as <code>~/.ssh</code>; deleting a folder and everything in it when the folder holds files from before this chat; or a shell command that makes SSH trust a host key nobody checked. In the other modes these checks do not run, so they do not stop a hook's <code>allow</code>.</li>
+  <li>In Autonomous mode only: a write or delete under a protected system folder, your home folder itself or a credential store such as <code>~/.ssh</code>; deleting a folder and everything in it when the folder holds files from before this chat; deleting a file or symbolic link in a personal folder such as Desktop, Documents or Downloads; or a shell command that makes SSH trust a host key nobody checked. In the other modes these checks do not run, so they do not stop a hook's <code>allow</code>.</li>
 </ul>
 <p>Changes to a schedule and Biorouter Copilot's use of the desktop ask with cards of their own when the call runs. Those cards do not send <code>PermissionRequest</code> or <code>Notification</code>, and no hook answers them.</p>
 <p>A subagent runs your tool hooks too, and sends <code>SubagentStop</code> where a chat sends <code>Stop</code>.</p>

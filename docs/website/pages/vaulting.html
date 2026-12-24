@@ -41,7 +41,7 @@
 </table></div>
 <ul>
   <li><strong>Commands are read as the shell reads them.</strong> <code>~</code>, variables, globs and <code>cd</code> are resolved before the path is judged, so <code>cat ~/.aws/credentials</code> and <code>cd ~/.aws &amp;&amp; head cred*</code> are both refused.</li>
-  <li><strong>A match is refused whether or not the file exists.</strong> A command that only names a protected file, such as <code>echo X=1 &gt; .env</code>, is refused too.</li>
+  <li><strong>A match is refused whether or not the file exists.</strong> A command that only names a protected file, such as <code>echo X=1 &gt; .env</code>, is refused too. So is text the agent writes, a script included, that names a credential file in a hidden folder of your home, such as <code>~/.aws/credentials</code>.</li>
   <li><strong>Results are checked as well.</strong> When a credential still reaches a tool result, the guard replaces it with a marker such as <code>[REDACTED:aws-secret-access-key]</code> before any model sees it. It recognizes private key blocks, AWS keys, common provider tokens, and values under names such as <code>*_API_KEY</code> or <code>*_TOKEN</code>.</li>
 </ul>
 <p>Example files that list variable names and hold no values stay readable with no setup: <code>.env.example</code>, <code>.env.sample</code>, <code>.env.template</code>, <code>.env.dist</code>, <code>.env.tpl</code>, <code>.env.defaults</code> and <code>.env.*.example</code>. <code>.env</code>, <code>.env.local</code> and <code>.env.production</code> stay protected, and an example file that is a link to a protected file is refused.</p>
@@ -73,6 +73,8 @@
 
 <h3 id="vaulting-approval-card">The approval card</h3>
 <p>When a tool call needs your approval, the chat shows a card that asks <strong>Run</strong> followed by the tool's name, such as “Run text editor?”. It shows what the call would do: the shell command, the change to a file, a new file, or the call's arguments. A badge grades the tool by what it says about itself: <strong>Read-only</strong>, <strong>Modifies data</strong>, <strong>Destructive</strong>, or <strong>Unverified</strong> when the tool does not say. Choose <strong>Allow once</strong>, <strong>Always&nbsp;allow</strong> or <strong>Deny</strong>. A card with a warning line that says why it asks has no <strong>Always&nbsp;allow</strong>, because its answer covers that one call.</p>
+<p>After <strong>Deny</strong>, the agent is told not to do the same thing another way, and it can go on with work that does not need it. Claude Code and Codex are told only that you did not approve. If nobody answers, the call does not run, and the agent is told that nobody allowed it.</p>
+<p id="vaulting-direct-request"><strong>One plain request.</strong> In Autonomous mode, one plain-text message from the desktop message box can approve one matching action during that reply: <code>Launch Crew</code>, <code>Send "Plots are ready" to #methods on Crew my-lab</code>, or <code>Install biorouter-biomcp from BAAM</code> for the first install of an eligible public extension, which starts turned off. Attachments, unclear requests, first access to a Crew workspace, and an extension's credentials, updates and enablement still ask.</p>
 <p>A Code Execution script is judged at two levels. The <code>execute_code</code> call follows your permission mode. Each tool the script calls is then judged as if the model had called it directly: it asks on the same card, under that tool's own name, and <strong>Always&nbsp;allow</strong> there is saved for that tool. <strong>Always&nbsp;allow</strong> on <code>execute_code</code> only skips the question before a script runs, so in Manual mode one script can ask more than once.</p>
 
 <h3 id="vaulting-always-asks">What asks even in Autonomous mode</h3>
@@ -86,6 +88,7 @@
 <ul>
   <li>Writing or deleting under a protected system folder, your home folder itself, or a credential store such as <code>~/.ssh</code>.</li>
   <li>Deleting a folder and everything in it, with <code>rm -r</code>, <code>Remove-Item -Recurse</code> or <code>rd /s</code>, when the folder holds files from before this chat and the chat did not create it. Temporary folders, and folders a build can recreate such as <code>node_modules</code>, <code>target</code> and <code>dist</code>, do not ask.</li>
+  <li>Deleting a file that is not empty, or a symbolic link, directly in your home folder or under Desktop, Documents, Downloads, Pictures, Movies, Music or Projects, when Biorouter recognizes the command.</li>
   <li>A shell command that makes SSH trust a server's host key nobody checked, such as <code>ssh</code>, <code>scp</code> or <code>rsync -e</code> with <code>StrictHostKeyChecking=accept-new</code> or <code>no</code>, or a known-hosts file other than the default.</li>
 </ul>
 <p>An approval never reopens a call that was already refused, whether by your own <strong>Never allow</strong>, by a managed policy or by the block on destructive commands.</p>

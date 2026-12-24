@@ -92,7 +92,7 @@
         <p>Biorouter is free and open source under the Apache 2.0 license, built by the Baranzini Lab at UCSF; see the <a href="about.html">About page</a>.</p>
 
         <h2 id="what-is-an-extension">What an MCP extension is</h2>
-        <p>An extension is a program that offers tools over MCP, an open standard, and Biorouter starts it or connects to it for you. Before Biorouter starts an extension through <code>npx</code> or <code>uvx</code>, it looks the package up in the OSV database of known malicious packages and refuses to start one that is listed.</p>
+        <p>An extension is a program that offers tools over MCP, an open standard, and Biorouter starts it or connects to it for you. Before Biorouter starts an extension through <code>npx</code>, <code>uvx</code> or <code>pipx run</code>, it looks the package up in the OSV database of known malicious packages and refuses to start one that is listed.</p>
 
         <h2 id="built-in">Extensions that ship with Biorouter</h2>
         <p>Biorouter comes with built-in extensions, so a new install can already work with files, documents, figures and knowledge bases.</p>
@@ -125,7 +125,7 @@
         <p>To install a <code>.brxt</code> file from BAAM, open Extensions, then Add or Add extension, and choose Install from file (.brxt). You can also install it in a terminal, which hides each secret as you type.</p>
 <pre><code>biorouter extension install ./my-extension.brxt
 biorouter extension configure my-extension</code></pre>
-        <p>The agent can do it for you too. When a task needs a tool you do not have, the Extension Manager finds it on BAAM and asks you to approve that exact package before anything downloads.</p>
+        <p>The agent can do it for you too. When a task needs a tool you do not have, the Extension Manager finds it on BAAM and asks you to approve that exact package before anything downloads. In Autonomous mode, <a href="docs.html#vaulting-direct-request">one plain request</a> such as <code>Install biorouter-biomcp from BAAM</code> can stand in for that approval.</p>
 
         <h2 id="custom">Add your own MCP server</h2>
         <p>Any MCP server that runs as a command on your computer (stdio) or over streamable HTTP can be added; the older SSE transport is not supported.</p>
