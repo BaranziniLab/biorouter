@@ -4502,7 +4502,8 @@ fn workspace_deleted_lines(connection: &Value) -> Vec<String> {
 /// A saved connection's last error. When the daemon types it (`last_error_code`) with a code
 /// the connect failures share, the sentence that says what to do comes first and the daemon's
 /// own text follows as its details (a wave-1 follow-up to CLI-7); otherwise the text is shown
-/// as it is.
+/// as it is. An error that is not what the connection waits for now ([`waits_for`]) is an older
+/// one, and only the wait is said.
 fn last_error_lines(connection: &Value) -> Vec<String> {
     // A login on this machine is told what a member on the server itself must fix, and nobody is
     // asked for a connect that Crew makes by itself.
@@ -4516,12 +4517,19 @@ fn last_error_lines(connection: &Value) -> Vec<String> {
             sentence
         })
     };
-    let Some(error) = str_field(connection, "last_error") else {
-        return waits_for(connection, advice)
-            .map(|sentence| vec![format!("  Last error: {sentence}")])
-            .unwrap_or_default();
+    let said = str_field(connection, "last_error_code").and_then(advice);
+    let error = str_field(connection, "last_error");
+    // Another workspace on the same login may have met the refusal, or this start of Crew never
+    // did. So the last thing this connection saw itself can be the drop it began with.
+    if let Some(waits) = waits_for(connection, advice) {
+        if error.is_none() || said.as_ref() != Some(&waits) {
+            return vec![format!("  Last error: {waits}")];
+        }
+    }
+    let Some(error) = error else {
+        return Vec::new();
     };
-    match str_field(connection, "last_error_code").and_then(advice) {
+    match said {
         Some(sentence) => vec![
             format!("  Last error: {sentence}"),
             format!("    Details: {}", safe_text(error)),
@@ -5969,9 +5977,10 @@ mod tests {
         assert!(plain(&older).contains("\n  Status: Disconnected\n"));
     }
 
-    /// What a connection waits for outlives the daemon's `last_error`, which a restart clears.
+    /// What a connection waits for outlives the daemon's `last_error`, which a restart clears, and
+    /// comes before one that says something else.
     #[test]
-    fn what_a_workspace_waits_for_is_said_without_a_last_error() {
+    fn what_a_workspace_waits_for_is_said_whatever_its_last_error_was() {
         for (state, reason, says) in [
             (
                 "needs_you",
@@ -5995,11 +6004,35 @@ mod tests {
                 shown.contains(&format!("\n  Last error: {says}")),
                 "{reason}: {shown}"
             );
-            // The daemon's own words, while it has them, are not said twice.
-            let mut told = down(state, Some(reason));
-            told["last_error"] = json!("what the daemon said");
-            assert_eq!(plain(&told).matches("Last error:").count(), 1, "{reason}");
+            // Nor does an older error hide it: the drop it began with, or another failure.
+            for code in [None, Some("crew_ssh_unreachable")] {
+                let mut dropped = down(state, Some(reason));
+                dropped["last_error"] =
+                    json!("The connection to this workspace dropped while it was idle.");
+                dropped["last_error_code"] = json!(code);
+                for shown in [
+                    plain(&dropped),
+                    plain(&json!({"connections": [dropped.clone()]})),
+                ] {
+                    assert!(
+                        shown.contains(&format!("\n  Last error: {says}")),
+                        "{reason} {code:?}: {shown}"
+                    );
+                    assert_eq!(shown.matches("Last error:").count(), 1, "{reason}");
+                    assert!(!shown.contains("while it was idle"), "{reason}: {shown}");
+                }
+            }
         }
+        // The daemon's own words about the same thing follow as its details.
+        let mut told = down("needs_you", Some("key_refused"));
+        told["last_error"] = json!("what ssh said");
+        told["last_error_code"] = json!("crew_ssh_key_refused");
+        let told = plain(&told);
+        assert!(
+            told.contains("\n  Last error: The server refused this computer's SSH key."),
+            "{told}"
+        );
+        assert!(told.contains("\n    Details: what ssh said"), "{told}");
         let deleted = plain(&down("ended", Some("deleted")));
         assert!(
             deleted.contains(&format!("\n  {WORKSPACE_DELETED}")),
