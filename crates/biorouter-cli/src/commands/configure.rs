@@ -4612,8 +4612,15 @@ mod issue_526_secret_entry_tests {
     /// Accident prevention, as `biorouter crew` does it: a key typed for an
     /// agent would pass through its model, so the command refuses in an
     /// agent's shell before it reads anything.
+    ///
+    /// The marker holds for a whole process, and the tests that reach the shared
+    /// daemon read it without the env lock and are refused while it is set. So
+    /// this test sets it only in a process of its own.
     #[tokio::test]
     async fn issue_526_an_agent_shell_is_refused_before_anything_is_read() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
         let _env = env_lock::lock_env([(AGENT_SHELL_MARKER, Some("1"))]);
         let error = handle_configure_provider_secret("issue526_probe".into())
             .await
