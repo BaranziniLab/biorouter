@@ -679,10 +679,11 @@ where
             ReaderOutcome::Listed(_) => RefreshResult::NotListed(NotListed::Failed),
             ReaderOutcome::SignedOut => RefreshResult::NotListed(NotListed::SignedOut),
             ReaderOutcome::Refused(detail) => RefreshResult::NotListed(NotListed::Refused(detail)),
-            ReaderOutcome::Failed(detail) => {
+            // The detail can be the CLI's own error output.
+            ReaderOutcome::Failed(_) => {
                 tracing::debug!(
                     kind = ?key_owned.kind,
-                    "the coding-agent CLI did not list its models: {detail}"
+                    "the coding-agent CLI did not list its models"
                 );
                 RefreshResult::NotListed(NotListed::Failed)
             }

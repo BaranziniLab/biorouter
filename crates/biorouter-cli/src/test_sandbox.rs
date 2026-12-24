@@ -97,6 +97,13 @@ static SANDBOX_ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 // Every `keyring::Entry` this binary builds uses process memory (module docs).
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+/// So that a test's own capture of the log misses none of its events, whatever other test threads do
+/// (`biorouter_mcp::test_tracing`).
+#[ctor::ctor]
+fn register_inert_tracing_dispatchers_before_main() {
+    biorouter_mcp::test_tracing::register_inert_dispatchers();
+}
+
 /// Run before `main`, because the placement is the whole point: a guard
 /// installed inside whichever test module "owns" the hazard fixes nothing
 /// whenever another test got to the singleton first.

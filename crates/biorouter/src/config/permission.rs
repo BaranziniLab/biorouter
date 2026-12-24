@@ -219,7 +219,7 @@ impl PermissionManager {
         let map = match self.read_map() {
             Ok(map) => map,
             Err(error) => {
-                tracing::warn!(%error, "Could not read tool permissions");
+                tracing::warn!(error = %error.for_log(), "Could not read tool permissions");
                 return Some(PermissionLevel::NeverAllow);
             }
         };
@@ -358,7 +358,7 @@ impl PermissionManager {
                 }
             }
         }) {
-            tracing::warn!(%error, "Could not write tool permissions");
+            tracing::warn!(error = %error.for_log(), "Could not write tool permissions");
         }
     }
 
@@ -950,5 +950,24 @@ smart_approve:
         assert!(config
             .always_allow
             .contains(&"nonprefix__tool2".to_string()));
+    }
+
+    #[test]
+    fn permissions_that_do_not_parse_stay_out_of_the_log() {
+        let (manager, _temp) = create_test_permission_manager();
+        fs::write(manager.get_config_path(), "user: zebraword\n").unwrap();
+        crate::test_tracing::unmarked(
+            &[
+                "Could not read tool permissions",
+                "Could not write tool permissions",
+            ],
+            || {
+                assert_eq!(
+                    manager.get_user_permission("developer__shell"),
+                    Some(PermissionLevel::NeverAllow)
+                );
+                manager.update_user_permission("developer__shell", PermissionLevel::AskBefore);
+            },
+        );
     }
 }

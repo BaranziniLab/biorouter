@@ -149,7 +149,11 @@ curl -sN -H "X-Secret-Key: $SECRET" -H "X-Caller-Provider: $CALLER" \
 ### Drive the run as well as watch it
 
 `POST /reply` is gated by the same rule, so a script that starts a turn in a private chat needs the
-header too — not only the one that watches it:
+header too — not only the one that watches it. Since 1.96.1 the same holds for a chat that is not
+marked private yet but whose next turn would run on a private model: a chat you started or switched
+onto one and have not used, or one with no model of its own on a machine whose default is private.
+That model's first turn is what marks the chat private, so starting it needs the same header as a
+chat that is already marked. A refusal comes before anything is written or sent:
 
 ```bash
 curl -sN -H "Content-Type: application/json" \
@@ -176,7 +180,7 @@ one of them resolves the target's tier **before** it touches the session, so a r
 | `GET /sessions/{id}/export` | The same transcript, as a download. |
 | `GET /sessions/{id}/events` | The same transcript plus a live tail (SSE). |
 | `GET /diagnostics/{id}` | The same transcript in a zip, with this session's logs. |
-| `POST /reply` | Runs an agent turn, with tools, in the named session. |
+| `POST /reply` | Runs an agent turn, with tools, in the named session. A new turn is judged by the model it would run on as well as by the chat's mark. Attaching to a turn that is already known is a read and is judged by the mark alone. The rule is asked again as the turn is streamed, as `GET /sessions/{id}/events` asks it, so the stream ends if the chat becomes one the caller cannot open. |
 | `POST /agent/continuation/recover` | Resumes a parked continuation. |
 | `POST /agent/resume` · `restart` · `stop` | Lifecycle control of the session's agent. |
 | `POST /agent/cancel` · `POST /agent/continuation/abandon` · `recover` | Stops or settles the session's running turn — **on a daemon that holds no user-action key only**, such as `biorouter serve` or a hand-run `biorouterd` ([SD-11](serve-decisions.md#sd-11--stop-works-on-a-daemon-with-no-key-steering-does-not-and-a-subagents-tab-stays-the-persons)). There they admit exactly the callers `POST /agent/stop` admits, a subagent's session excepted. `POST /interrupt` is **not** among them: it takes the proof on either kind of daemon, because injecting text into a turn already running is the one thing no other route on a keyless daemon can do. |
@@ -252,10 +256,17 @@ schedule's `last_error` says why.
   Deleting a public chat needs nothing but the secret, so this case needs no request to the
   schedule at all.
 
+The other direction is held too, since 1.96.1. A schedule that belongs to private work is not run on
+a public model unless the person decided so on the Scheduler page, after a run was refused for it: by
+pausing the schedule and resuming it there, or by saving it with **Edit** where that dialog can show
+its time. A program cannot record that decision: it takes the user-action proof, and a stated private
+model is not enough. What counts as private work, and the way out, are in
+[Which model a run uses](../workflows/scheduled-jobs.md#which-model-a-run-uses).
+
 Otherwise the run starts as it always has: a schedule that names no chat runs on the configured
-default, and one whose creating chat still records a model runs on that model. To run a refused
-schedule, the person resumes or re-saves it in the desktop app, or a program on a private model does
-the same through these routes. `POST /schedule/{id}/run_now`, and a `manage_schedule` `run_now` the
+default, and one whose creating chat still records a model runs on that model. To run a schedule
+refused for a private model, the person resumes or re-saves it in the desktop app, or a program on
+a private model does the same through these routes. `POST /schedule/{id}/run_now`, and a `manage_schedule` `run_now` the
 person allowed on its card, hold the one run they start to their own caller and record nothing on
 the schedule.
 
@@ -291,7 +302,7 @@ the caller could not open:
 
 | Route | What a caller without the header or the proof gets |
 |---|---|
-| `GET /schedule/list` | **Every** schedule, including idle and paused ones — but with `current_session_id` and `creator_session_id` omitted from any row naming a chat the caller could not open. ⚠ The one listing that REDACTS FIELDS instead of dropping rows, because a schedule is not a chat: it names chats, and an idle one names none, so a row-level rule would empty the Schedules view for every ordinary caller rather than close an association. |
+| `GET /schedule/list` | **Every** schedule, including idle and paused ones — but with `current_session_id` and `creator_session_id` omitted from any row naming a chat the caller could not open, and `last_attempt` and `last_error` (the model and chat of the last run, and how it failed) omitted when the schedule's work is private or its last run names such a chat. The two recorded decisions, `armed_with_private_reach` and `accepted_public_model`, are omitted for such a schedule too. ⚠ The one listing that REDACTS FIELDS instead of dropping rows, because a schedule is not a chat: it names chats, and an idle one names none, so a row-level rule would empty the Schedules view for every ordinary caller rather than close an association. |
 | `GET /sessions`, `GET /sessions/sidebar`, `GET /schedule/{id}/sessions` | The public chats only. A private chat is omitted, never redacted. It is not shown with its title removed. The sidebar still pages cleanly: follow `next_cursor` as returned and do not parse it: it names the last row the page returned, so it is not a position and counts nothing that was left out. |
 | Every `/knowledge/bases/{id}…` route: pages, graph, history, location, export, preview, and the writes | A private base is refused with a knowledge-base twin of the chat refusal. A base that does not exist, and a malformed id, get the same refusal. |
 | `GET /knowledge/bases`, `GET`/`POST /knowledge/active` | The public bases only. A write to the selection cannot hide, reveal or unpin a base the caller cannot see. |

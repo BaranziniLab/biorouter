@@ -643,8 +643,9 @@ impl GitRepo {
             let stale = crate::knowledge::graph::cache_path(&kb_root);
             tracing::warn!(
                 "knowledge: could not rebuild the graph cache at {} after a transaction \
-                 checkout; the next read will re-derive it: {e:#}",
-                stale.display()
+                 checkout; the next read will re-derive it: {}",
+                stale.display(),
+                crate::log_text::error_kind(&e)
             );
         }
     }

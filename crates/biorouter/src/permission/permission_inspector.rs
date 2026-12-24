@@ -87,7 +87,10 @@ impl PermissionInspector {
         // A store we cannot read is an empty store: the tier then grants nothing
         // and every call falls through to the existing prompt.
         let scoped_store = ToolPermissionStore::load().unwrap_or_else(|e| {
-            tracing::warn!("Failed to load scoped tool permissions ({e}); starting empty");
+            tracing::warn!(
+                "Failed to load scoped tool permissions ({}); starting empty",
+                crate::logging::error_kind(&e)
+            );
             ToolPermissionStore::new()
         });
 

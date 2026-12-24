@@ -1449,7 +1449,11 @@ pub async fn declared_skeleton(
     match load_plan(manager, session_id).await {
         Ok(plan) => plan.map(|plan| skeleton_of(&plan)),
         Err(e) => {
-            tracing::warn!(session_id, "orchestration plan unreadable: {e}");
+            tracing::warn!(
+                session_id,
+                "orchestration plan unreadable: {}",
+                crate::logging::error_kind(&e)
+            );
             None
         }
     }
@@ -2644,7 +2648,8 @@ pub async fn handoff_context_for(
             tracing::warn!(
                 parent_session_id,
                 phase_id,
-                "orchestration plan unreadable; spawning without hand-offs: {e}"
+                "orchestration plan unreadable; spawning without hand-offs: {}",
+                crate::logging::error_kind(&e)
             );
             return None;
         }
@@ -2869,7 +2874,11 @@ pub async fn snapshot(
     match load_plan(session_manager, parent_session_id).await {
         Ok(plan) => plan.map(|plan| snapshot_of(&plan, rows)),
         Err(e) => {
-            tracing::warn!(parent_session_id, "orchestration plan unreadable: {e}");
+            tracing::warn!(
+                parent_session_id,
+                "orchestration plan unreadable: {}",
+                crate::logging::error_kind(&e)
+            );
             None
         }
     }
@@ -2887,7 +2896,8 @@ async fn parent_classification(
         Err(e) => {
             tracing::warn!(
                 parent_session_id,
-                "parent row unreadable; withholding every child's result that is not public: {e}"
+                "parent row unreadable; withholding every child's result that is not public: {}",
+                crate::logging::error_kind(&e)
             );
             SessionClassification::Public
         }
@@ -2935,7 +2945,11 @@ pub(crate) async fn phase_agent_states(
     let rows = match session_subagents(session_manager, parent_session_id).await {
         Ok(roster) => roster.subagents,
         Err(e) => {
-            tracing::warn!(parent_session_id, "subagent roster unreadable: {e}");
+            tracing::warn!(
+                parent_session_id,
+                "subagent roster unreadable: {}",
+                crate::logging::error_kind(&e)
+            );
             Vec::new()
         }
     };

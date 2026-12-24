@@ -1,5 +1,6 @@
 import type { Message } from '../api';
 import type { ArtifactSource } from '../components/artifacts/artifactTypes';
+import { localOrigin } from '../components/artifacts/artifactFileProvenance';
 import { baseToolName, fileArtifactPathsFromToolCall } from '../components/artifacts/artifactUtils';
 
 export type ArtifactRefreshEvent = {
@@ -37,10 +38,7 @@ export function artifactRefreshEvents(
 ): ArtifactRefreshEvent[] {
   const calls = new Map<string, { name: string; args: unknown }>();
   const events = new Map<string, ArtifactRefreshEvent>();
-  const localMessages = messages.filter((message) => {
-    const origin = message.metadata?.provenance?.fromSessionId;
-    return !origin || origin === sessionId;
-  });
+  const localMessages = messages.filter((message) => localOrigin(message, sessionId));
   for (const message of localMessages) {
     for (const content of message.content) {
       if (content.type !== 'toolRequest' || content.toolCall.status !== 'success') continue;

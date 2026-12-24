@@ -173,8 +173,9 @@ fn parsed_extensions_map(raw: Mapping) -> IndexMap<String, ExtensionEntry> {
             (serde_yaml::Value::String(key), Ok(entry)) => {
                 extensions_map.insert(key, entry);
             }
-            (k, v) => {
-                warn!(key = ?k, value = ?v, "Skipping malformed extension config entry");
+            // Not the entry, whose `envs` can hold a credential, nor the error, which can quote it.
+            (k, _) => {
+                warn!(key = ?k, "Skipping malformed extension config entry");
             }
         }
     }
@@ -202,8 +203,9 @@ fn configured_extensions_map_in(
     }
     .unwrap_or_else(|err| {
         warn!(
-            "Failed to load {}: {err}. Falling back to empty object.",
-            EXTENSIONS_CONFIG_KEY
+            "Failed to load {}: {}. Falling back to empty object.",
+            EXTENSIONS_CONFIG_KEY,
+            err.for_log()
         );
         Default::default()
     });
@@ -272,12 +274,12 @@ fn persist_computer_use_migration(config: &Config) {
         EXTENSIONS_CONFIG_KEY,
         migrate_computer_use_capabilities,
     ) {
-        warn!(%error, "Could not persist Biorouter Copilot capability migration");
+        warn!(error = %error.for_log(), "Could not persist Biorouter Copilot capability migration");
         return;
     }
     if let Err(error) = config.set_param(COMPUTER_USE_MIGRATION_KEY, COMPUTER_USE_MIGRATION_VERSION)
     {
-        warn!(%error, "Could not record Biorouter Copilot capability migration");
+        warn!(error = %error.for_log(), "Could not record Biorouter Copilot capability migration");
     }
 }
 
@@ -821,7 +823,7 @@ fn extensions_for_write_in(
 
 fn save_extensions_map(extensions: IndexMap<String, ExtensionEntry>, original: &Mapping) {
     if let Err(error) = try_save_extensions_map(extensions, original) {
-        tracing::error!(%error, "Could not save the extension configuration");
+        tracing::error!(error = %error.for_log(), "Could not save the extension configuration");
     }
 }
 
@@ -1174,7 +1176,7 @@ fn save_extension_silent_in(
 
 pub fn set_extension(entry: ExtensionEntry) {
     if let Err(error) = try_set_extension(entry) {
-        tracing::error!(%error, "Could not save the extension configuration");
+        tracing::error!(error = %error.for_log(), "Could not save the extension configuration");
     }
 }
 
@@ -1276,7 +1278,7 @@ pub fn remove_extension(key: &str) {
     let (mut extensions, original) = match extensions_for_write() {
         Ok(entries) => entries,
         Err(error) => {
-            tracing::error!(%error, "Could not read the extension configuration");
+            tracing::error!(error = %error.for_log(), "Could not read the extension configuration");
             return;
         }
     };
@@ -1514,7 +1516,7 @@ pub fn set_extension_enabled(key: &str, enabled: bool) {
     let (mut extensions, original) = match extensions_for_write() {
         Ok(entries) => entries,
         Err(error) => {
-            tracing::error!(%error, "Could not read the extension configuration");
+            tracing::error!(error = %error.for_log(), "Could not read the extension configuration");
             return;
         }
     };
@@ -2150,6 +2152,15 @@ mod entry_lookup_tests {
         assert!(!entry.enabled);
 
         assert!(find_entry_by_name(&extensions, "missing").is_none());
+    }
+
+    #[test]
+    fn extensions_that_are_not_a_map_stay_out_of_the_log() {
+        let (config, _dir) = crate::test_tracing::config_of("extensions: zebraword\n");
+        crate::test_tracing::unmarked(
+            &["Failed to load extensions: a value is not of the kind it should be"],
+            || configured_extensions_map_in(&config, true),
+        );
     }
 }
 

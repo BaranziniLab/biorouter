@@ -255,7 +255,8 @@ pub(crate) fn ask(
             let (given, answered) = match &result {
                 Ok(response) => (decision(&response.outcome, &options), true),
                 Err(error) => {
-                    warn!(?error, "the client could not answer an approval request");
+                    // Its data is what the client sent back.
+                    warn!(code = ?error.code, "the client could not answer an approval request");
                     (Some(Permission::Cancel), false)
                 }
             };

@@ -838,7 +838,10 @@ fn extension_write_failure(error: ConfigError) -> (StatusCode, String) {
     match error {
         ConfigError::ReservedExtensionName(refusal) => (StatusCode::BAD_REQUEST, refusal),
         error => {
-            tracing::error!(%error, "Could not save the extension configuration");
+            tracing::error!(
+                error = error.for_log(),
+                "Could not save the extension configuration"
+            );
             (StatusCode::INTERNAL_SERVER_ERROR, String::new())
         }
     }
@@ -864,7 +867,10 @@ pub async fn remove_extension(
     )
     .await
     .map_err(|error| {
-        tracing::error!(%error, "Extension removal failed");
+        tracing::error!(
+            error = biorouter::logging::error_kind(&error),
+            "Extension removal failed"
+        );
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     Ok(Json(format!(
@@ -1380,7 +1386,7 @@ pub async fn get_provider_models(
             tracing::warn!(
                 "Provider {} failed to fetch models: {}",
                 name,
-                provider_error
+                biorouter::logging::provider_error(&provider_error)
             );
             Err(status_code)
         }
@@ -1720,7 +1726,7 @@ pub async fn recover_config() -> Result<Json<ConfigRecoveryReport>, StatusCode> 
     match run_recovery(Config::global()) {
         Ok(report) => Ok(Json(report)),
         Err(e) => {
-            tracing::error!("Config recovery failed: {}", e);
+            tracing::error!("Config recovery failed: {}", e.for_log());
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
@@ -1774,7 +1780,10 @@ pub async fn validate_config() -> Result<Json<String>, StatusCode> {
         Ok(content) => match serde_yaml::from_str::<serde_yaml::Value>(&content) {
             Ok(_) => Ok(Json("Config file is valid".to_string())),
             Err(e) => {
-                tracing::warn!("Config validation failed: {}", e);
+                tracing::warn!(
+                    "Config validation failed: {}",
+                    biorouter::logging::yaml_error(&e)
+                );
                 Err(StatusCode::UNPROCESSABLE_ENTITY)
             }
         },
@@ -1831,7 +1840,10 @@ pub async fn create_custom_provider(
     })?;
 
     if let Err(e) = biorouter::providers::refresh_custom_providers().await {
-        tracing::warn!("Failed to refresh custom providers after creation: {}", e);
+        tracing::warn!(
+            "Failed to refresh custom providers after creation: {}",
+            biorouter::logging::error_kind(&e)
+        );
     }
 
     // ⚠ The desktop reads the new id off the end of this sentence
@@ -1872,7 +1884,10 @@ pub async fn remove_custom_provider(Path(id): Path<String>) -> Result<Json<Strin
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if let Err(e) = biorouter::providers::refresh_custom_providers().await {
-        tracing::warn!("Failed to refresh custom providers after deletion: {}", e);
+        tracing::warn!(
+            "Failed to refresh custom providers after deletion: {}",
+            biorouter::logging::error_kind(&e)
+        );
     }
 
     Ok(Json(format!("Removed custom provider: {}", id)))
@@ -1939,7 +1954,10 @@ pub async fn update_custom_provider(
     })?;
 
     if let Err(e) = biorouter::providers::refresh_custom_providers().await {
-        tracing::warn!("Failed to refresh custom providers after update: {}", e);
+        tracing::warn!(
+            "Failed to refresh custom providers after update: {}",
+            biorouter::logging::error_kind(&e)
+        );
     }
 
     Ok(Json(format!("Updated custom provider: {}", id)))

@@ -698,7 +698,11 @@ async fn serve_index(
             None
         }
         Err(error) => {
-            warn!(app = %id, "the app's bundle check did not finish: {error}");
+            warn!(
+                app = %id,
+                "the app's bundle check did not finish: {}",
+                biorouter::logging::task_error(&error)
+            );
             None
         }
     };
@@ -711,9 +715,10 @@ async fn serve_index(
         if let Some(build) = check.build.as_ref().filter(|b| !b.ok && !check.remembered) {
             warn!(
                 app = %id,
-                "on-demand build failed ({}): {}",
+                "on-demand build failed ({}); the build wrote {} bytes, which the app's page \
+                 and `build_app` show",
                 check.stale_because.unwrap_or("stale"),
-                build.log
+                build.log.len()
             );
         }
         // An app that cannot run without a bundle and has none says why,
@@ -2551,6 +2556,16 @@ mod app_provider_bind {
         Failed(anyhow::Error),
     }
 
+    impl AppBindError {
+        /// What a log may say of it. The text of a failure can quote a setting or a reply.
+        pub(super) fn for_log(&self) -> String {
+            match self {
+                Self::TierFixed(refusal) => refusal.to_string(),
+                Self::Failed(e) => biorouter::logging::error_kind(e),
+            }
+        }
+    }
+
     impl std::fmt::Display for AppBindError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
@@ -2798,12 +2813,16 @@ async fn configure_main_provider(
                                 );
                                 return Err(refusal);
                             }
-                            Err(e) => warn!(app = %manifest.id, "update_provider failed: {e}"),
+                            Err(e) => {
+                                warn!(app = %manifest.id, "update_provider failed: {}", e.for_log())
+                            }
                         }
                     }
-                    Err(e) => warn!(app = %manifest.id, "create provider {provider} failed: {e}"),
+                    Err(e) => {
+                        warn!(app = %manifest.id, "create provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+                    }
                 },
-                Err(e) => warn!(app = %manifest.id, "bad model config {model}: {e}"),
+                Err(e) => warn!(app = %manifest.id, "bad model config {model}: {}", e.for_log()),
             }
         }
     }
@@ -2834,9 +2853,11 @@ async fn configure_main_provider(
                 );
                 return Err(refusal);
             }
-            Err(e) => warn!(app = %manifest.id, "fallback update_provider failed: {e}"),
+            Err(e) => warn!(app = %manifest.id, "fallback update_provider failed: {}", e.for_log()),
         },
-        Err(e) => warn!(app = %manifest.id, "fallback provider {provider} failed: {e}"),
+        Err(e) => {
+            warn!(app = %manifest.id, "fallback provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+        }
     }
     Ok(())
 }
@@ -2858,7 +2879,7 @@ async fn warn_invalid_model_routes(manifest: &Manifest, cfg: &AgentConfig) {
             .unwrap_or_default();
         if let Ok(mc) = ModelConfig::new(&model) {
             if let Err(e) = app_provider_bind::app_provider(provider, mc).await {
-                warn!(app = %manifest.id, route = %name, "model route provider \"{provider}\" is unconfigured/invalid: {e}");
+                warn!(app = %manifest.id, route = %name, "model route provider \"{provider}\" is unconfigured/invalid: {}", biorouter::logging::error_kind(&e));
             }
         }
     }
@@ -3744,7 +3765,7 @@ async fn configure_agent_for_connection(
     // `warn!` while its tools stay armed.
     if let Some(kb) = report.granted_knowledge_base.clone() {
         if let Err(e) = grant_knowledge_base(&state.knowledge_service, session_id, &kb) {
-            warn!(app = %manifest.id, kb = %kb, "grant knowledge base failed: {e}");
+            warn!(app = %manifest.id, kb = %kb, "grant knowledge base failed: {}", biorouter::logging::error_kind(&e));
             report.granted_knowledge_base = None;
             report.missing_knowledge_base = Some(kb);
         }
@@ -4068,7 +4089,7 @@ async fn configure_worker_provider(
                                 return Err(refused(refusal))
                             }
                             Err(e) => {
-                                warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {e}")
+                                warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {}", e.for_log())
                             }
                         }
                     }
@@ -4086,7 +4107,7 @@ async fn configure_worker_provider(
                     return Err(refused(refusal))
                 }
                 Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker could not inherit the app's provider: {e}")
+                    warn!(app = %manifest.id, profile = %profile_name, "worker could not inherit the app's provider: {}", e.for_log())
                 }
             }
         } else {
@@ -4116,7 +4137,7 @@ async fn configure_worker_provider(
                     return Err(refused(refusal))
                 }
                 Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker fallback update_provider failed: {e}")
+                    warn!(app = %manifest.id, profile = %profile_name, "worker fallback update_provider failed: {}", e.for_log())
                 }
             }
         }
@@ -4345,7 +4366,7 @@ async fn configure_worker_agent(
 
     if let Some(kb) = granted_kb {
         if let Err(e) = grant_knowledge_base(&state.knowledge_service, session_id, kb) {
-            warn!(app = %manifest.id, profile = %profile_name, kb = %kb, "worker grant knowledge base failed: {e}");
+            warn!(app = %manifest.id, profile = %profile_name, kb = %kb, "worker grant knowledge base failed: {}", biorouter::logging::error_kind(&e));
         }
     }
 
@@ -5385,7 +5406,10 @@ async fn apply_route_for_turn(
                     None
                 }
                 Err(e) => {
-                    warn!("route {route_name}: update_provider failed: {e}");
+                    warn!(
+                        "route {route_name}: update_provider failed: {}",
+                        e.for_log()
+                    );
                     None
                 }
             }
@@ -6631,8 +6655,9 @@ async fn handle_signal(
         // narrowing `ui_subscribe`), queue it as context for the next turn rather
         // than throwing the user's gesture away. Only an *undeclared* signal — one
         // outside the contract entirely — is refused.
-        Err(msg) if ui_bridge.signal_decl(&name).is_some() => {
-            debug!(signal = %name, "declared but unsubscribed signal queued: {msg}");
+        Err(_) if ui_bridge.signal_decl(&name).is_some() => {
+            // Not the reason, which can quote the payload it checked.
+            debug!(signal = %name, "declared signal queued for the next turn");
             signals.push(name, payload);
             SignalHandled {
                 socket_ok: true,
@@ -7967,7 +7992,7 @@ async fn handle_agent_socket_inner(
                                 {
                                     debug!(
                                         app = %manifest.id,
-                                        notice = %notice.msg,
+                                        notice_chars = notice.msg.chars().count(),
                                         "daemon notice in an app turn"
                                     );
                                     turn_notices.push(notice.msg.clone());

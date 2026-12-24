@@ -544,7 +544,7 @@ pub(crate) fn parse_foreground_timeout(raw: Option<&str>) -> Option<std::time::D
             Ok(secs) => Some(std::time::Duration::from_secs(secs)),
             Err(_) => {
                 tracing::warn!(
-                    "{FOREGROUND_TIMEOUT_ENV}={value:?} is not a whole number of seconds; \
+                    "{FOREGROUND_TIMEOUT_ENV} is not a whole number of seconds; \
                      using the {}s default",
                     FOREGROUND_TIMEOUT_DEFAULT.as_secs()
                 );
@@ -2113,5 +2113,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_time_limit_that_is_not_a_number_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["is not a whole number of seconds"], || {
+            parse_foreground_timeout(Some("zebraword"))
+        });
     }
 }

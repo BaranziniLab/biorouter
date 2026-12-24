@@ -126,8 +126,9 @@ impl ToolPermissionStore {
         // panicking and crashing the loop.
         let tool_call = match tool_request.tool_call.as_ref() {
             Ok(tool_call) => tool_call,
-            Err(e) => {
-                tracing::warn!("check_permission on malformed tool request: {e}");
+            Err(_) => {
+                // The error quotes the arguments that could not be read.
+                tracing::warn!(id = %tool_request.id, "check_permission on malformed tool request");
                 return None;
             }
         };
@@ -153,7 +154,10 @@ impl ToolPermissionStore {
         let tool_call = match tool_request.tool_call.as_ref() {
             Ok(tool_call) => tool_call,
             Err(e) => {
-                tracing::warn!("refusing to record permission for malformed tool request: {e}");
+                tracing::warn!(
+                    id = %tool_request.id,
+                    "refusing to record permission for malformed tool request"
+                );
                 anyhow::bail!("cannot record permission for a malformed tool request: {e}");
             }
         };

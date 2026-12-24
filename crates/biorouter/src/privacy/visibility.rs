@@ -3,9 +3,17 @@
 //! ```text
 //! VIS(T)     <=>  T <= C                      // a public caller sees public only
 //! READ       <=>  VIS
-//! WRITE      <=>  VIS
+//! WRITE      <=>  VIS                         // and the next turn, below
 //! BIND(P->T) <=>  WRITE && tier(P) >= T       // Gate A, evaluated on the target
 //! ```
+//!
+//! **T is the stored mark, and a write asks one thing more.** A private model
+//! raises the mark by running a turn, not by being chosen, so a conversation can
+//! be marked public while its next turn would run with private capability. A gate
+//! on a write therefore also asks [`super::next_turn::next_turn_is_public`] for a
+//! caller that can reach only public work (`refuse_unless_writable`). The
+//! predicates here stay pure functions of the mark; READ needs nothing more,
+//! because the mark is what the stored text is.
 //!
 //! **The privacy tier is the only boundary, and lineage is not one.** WRITE used
 //! to carry a second clause, `L in {self, child}`, so an agent could steer a
@@ -19,9 +27,10 @@
 //! The rule that replaced it is narrower than "anything goes" in two ways worth
 //! naming, because both are what keep the retirement safe:
 //!
-//! * READ and WRITE now coincide, so **there is no verb that can reach a
-//!   conversation the caller could not already read in full**. Widening WRITE to
-//!   VIS adds no target; it removes a read-only cell.
+//! * READ and WRITE now coincide in the matrix, so **there is no verb that can
+//!   reach a conversation the caller could not already read in full**. Widening
+//!   WRITE to VIS adds no target; it removes a read-only cell. The next-turn
+//!   question above only takes targets away.
 //! * The delegation-scoped grant is a SEPARATE mechanism and is untouched.
 //!   `McpMeta::workspace_child_scope_only` still confines an auto-injected
 //!   supervision surface's read/close/watch to direct children
@@ -46,14 +55,13 @@
 //! `session_type == Hidden` check and nothing else. A code review passes that,
 //! because the unit under review is correct and nothing calls it.
 //!
-//! They are wired now — four handlers in
-//! `crates/biorouter/src/agents/workspace_extension.rs`
-//! (`workspace_read_conversation`, `workspace_list`, `workspace_send_prompt`,
-//! `workspace_open`) and two actions of `platform__manage_schedule` in
-//! `agents/schedule_tool.rs` (`session_content`, which returned any named
-//! session's whole transcript, and `sessions`, which listed titles and working
-//! directories) — through [`refuse_unless_readable`] below, which is the one
-//! adapter both surfaces call.
+//! They are wired now, in the handlers of
+//! `crates/biorouter/src/agents/workspace_extension.rs` that read, list, open,
+//! write to, watch, change or close another conversation, and in two actions of
+//! `platform__manage_schedule` in `agents/schedule_tool.rs` (`session_content`,
+//! a named session's transcript, and `sessions`, titles and working
+//! directories). A read goes through [`refuse_unless_readable`] below, the one
+//! adapter both surfaces call; a write goes through `refuse_unless_writable`.
 //!
 //! Two assertions keep them wired, and they are not redundant:
 //! [`tests::the_matrix_has_production_callers`] holds the *placement* (the file
@@ -65,18 +73,15 @@
 //! failure this campaign has now shipped five times, and every behavioural test
 //! in the world passes while it is true.
 //!
-//! **Still unwired, deliberately, and each for a stated reason** — §7 rules all
-//! three ✗ in column C, so these are known gaps rather than decisions:
+//! **Two that return no transcript, and are gated all the same:**
 //!
-//! * `workspace_watch` — its ids are not necessarily session rows. A watched id
-//!   may be an in-process `BackgroundSubagent` handle with no row in the store
-//!   (`session_liveness`), so a store-resolved tier gate would refuse every
-//!   headless background-child watch. It returns a turn's end *reason*, not the
-//!   conversation.
-//! * `workspace_close` and `workspace_set_tools` — writes that return no content.
-//!   Both go through `refuse_unless_writable`, so they ask [`may_write`]; this
-//!   bullet records only that neither returns a transcript, so neither needs the
-//!   read adapter above.
+//! * `workspace_watch` asks [`refuse_unless_readable`] of every id it is given,
+//!   on entry and again before it answers. An id with no stored row, such as an
+//!   in-process `BackgroundSubagent` handle, is refused to a caller that can
+//!   reach only public work, like any conversation that cannot be read.
+//! * `workspace_close` and `workspace_set_tools` go through
+//!   `refuse_unless_writable`, so they ask [`may_write`] and the next-turn
+//!   question.
 
 use super::{visible_to, ProviderTier, SessionClassification};
 
@@ -100,6 +105,11 @@ pub fn may_read(c: ProviderTier, t: SessionClassification) -> bool {
 ///
 /// A private-capability caller writing into a public target is permitted and
 /// **discloses itself**: see [`requires_first_crossing_approval`].
+///
+/// ⚠ This judges the target's stored mark, which a private model's first turn
+/// raises and choosing that model does not. A gate on a write also asks
+/// [`super::next_turn::next_turn_is_public`] for a caller that can reach only
+/// public work.
 pub fn may_write(c: ProviderTier, t: SessionClassification) -> bool {
     visible_to(c, t)
 }

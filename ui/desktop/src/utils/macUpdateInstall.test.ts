@@ -81,7 +81,7 @@ describe('MacInstallCoordinator', () => {
   it('turns a Squirrel.Mac failure into a reason, and refuses to install after it', () => {
     const { coordinator, events } = setup();
     coordinator.downloaded('1.93.2');
-    coordinator.fail('Cannot update while running on a read-only volume.');
+    coordinator.fail('Cannot update while running on a read-only volume.', 'Error');
     expect(events[events.length - 1]).toEqual({
       event: 'install-failed',
       data: { version: '1.93.2', message: 'Cannot update while running on a read-only volume.' },

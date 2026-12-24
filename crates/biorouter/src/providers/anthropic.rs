@@ -176,10 +176,9 @@ impl AnthropicProvider {
             .and_then(Value::as_array)
             .filter(|dropped| !dropped.is_empty())
         {
-            let detail = serde_json::to_string(dropped).unwrap_or_default();
             tracing::debug!(
                 count = dropped.len(),
-                "Anthropic dropped replayed thinking blocks: {detail}"
+                "Anthropic dropped replayed thinking blocks"
             );
         }
     }

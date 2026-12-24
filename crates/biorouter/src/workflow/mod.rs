@@ -331,6 +331,24 @@ fn a_block_holds(c: char) -> bool {
     )
 }
 
+/// A workflow file that did not parse. The person is shown the parser's words, which can quote the
+/// file; a log gets [`crate::logging::yaml_error`] of `error`.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to parse {what}: {error}")]
+pub struct ParseError {
+    what: &'static str,
+    pub(crate) error: serde_yaml::Error,
+}
+
+impl ParseError {
+    fn workflow(error: serde_yaml::Error) -> Self {
+        Self {
+            what: "workflow",
+            error,
+        }
+    }
+}
+
 /// What a generated workflow keeps of the icon the model drew.
 ///
 /// `Ok(Some(text))` when it is SVG text the icon reader accepts, with Biorouter's own icons as
@@ -785,16 +803,16 @@ impl Workflow {
                 if let Some(nested_workflow) = yaml_value.get("workflow") {
                     supervision::refuse_misplaced_keys(nested_workflow)
                         .map_err(anyhow::Error::msg)?;
-                    serde_yaml::from_value(nested_workflow.clone())
-                        .map_err(|e| anyhow::anyhow!("Failed to parse nested workflow: {}", e))?
+                    serde_yaml::from_value(nested_workflow.clone()).map_err(|error| ParseError {
+                        what: "nested workflow",
+                        error,
+                    })?
                 } else {
                     supervision::refuse_misplaced_keys(&yaml_value).map_err(anyhow::Error::msg)?;
-                    serde_yaml::from_str(content)
-                        .map_err(|e| anyhow::anyhow!("Failed to parse workflow: {}", e))?
+                    serde_yaml::from_str(content).map_err(ParseError::workflow)?
                 }
             }
-            Err(_) => serde_yaml::from_str(content)
-                .map_err(|e| anyhow::anyhow!("Failed to parse workflow: {}", e))?,
+            Err(_) => serde_yaml::from_str(content).map_err(ParseError::workflow)?,
         };
 
         if let Some(ref retry_config) = workflow.retry {

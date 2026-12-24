@@ -272,20 +272,24 @@ call passes through:
 - `id` — the request id
 - `ok` — `true` / `false`
 - `dur_ms` — execution duration (excludes time parked on the concurrency semaphore)
-- `error` — present only on failure; the error message text
+- `error_chars` — present only on failure; how long the error message is
+- `code` — the JSON-RPC error code, when the call failed with one
+
+The text of an error is a tool result, so it stays in the chat and is not logged. The
+`id` finds the call in the chat.
 
 It captures **both** error surfaces: a hard `Err(ErrorData)` (e.g. the developer
 `text_editor` jail's `INVALID_PARAMS "… is outside the working directory"`) **and**
 an `Ok(CallToolResult)` flagged `is_error: Some(true)` (the MCP "tool ran and reported
-a failure" path, e.g. a `code_execution` script whose inner tool failed). Kept cheap:
-the error string is only materialised on the failure path; the success path logs no
-payload.
+a failure" path, e.g. a `code_execution` script whose inner tool failed). Neither path
+logs a payload.
 
 Filter the logs with `RUST_LOG=tool_result=info` (or grep `target="tool_result"`)
 to get a clean, one-line-per-call ledger of what the agent did and what failed. This
 complements the pre-existing `TOOL_EXEC_START`/`TOOL_EXEC_END` **`debug`** markers
-(timing only, no ok/error) and the raw `rmcp::service` `WARN response error …` lines
-(per-server, no tool-name/ok context).
+(timing only, no ok/error). The raw `rmcp::service` `WARN response error …` lines quote
+the error, so the default filter leaves them out (`LIBRARY_DIRECTIVES` in
+`crates/biorouter/src/logging.rs`).
 
 ## Related documentation
 

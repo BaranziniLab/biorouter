@@ -28,6 +28,14 @@ use super::Agent;
 pub(crate) const LOOP_ID_PREFIX: &str = "loop-";
 pub(crate) const SCHEDULE_ID_PREFIX: &str = "task-";
 
+/// How every list of schedules ends in a chat that is not on a private model
+/// (issue #56): the `/schedule` and `/loop` lists and the schedule tool's.
+///
+/// Fixed: no count, and added whether or not a schedule was left out, because a
+/// sentence that came and went would itself say whether there is a private one.
+const PRIVATE_SCHEDULES_NOT_LISTED: &str =
+    "Schedules that use private chats or models are not listed here.";
+
 /// Default firing cap for `/loop` jobs — the backstop that keeps a loop from
 /// running forever. Overridable with `BIOROUTER_LOOP_MAX_RUNS`. Durable
 /// `/schedule` jobs are unbounded by design. (`/schedule` is the tool for
@@ -258,7 +266,15 @@ impl Agent {
     ///   whose work is public, by `scheduler::schedule_work` — THE definition the
     ///   daemon's schedule routes answer with. An id that names no schedule is
     ///   answered as private work, as those routes answer it.
-    async fn slash_verb_reaches(&self, cap: CallCapability, job: Option<&ScheduledJob>) -> bool {
+    ///
+    /// It decides what a chat may be TOLD of a schedule too, so the two cannot
+    /// differ: which schedules a list names ([`Self::listed_schedules`]), and what
+    /// `platform__manage_schedule` says of one (`agents::schedule_tool`).
+    pub(super) async fn slash_verb_reaches(
+        &self,
+        cap: CallCapability,
+        job: Option<&ScheduledJob>,
+    ) -> bool {
         if !cap.enforced() || cap.tier().is_private() {
             return true;
         }
@@ -270,8 +286,40 @@ impl Agent {
         }
     }
 
+    /// The schedules of `jobs` a list in this chat may name: the ones its verbs
+    /// may manage. The rest are left out, not shown with fields missing, because
+    /// an id, a workflow path and the times of its runs are already about private
+    /// work. [`Self::end_schedule_list`] says so on every such list.
+    pub(super) async fn listed_schedules(
+        &self,
+        cap: CallCapability,
+        jobs: Vec<ScheduledJob>,
+    ) -> Vec<ScheduledJob> {
+        let mut listed = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            if self.slash_verb_reaches(cap, Some(&job)).await {
+                listed.push(job);
+            }
+        }
+        listed
+    }
+
+    /// A finished list as this chat is shown it: with
+    /// [`PRIVATE_SCHEDULES_NOT_LISTED`] at the end where
+    /// [`Self::listed_schedules`] leaves private work out, and as it is elsewhere.
+    pub(super) fn end_schedule_list(cap: CallCapability, list: String) -> String {
+        if cap.restricts_private_data() {
+            format!("{list}\n\n{PRIVATE_SCHEDULES_NOT_LISTED}")
+        } else {
+            list
+        }
+    }
+
     /// The schedule `id` names, as the scheduler holds it now.
-    async fn named_schedule(scheduler: &Arc<dyn SchedulerTrait>, id: &str) -> Option<ScheduledJob> {
+    pub(super) async fn named_schedule(
+        scheduler: &Arc<dyn SchedulerTrait>,
+        id: &str,
+    ) -> Option<ScheduledJob> {
         scheduler
             .list_scheduled_jobs()
             .await
@@ -342,6 +390,7 @@ impl Agent {
             // public chat's `/loop` records nothing, so deleting that chat — which
             // takes only the daemon secret — cannot turn its runs private.
             armed_with_private_reach: Self::private_reach_of_this_chat(cap),
+            accepted_public_model: None,
         };
         if let Err(e) = scheduler.add_scheduled_job(job, false).await {
             let _ = tokio::fs::remove_file(&path).await;
@@ -429,6 +478,11 @@ impl Agent {
                              `5m`, `2h`, `1d`.\nManage with `/loop` (list) and \
                              `/loop stop <id|all>`.";
 
+        // Issue #56: ONE sample of this chat's capability for the whole command —
+        // what it lists, what it may stop and what a new loop records are read off
+        // the same one.
+        let cap = CallCapability::sample(&self.provider).await;
+
         if arg.is_empty() || arg == "list" {
             let loops: Vec<ScheduledJob> = self
                 .scheduler()
@@ -438,6 +492,7 @@ impl Agent {
                 .into_iter()
                 .filter(|j| j.id.starts_with(LOOP_ID_PREFIX))
                 .collect();
+            let loops = self.listed_schedules(cap, loops).await;
             let text = if loops.is_empty() {
                 format!("No active loops.\n\n{USAGE}")
             } else {
@@ -448,12 +503,9 @@ impl Agent {
                     lines.join("\n")
                 )
             };
+            let text = Self::end_schedule_list(cap, text);
             return Ok(Some(Message::assistant().with_text(text)));
         }
-
-        // Issue #56: ONE sample of this chat's capability for the whole command —
-        // what it may stop and what a new loop records are read off the same one.
-        let cap = CallCapability::sample(&self.provider).await;
 
         if let Some(target) = arg
             .strip_prefix("stop")
@@ -519,8 +571,13 @@ impl Agent {
     ) -> Result<Option<Message>> {
         let arg = params_str.trim();
 
+        // Issue #56: ONE sample of this chat's capability for the whole command,
+        // its list included.
+        let cap = CallCapability::sample(&self.provider).await;
+
         if arg.is_empty() || arg == "list" {
             let jobs = self.scheduler().await?.list_scheduled_jobs().await;
+            let jobs = self.listed_schedules(cap, jobs).await;
             let text = if jobs.is_empty() {
                 format!("No scheduled tasks.\n\n{SCHEDULE_USAGE}")
             } else {
@@ -530,11 +587,9 @@ impl Agent {
                     lines.join("\n")
                 )
             };
+            let text = Self::end_schedule_list(cap, text);
             return Ok(Some(Message::assistant().with_text(text)));
         }
-
-        // Issue #56: ONE sample of this chat's capability for the whole command.
-        let cap = CallCapability::sample(&self.provider).await;
 
         let (verb, rest) = arg
             .split_once(char::is_whitespace)
@@ -652,6 +707,11 @@ impl Agent {
                 )
                 .await
                 {
+                    // The refusal asks the person to resume the schedule or save it again,
+                    // and that press answers a refusal the schedule holds.
+                    if let Err(error) = scheduler.record_refusal(rest, refusal).await {
+                        tracing::warn!("could not record why '{rest}' was not started: {error}");
+                    }
                     return Ok(Some(
                         Message::assistant()
                             .with_text(format!("`{rest}` was not started. {refusal}")),
@@ -660,7 +720,7 @@ impl Agent {
                 let id = rest.to_string();
                 tokio::spawn(async move {
                     if let Err(e) = scheduler.run_now_armed(&id, standing).await {
-                        tracing::error!("/schedule run '{}' failed: {}", id, e);
+                        tracing::error!("/schedule run '{id}' failed: {}", e.run_failure_for_log());
                     }
                 });
                 Ok(Some(Message::assistant().with_text(format!(
@@ -792,6 +852,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         assert!(format_job_line(&job).contains("3/100 runs"));
 
@@ -1021,6 +1082,48 @@ mod standing_tests {
         }
     }
 
+    /// The same resume of a public schedule whose chat is gone records it only where
+    /// a run needs it, on a private model. The record would make the schedule private
+    /// work, and its runs on a public model would then be refused.
+    #[tokio::test]
+    async fn a_resume_of_an_orphaned_public_schedule_leaves_it_public() {
+        for (provider, model, want) in [
+            ("openai", "gpt-4o-mini", None),
+            ("versa_azure", "gpt-5.5", Some(true)),
+        ] {
+            let chat = chat(Some(ProviderTier::Private)).await;
+            chat.agent
+                .handle_schedule_command("@daily probe the queue", &chat.session_id)
+                .await
+                .unwrap();
+            let mut orphan = only_job(&chat.scheduler).await;
+            chat.scheduler
+                .remove_scheduled_job(&orphan.id, false)
+                .await
+                .unwrap();
+            orphan.creator_session_id = Some("29990101_1".to_string());
+            orphan.armed_with_private_reach = None;
+            orphan.paused = true;
+            let id = orphan.id.clone();
+            chat.scheduler
+                .add_scheduled_job(orphan, false)
+                .await
+                .unwrap();
+            let settings = [("BIOROUTER_PROVIDER", provider), ("BIOROUTER_MODEL", model)]
+                .map(|(key, value)| (key.to_string(), value.to_string()));
+            crate::config::with_config_overrides(
+                settings.into(),
+                chat.agent
+                    .handle_schedule_command(&format!("resume {id}"), &chat.session_id),
+            )
+            .await
+            .unwrap();
+            let job = only_job(&chat.scheduler).await;
+            assert!(!job.paused, "{provider}");
+            assert_eq!(job.armed_with_private_reach, want, "{provider}");
+        }
+    }
+
     // ── Issue #56: a slash command's standing is the chat it runs in ──────────
 
     /// A chat row in `chat`'s session store: `provider` recorded on it, and
@@ -1069,6 +1172,7 @@ mod standing_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         chat.scheduler.add_scheduled_job(job, false).await.unwrap();
     }
@@ -1257,6 +1361,223 @@ mod standing_tests {
         );
         let job = only_job(&chat.scheduler).await;
         assert!(!job.currently_running && job.last_error.is_none() && job.run_count == 0);
+    }
+
+    /// A run `/schedule run` could not start leaves its reason on the schedule, as a run
+    /// that was refused does. The Scheduler page shows it there, and the person's press on
+    /// that page is taken as the answer to it.
+    #[tokio::test]
+    async fn a_schedule_run_that_was_refused_leaves_the_reason_on_the_schedule() {
+        use crate::scheduler::SCHEDULED_RUN_PRIVATE_WORK;
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, Some("openai"), true).await;
+        seed(&chat, "task-work", &creator, false).await;
+
+        let reply = say(&chat, "/schedule run task-work").await;
+        assert!(reply.contains(SCHEDULED_RUN_PRIVATE_WORK), "{reply}");
+        let refused = job(&chat, "task-work").await.unwrap();
+        assert!(!refused.currently_running && refused.last_attempt.is_none());
+        assert_eq!(
+            refused.last_error.as_deref(),
+            Some(SCHEDULED_RUN_PRIVATE_WORK)
+        );
+
+        // What the page's Save does with the person's own proof.
+        chat.scheduler
+            .accept_public_model("task-work")
+            .await
+            .unwrap();
+        let decided = job(&chat, "task-work").await.unwrap();
+        assert_eq!(decided.accepted_public_model, Some(true));
+        assert_eq!(decided.last_error, None);
+    }
+
+    /// The sentence every list ends with in a chat that is not on a private
+    /// model, spelled out here so that a reworded constant is a deliberate change.
+    const NOT_LISTED: &str = "Schedules that use private chats or models are not listed here.";
+
+    /// A chat that is not on a private model is listed exactly the schedules its
+    /// verbs may manage, and one sentence says that others are not listed. The
+    /// sentence is the same whether or not one was left out, so a list that leaves
+    /// some out equals the list without them. Listing writes nothing, and calls no
+    /// model: `TieredProvider` panics on the first call.
+    #[tokio::test]
+    async fn a_public_chats_lists_name_only_schedules_whose_work_is_public() {
+        for tier in [Some(ProviderTier::Public), None] {
+            let chat = chat(tier).await;
+            let no_loops = say(&chat, "/loop list").await;
+            let no_schedules = say(&chat, "/schedule list").await;
+            assert!(no_loops.starts_with("No active loops."), "{no_loops}");
+            assert!(
+                no_schedules.starts_with("No scheduled tasks."),
+                "{no_schedules}"
+            );
+
+            let private_creator = row(&chat, Some("br-public-probe"), true).await;
+            let bound_private = row(&chat, Some("versa_azure"), false).await;
+            for (id, creator) in [
+                ("loop-private", private_creator.as_str()),
+                ("loop-private-model", bound_private.as_str()),
+                ("loop-chat-gone", "no-such-chat"),
+                ("task-private", private_creator.as_str()),
+                ("task-private-model", bound_private.as_str()),
+                ("task-chat-gone", "no-such-chat"),
+            ] {
+                seed(&chat, id, creator, false).await;
+            }
+            let stored = || std::fs::read(chat._dir.path().join("schedule.json")).unwrap();
+            let before = stored();
+            assert_eq!(say(&chat, "/loop list").await, no_loops, "on {tier:?}");
+            assert_eq!(
+                say(&chat, "/schedule list").await,
+                no_schedules,
+                "on {tier:?}"
+            );
+            assert_eq!(stored(), before, "a list changed the stored schedules");
+            for empty in [&no_loops, &no_schedules] {
+                assert!(empty.ends_with(&format!("\n\n{NOT_LISTED}")), "{empty}");
+            }
+
+            let public_creator = row(&chat, Some("br-public-probe"), false).await;
+            seed(&chat, "loop-public", &public_creator, false).await;
+            let line = format_job_line(&job(&chat, "loop-public").await.unwrap());
+            assert_eq!(
+                say(&chat, "/loop list").await,
+                format!(
+                    "🔁 Active loops:\n{line}\n\nStop with `/loop stop <id|all>`; view runs with \
+                     `/schedule sessions <id>`.\n\n{NOT_LISTED}"
+                ),
+                "on {tier:?}"
+            );
+            assert_eq!(
+                say(&chat, "/schedule list").await,
+                format!("📅 Scheduled tasks:\n{line}\n\n{SCHEDULE_USAGE}\n\n{NOT_LISTED}"),
+                "on {tier:?}"
+            );
+        }
+    }
+
+    /// The other half: a chat on a private model is listed every schedule, with
+    /// no sentence added, as before.
+    #[tokio::test]
+    async fn a_private_chats_lists_name_every_schedule() {
+        let chat = chat(Some(ProviderTier::Private)).await;
+        assert!(!say(&chat, "/loop list").await.contains(NOT_LISTED));
+        assert!(!say(&chat, "/schedule list").await.contains(NOT_LISTED));
+        let private_creator = row(&chat, Some("versa_azure"), true).await;
+        let public_creator = row(&chat, Some("br-public-probe"), false).await;
+        seed(&chat, "loop-private", &private_creator, false).await;
+        seed(&chat, "loop-public", &public_creator, false).await;
+        seed(&chat, "loop-chat-gone", "no-such-chat", false).await;
+        let lines: Vec<String> = chat
+            .scheduler
+            .list_scheduled_jobs()
+            .await
+            .iter()
+            .map(format_job_line)
+            .collect();
+        assert_eq!(lines.len(), 3);
+        let lines = lines.join("\n");
+        assert_eq!(
+            say(&chat, "/loop list").await,
+            format!(
+                "🔁 Active loops:\n{lines}\n\nStop with `/loop stop <id|all>`; view runs with \
+                 `/schedule sessions <id>`."
+            )
+        );
+        assert_eq!(
+            say(&chat, "/schedule list").await,
+            format!("📅 Scheduled tasks:\n{lines}\n\n{SCHEDULE_USAGE}")
+        );
+    }
+
+    /// With the master switch off a list is what it was: every schedule, and no
+    /// sentence. The switch is one process-wide value, so the capability is stated
+    /// here rather than turned off under every other test in this binary.
+    #[tokio::test]
+    async fn a_switched_off_install_lists_every_schedule_as_before() {
+        let chat = chat(Some(ProviderTier::Public)).await;
+        let private_creator = row(&chat, Some("versa_azure"), true).await;
+        seed(&chat, "loop-private", &private_creator, false).await;
+        seed(&chat, "task-chat-gone", "no-such-chat", false).await;
+        let jobs = chat.scheduler.list_scheduled_jobs().await;
+        let ids = |jobs: &[ScheduledJob]| jobs.iter().map(|j| j.id.clone()).collect::<Vec<_>>();
+        for (enforced, listed, end) in [
+            (false, ids(&jobs), String::new()),
+            (true, Vec::new(), format!("\n\n{NOT_LISTED}")),
+        ] {
+            let cap = CallCapability::for_test(ProviderTier::Public, enforced);
+            assert_eq!(
+                ids(&chat.agent.listed_schedules(cap, jobs.clone()).await),
+                listed
+            );
+            assert_eq!(
+                Agent::end_schedule_list(cap, "the list".to_string()),
+                format!("the list{end}")
+            );
+        }
+    }
+
+    /// A background run's reason can quote what the workflow holds. It is on the job, where the
+    /// person reads it, and the log says that the run failed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_schedule_run_is_logged_without_its_reason() {
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, None, true).await;
+        seed(&chat, "task-broken", &creator, false).await;
+        let source = job(&chat, "task-broken").await.unwrap().source;
+        std::fs::write(source, "prompt: probe\nretry: zebraword\n").unwrap();
+
+        let failed = "/schedule run 'task-broken' failed: if it ran, its last error says why";
+        let captured = crate::test_tracing::Captured::default();
+        {
+            let _capturing = tracing::subscriber::set_default(captured.subscriber());
+            let reply = say(&chat, "/schedule run task-broken").await;
+            assert!(reply.contains("Requested a background run"), "{reply}");
+            for _ in 0..200 {
+                if captured.text().contains("/schedule run 'task-broken'") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        let log = captured.text();
+        assert!(log.contains(failed), "{log}");
+        assert!(!log.contains("zebraword"), "{log}");
+        let recorded = job(&chat, "task-broken").await.unwrap().last_error.unwrap();
+        assert!(recorded.contains("zebraword"), "{recorded}");
+    }
+
+    /// A stored list that does not parse cannot keep the reason of a refused run. The log says where
+    /// the list is wrong, without what stands there, and the person is told the reason as before.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reason_that_could_not_be_kept_is_logged_without_the_stored_list() {
+        use crate::scheduler::SCHEDULED_RUN_PRIVATE_WORK;
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, Some("openai"), true).await;
+        seed(&chat, "task-work", &creator, false).await;
+        let list = chat._dir.path().join("schedule.json");
+        std::fs::write(&list, r#"["zebraword"]"#).unwrap();
+
+        let captured = crate::test_tracing::Captured::default();
+        let reply = {
+            let _capturing = tracing::subscriber::set_default(captured.subscriber());
+            say(&chat, "/schedule run task-work").await
+        };
+        assert_eq!(
+            reply,
+            format!("`task-work` was not started. {SCHEDULED_RUN_PRIVATE_WORK}")
+        );
+        let log = captured.text();
+        let line = log
+            .lines()
+            .find(|line| line.contains("could not record why 'task-work' was not started"))
+            .unwrap_or_else(|| panic!("no line about the reason in:\n{log}"));
+        assert!(
+            line.contains("a value of the wrong kind at line 1 column 12"),
+            "{line}"
+        );
+        assert!(!log.contains("zebraword"), "{log}");
     }
 
     /// `/schedule sessions <id>` filters rather than refuses, as `GET

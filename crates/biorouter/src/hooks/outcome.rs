@@ -251,11 +251,13 @@ pub fn interpret_command_result(
             }
         }
         code => HookOutcome {
+            // Logged by the dispatcher. A hook is given the call or the prompt and can print it
+            // back, so this says how much it wrote and not what.
             error: Some(format!(
-                "hook exited with {} (stderr: {})",
+                "hook exited with {} ({} bytes on stderr)",
                 code.map(|c| c.to_string())
                     .unwrap_or_else(|| "signal".to_string()),
-                stderr.trim()
+                stderr.trim().len()
             )),
             ..Default::default()
         },
@@ -351,10 +353,10 @@ fn interpret_stdout(event: HookEvent, stdout: &str) -> HookOutcome {
                 }),
                 "ask" => Some(HookDecision::Ask { reason }),
                 "allow" => Some(HookDecision::Allow { reason }),
-                other => {
+                _ => {
                     push_error(
                         &mut outcome,
-                        format!("unknown permissionDecision '{}'", other),
+                        "its permissionDecision is not `allow`, `deny` or `ask`".to_owned(),
                     );
                     None
                 }
@@ -374,8 +376,11 @@ fn interpret_stdout(event: HookEvent, stdout: &str) -> HookOutcome {
                 "approve" | "allow" => Some(HookDecision::Allow {
                     reason: output.reason.clone(),
                 }),
-                other => {
-                    push_error(&mut outcome, format!("unknown decision '{}'", other));
+                _ => {
+                    push_error(
+                        &mut outcome,
+                        "its decision is not `block`, `approve` or `allow`".to_owned(),
+                    );
                     None
                 }
             };

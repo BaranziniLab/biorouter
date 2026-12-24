@@ -38,6 +38,7 @@ import { useKnowledgeGraph } from './hooks/useKnowledgeGraph';
 import { useKnowledgeBases } from './hooks/useKnowledgeBases';
 import { kbFormatLabel, LEGACY_FORMAT_TITLE } from './kbFormat';
 import { knowledgeCopy } from './copy';
+import { errorKind } from '../../utils/logText';
 
 type CompactView = 'digest' | 'graph';
 
@@ -128,7 +129,7 @@ function KnowledgeViewInner() {
       const path = res.data?.path;
       if (path) await window.electron.openDirectoryInExplorer(path);
     } catch (err) {
-      window.electron.logInfo(`Failed to open knowledge base folder: ${String(err)}`);
+      window.electron.logInfo(`Failed to open knowledge base folder: ${errorKind(err)}`);
     }
   }
 

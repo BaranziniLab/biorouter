@@ -27,6 +27,10 @@
 //! Re-measured before the repair on a dev GUI daemon (17:18:00, chat
 //! `20260915_1`). No arming request is sent to any schedule in that phase.
 //!
+//! PHASE E is the other direction: the private loop's chat is gone and the default
+//! is now public. Its runs are refused until the person resumes it or saves it
+//! again, and nobody else's request is that decision.
+//!
 //! ⚠ **Its own binary, and ONE test in it, on purpose.** Seeding a schedule
 //! registers a task on tokio-cron-scheduler, which is process-global while each
 //! `#[tokio::test]` brings its own runtime; a second test's add fails with
@@ -44,6 +48,7 @@ use biorouter::model::ModelConfig;
 use biorouter::privacy::SessionClassification;
 use biorouter::scheduler::{
     ScheduledJob, SCHEDULED_RUN_CREATOR_GONE, SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
+    SCHEDULED_RUN_PRIVATE_WORK,
 };
 use biorouter::session::SessionType;
 use biorouter_server::routes::session_reach::{CALLER_PROVIDER_HEADER, SCHEDULE_OUT_OF_REACH};
@@ -186,6 +191,7 @@ fn job(id: &str, source: &Path, creator: Option<&str>) -> ScheduledJob {
         last_attempt: None,
         owns_source: None,
         armed_with_private_reach: None,
+        accepted_public_model: None,
     }
 }
 
@@ -904,6 +910,126 @@ async fn a_schedules_private_work_is_changed_only_by_a_caller_that_could_reach_i
             .is_err_and(|e| e.to_string().contains(SCHEDULED_RUN_CREATOR_GONE)),
         format!("a loop the person re-armed was still refused: {resaved_loop:?}"),
     );
+
+    // ── PHASE E: a public default, and a schedule that belongs to private work.
+    std::env::set_var("BIOROUTER_PROVIDER", "anthropic");
+    // A public schedule whose chat is gone is not one, whoever presses Run now.
+    scheduler
+        .add_scheduled_job(job("sr-public-gone", &workflow, Some("20000101_999")), true)
+        .await
+        .unwrap_or_else(|e| panic!("seeding sr-public-gone: {e}"));
+    let (_, pressed) = probe
+        .send("POST", "/schedule/sr-public-gone/run_now", None, &[PROOF])
+        .await;
+    let unattended = state.scheduler().run_now("sr-public-gone").await;
+    probe.check(
+        !pressed.contains(SCHEDULED_RUN_PRIVATE_WORK)
+            && !unattended
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains(SCHEDULED_RUN_PRIVATE_WORK)),
+        format!("a public schedule was refused: {pressed} / {unattended:?}"),
+    );
+    for (label, id, method, uri, body) in [
+        (
+            "a resume",
+            "sr-private-loop",
+            "POST",
+            "/schedule/sr-private-loop/unpause",
+            None,
+        ),
+        (
+            "a save",
+            "sr-loop-shaped",
+            "PUT",
+            "/schedule/sr-loop-shaped",
+            Some(json!({ "cron": FAR_CRON })),
+        ),
+    ] {
+        let expected = if method == "PUT" { 200 } else { 204 };
+        // The person, before a run was refused: nothing is asked yet, so nothing is
+        // decided.
+        probe
+            .admitted(label, method, uri, body.clone(), &[PROOF], expected)
+            .await;
+        let early = probe
+            .job(id)
+            .await
+            .and_then(|job| job.accepted_public_model);
+        probe.check(
+            early.is_none(),
+            format!("{label} before any refusal recorded {early:?}"),
+        );
+        // A timer's run, and the person's Run now, which decides nothing.
+        let unattended = state.scheduler().run_now(id).await;
+        probe.check(
+            unattended
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains(SCHEDULED_RUN_PRIVATE_WORK)),
+            format!("{label}: private work ran on a public default: {unattended:?}"),
+        );
+        let (status, pressed) = probe
+            .send("POST", &format!("/schedule/{id}/run_now"), None, &[PROOF])
+            .await;
+        probe.check(
+            status != 200 && pressed.contains(SCHEDULED_RUN_PRIVATE_WORK),
+            format!("{label}: the person's Run now got {status} {pressed}"),
+        );
+        // The same request from anyone else: refused with only the secret, and
+        // admitted without deciding anything when it states a private model.
+        probe.refused(label, method, uri, body.clone()).await;
+        probe
+            .admitted(
+                label,
+                method,
+                uri,
+                body.clone(),
+                &[PRIVATE_CAPABILITY],
+                expected,
+            )
+            .await;
+        let still = state.scheduler().run_now(id).await;
+        probe.check(
+            still
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains(SCHEDULED_RUN_PRIVATE_WORK)),
+            format!("{label} without the person's proof was taken as a decision: {still:?}"),
+        );
+        // The person: recorded, and the run goes on to fail for want of a
+        // credential in this sandbox. The page offers Resume once the schedule is
+        // paused, and the pause keeps the reason the resume answers.
+        if method == "POST" {
+            let pause = format!("/schedule/{id}/pause");
+            probe
+                .admitted(label, method, &pause, None, &[PROOF], 204)
+                .await;
+            let paused = probe.job(id).await;
+            probe.check(
+                paused.as_ref().is_some_and(|job| {
+                    job.paused && job.last_error.as_deref() == Some(SCHEDULED_RUN_PRIVATE_WORK)
+                }),
+                format!("the pause before {label} left {paused:?}"),
+            );
+        }
+        probe
+            .admitted(label, method, uri, body, &[PROOF], expected)
+            .await;
+        let answered = probe.job(id).await;
+        probe.check(
+            answered.as_ref().is_some_and(|job| {
+                // A save leaves a paused schedule paused, as this one is.
+                job.paused == (method == "PUT")
+                    && job.last_error.is_none()
+                    && job.accepted_public_model == Some(true)
+            }),
+            format!("{label} by the person recorded {answered:?}"),
+        );
+        let ran = state.scheduler().run_now(id).await;
+        probe.check(
+            !ran.as_ref()
+                .is_err_and(|e| e.to_string().contains(SCHEDULED_RUN_PRIVATE_WORK)),
+            format!("{label} by the person did not let the run go: {ran:?}"),
+        );
+    }
 
     std::env::remove_var("BIOROUTER_PROVIDER");
     std::env::remove_var("BIOROUTER_MODEL");

@@ -1,5 +1,6 @@
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
 import log from 'electron-log';
+import { errorKind } from './logText';
 import { randomUUID } from 'node:crypto';
 import { ARTIFACT_BROWSER_CSP } from './artifactSecurity';
 
@@ -177,7 +178,7 @@ export class PanelBench {
     } catch (error) {
       this.deps.forget(copyId);
       if (this.loading.get(key) === entry) this.loading.delete(key);
-      log.warn('[PanelBench] a copy did not load:', String(error));
+      log.warn('[PanelBench] a copy did not load:', errorKind(error));
       return false;
     }
     if (this.loading.get(key) !== entry) {

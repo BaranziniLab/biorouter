@@ -33,8 +33,18 @@ use tracing::warn;
 static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Option<Arc<Regex>>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+/// Why `error` refused a pattern, without the pattern, which the error's text quotes above its last
+/// line.
+fn refusal(error: &regex::Error) -> String {
+    let text = error.to_string();
+    match text.lines().last().and_then(|l| l.strip_prefix("error: ")) {
+        Some(kind) if matches!(error, regex::Error::Syntax(_)) => kind.to_owned(),
+        _ => "it cannot be compiled".to_owned(),
+    }
+}
+
 /// Compile (or fetch from cache) `pattern`. `source` is the user-written
-/// pattern, used only for the warning.
+/// pattern, of which the warning gives the length: it can hold a command.
 fn compiled(pattern: &str, source: &str) -> Option<Arc<Regex>> {
     if let Some(cached) = REGEX_CACHE
         .read()
@@ -46,7 +56,12 @@ fn compiled(pattern: &str, source: &str) -> Option<Arc<Regex>> {
     let result = match Regex::new(pattern) {
         Ok(re) => Some(Arc::new(re)),
         Err(e) => {
-            warn!("hooks: invalid matcher regex '{}': {}", source, e);
+            warn!(
+                "hooks: a matcher of {} characters is not a valid regular expression and matches \
+                 nothing: {}",
+                source.chars().count(),
+                refusal(&e)
+            );
             None
         }
     };
@@ -170,6 +185,27 @@ fn lookup<'a>(input: &'a Value, path: &str) -> Option<&'a Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A matcher can hold a command, and a regular expression's error quotes all of it.
+    #[test]
+    fn an_invalid_matcher_is_logged_by_its_length_and_its_problem() {
+        let captured = crate::test_tracing::Captured::default();
+        tracing::subscriber::with_default(captured.subscriber(), || {
+            assert!(!matcher_matches(Some("curl zebraword("), "anything"));
+            assert!(!matcher_matches(
+                Some("curl zebraword\nerror: zebraword["),
+                "anything"
+            ));
+        });
+        let text = captured.text();
+        for line in [
+            "a matcher of 15 characters is not a valid regular expression and matches nothing: unclosed group",
+            "a matcher of 32 characters is not a valid regular expression and matches nothing: unclosed character class",
+        ] {
+            assert!(text.contains(line), "no {line:?} in:\n{text}");
+        }
+        assert!(!text.contains("zebraword"), "{text}");
+    }
 
     #[test]
     fn empty_star_and_none_match_all() {

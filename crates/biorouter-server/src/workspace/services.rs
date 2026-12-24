@@ -9,6 +9,8 @@ use std::sync::Arc;
 use biorouter::agents::ExtensionConfig;
 use biorouter::config::{get_enabled_extensions, get_extension_by_name};
 use biorouter::conversation::message::Message;
+use biorouter::privacy::next_turn::next_turn_is_public;
+use biorouter::privacy::refusal::workspace_out_of_reach;
 use biorouter::session::session_manager::SessionType;
 // `ExtensionState` is imported for its PROVIDED METHOD `to_extension_data`,
 // called on `extensions_state` in `start_session`. A trait method is only
@@ -25,7 +27,7 @@ use biorouter::session::EnabledExtensionsState;
 // `KbSelectionView` in `set_knowledge_bases`'s return type, its constructed
 // value, and `knowledge_selection`.
 use biorouter::workspace_services::{
-    KbPrimaryChoice, KbSelectionView, WorkspaceServices, WorkspaceTurnLease,
+    DetachedTurnReach, KbPrimaryChoice, KbSelectionView, WorkspaceServices, WorkspaceTurnLease,
 };
 
 use crate::state::AppState;
@@ -84,6 +86,31 @@ impl ServerWorkspaceServices {
         let _ = self.state.agent_manager.remove_session(session_id).await;
     }
 
+    /// Refuse a turn that would run on a private model for a caller that can reach
+    /// only public work (issue #56), in the sentence an absent chat gets. The chat's
+    /// mark is not enough: it is raised by that model's first turn.
+    async fn refuse_a_private_turn(
+        &self,
+        session_id: &str,
+        reach: DetachedTurnReach,
+    ) -> Result<(), String> {
+        if !reach.is_public_only() {
+            return Ok(());
+        }
+        let live = self.state.agent_manager.peek_agent(session_id).await;
+        let row = self
+            .state
+            .session_manager()
+            .get_session(session_id, false)
+            .await;
+        if let Ok(row) = row {
+            if !row.privacy_tier.is_private() && next_turn_is_public(&row, live.as_deref()).await {
+                return Ok(());
+            }
+        }
+        Err(workspace_out_of_reach())
+    }
+
     /// The minimal core of POST /agent/start (`start_agent`), for an extension
     /// set already decided ([`requested_extensions`]): create → apply the set →
     /// persist → eager-load in background.
@@ -135,7 +162,10 @@ impl ServerWorkspaceServices {
             match state.get_agent(session_for_spawn.id.clone()).await {
                 Ok(agent) => agent.load_extensions_from_session(&session_for_spawn).await,
                 Err(e) => {
-                    tracing::warn!("workspace start_session: agent create failed: {e}");
+                    tracing::warn!(
+                        "workspace start_session: agent create failed: {}",
+                        biorouter::logging::error_kind(&e)
+                    );
                     vec![]
                 }
             }
@@ -328,8 +358,10 @@ impl WorkspaceServices for ServerWorkspaceServices {
         &self,
         session_id: &str,
         message: Message,
+        reach: DetachedTurnReach,
     ) -> Result<String, String> {
-        let request = super::turn::TurnRequest::new(session_id.to_string(), message);
+        let mut request = super::turn::TurnRequest::new(session_id.to_string(), message);
+        request.extras.public_only = reach.is_public_only();
         let cancel = tokio_util::sync::CancellationToken::new();
         let turn_guard = self
             .state
@@ -345,6 +377,11 @@ impl WorkspaceServices for ServerWorkspaceServices {
                 )
             })?;
         let turn_id = turn_guard.turn_id().to_string();
+
+        // Asked here, with the turn lock held, so every caller is asked whatever it
+        // checked first; and before anything is restored, so a refused turn binds no
+        // model and opens no agent.
+        self.refuse_a_private_turn(session_id, reach).await?;
 
         // Hydration happens only after the turn lock is ours. Besides making a
         // rejected follow-up side-effect free, this keeps a live delegated
@@ -413,6 +450,9 @@ impl WorkspaceServices for ServerWorkspaceServices {
             );
             provider_result.map_err(|e| standing.restore_error(&e).message)?;
         }
+
+        // And again on what the restore left bound, just before the turn starts.
+        self.refuse_a_private_turn(session_id, reach).await?;
 
         // A detached turn still owns a replay stream. The bus subscription is
         // opened before the runner and pumped independently of any tab, so a
@@ -777,6 +817,7 @@ impl biorouter::workspace_services::WorkspaceTurnLease for ServerTurnLease {
 mod tests {
     use super::*;
     use biorouter::model::ModelConfig;
+    use biorouter::privacy::ProviderTier;
     use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
     use biorouter::providers::errors::ProviderError;
     use biorouter::session::session_manager::SessionType;
@@ -1462,7 +1503,11 @@ mod tests {
             .unwrap();
 
         let err = services
-            .start_detached_turn(&session.id, Message::user().with_text("hello"))
+            .start_detached_turn(
+                &session.id,
+                Message::user().with_text("hello"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -1514,7 +1559,11 @@ mod tests {
 
         let err = biorouter::config::with_config_overrides(
             versa_default,
-            services.start_detached_turn(&session.id, Message::user().with_text("hello")),
+            services.start_detached_turn(
+                &session.id,
+                Message::user().with_text("hello"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            ),
         )
         .await
         .expect_err("a model-injected turn bound the private default to a chat that records none");
@@ -1556,7 +1605,11 @@ mod tests {
             .unwrap();
 
         let turn_id = services
-            .start_detached_turn(&session.id, Message::user().with_text("hello"))
+            .start_detached_turn(
+                &session.id,
+                Message::user().with_text("hello"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1594,7 +1647,11 @@ mod tests {
             .unwrap();
 
         let error = services
-            .start_detached_turn(&child.id, Message::user().with_text("steer"))
+            .start_detached_turn(
+                &child.id,
+                Message::user().with_text("steer"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap_err();
 
@@ -1637,7 +1694,11 @@ mod tests {
         let agent = state.get_agent(child_id.clone()).await.unwrap();
 
         let error = services
-            .start_detached_turn(&child_id, Message::user().with_text("steer"))
+            .start_detached_turn(
+                &child_id,
+                Message::user().with_text("steer"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap_err();
 
@@ -1689,7 +1750,11 @@ mod tests {
         let agent = state.get_agent(child_id.clone()).await.unwrap();
 
         let error = services
-            .start_detached_turn(&child_id, Message::user().with_text("steer"))
+            .start_detached_turn(
+                &child_id,
+                Message::user().with_text("steer"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap_err();
 
@@ -1752,7 +1817,11 @@ mod tests {
         let agent = state.get_agent(session_id.clone()).await.unwrap();
 
         let error = services
-            .start_detached_turn(&session_id, Message::user().with_text("steer"))
+            .start_detached_turn(
+                &session_id,
+                Message::user().with_text("steer"),
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
+            )
             .await
             .unwrap_err();
 

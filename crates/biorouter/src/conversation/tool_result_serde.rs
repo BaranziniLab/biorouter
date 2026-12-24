@@ -214,11 +214,14 @@ pub mod call_tool_result {
         let original_value = serde_json::Value::deserialize(deserializer)?;
 
         let format = ResultFormat::deserialize(&original_value).map_err(|e| {
+            // Neither the stored result nor the error, which can quote it.
             tracing::debug!(
-                "Failed to deserialize call_tool_result: {}. Original data: {}",
-                e,
-                serde_json::to_string(&original_value)
-                    .unwrap_or_else(|_| "<invalid json>".to_string())
+                category = ?e.classify(),
+                status = original_value
+                    .get("status")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|status| matches!(*status, "success" | "error")),
+                "Failed to deserialize call_tool_result"
             );
             serde::de::Error::custom(e)
         })?;
@@ -271,7 +274,14 @@ pub mod call_tool_result {
                 Ok(json_str) => match serde_json::from_str::<CallToolResult>(&json_str) {
                     Ok(_) => result,
                     Err(e) => {
-                        tracing::error!("CallToolResult failed validation by deserialization: {}. Original data: {}", e, json_str);
+                        // Neither the result nor the error, which can quote it.
+                        tracing::error!(
+                            category = ?e.classify(),
+                            line = e.line(),
+                            column = e.column(),
+                            bytes = json_str.len(),
+                            "CallToolResult failed validation by deserialization"
+                        );
                         Err(ErrorData {
                             code: ErrorCode::INTERNAL_ERROR,
                             message: Cow::from(format!("Tool result validation failed: {}", e)),

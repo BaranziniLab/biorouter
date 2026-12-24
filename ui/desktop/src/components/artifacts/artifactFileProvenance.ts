@@ -15,9 +15,13 @@ const provenanceCache = new WeakMap<readonly Message[], ProvenanceIndex>();
 // and it is where the error boundary was measured. `?.` here contradicts the
 // generated `Message` type on purpose: the type is a promise about the local
 // daemon's payload, not about a remote one.
-function localOrigin(message: Message, sessionId: string): boolean {
-  const origin = message.metadata?.provenance?.fromSessionId;
-  return !origin || origin === sessionId;
+//
+// A private chat's agent writes to a public one without its id (issue #56), so
+// an `agent_injection` that names no chat is another chat's message, not this one's.
+export function localOrigin(message: Message, sessionId: string): boolean {
+  const provenance = message.metadata?.provenance;
+  if (provenance?.fromSessionId) return provenance.fromSessionId === sessionId;
+  return provenance?.kind !== 'agent_injection';
 }
 
 /** Only visible references, never examples inside fenced code or hidden context. */

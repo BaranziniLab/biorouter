@@ -27,6 +27,7 @@ mod file_access;
 pub mod files_server;
 pub use file_access::{file_access_plan, preflight_file_access, FileAccessPlan, FileAccessRequest};
 pub mod knowledge;
+pub mod log_text;
 pub mod mcp_server_runner;
 mod memory;
 pub mod paths;
@@ -146,7 +147,11 @@ fn spawn_knowledge_and_serve(
             Err(e) => tracing::error!(builtin = "knowledge", error = %e, "server error"),
         }
         if let Err(e) = teardown.abort_all_transactions().await {
-            tracing::error!(builtin = "knowledge", error = %e, "transaction teardown error");
+            tracing::error!(
+                builtin = "knowledge",
+                error = %log_text::error_kind(&e),
+                "transaction teardown error"
+            );
         }
     });
 }

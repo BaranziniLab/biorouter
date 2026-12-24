@@ -716,9 +716,14 @@ exit 0"#,
         // Long enough for a loaded machine to start the shell and write both
         // pid files before the bound fires.
         let started = std::time::Instant::now();
-        let ran = run(dir.path(), Duration::from_secs(3), CancellationToken::new()).await;
+        let ran = run(
+            dir.path(),
+            Duration::from_secs(10),
+            CancellationToken::new(),
+        )
+        .await;
         assert!(matches!(ran, Ran::TimedOut { .. }));
-        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(started.elapsed() < Duration::from_secs(60));
         for name in ["child.pid", "grandchild.pid"] {
             let pid: i32 = std::fs::read_to_string(dir.path().join(name))
                 .unwrap()

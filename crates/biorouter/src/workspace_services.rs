@@ -66,6 +66,35 @@ pub enum KbPrimaryChoice {
     Clear,
 }
 
+/// On whose reach a detached turn is started (issue #56).
+///
+/// A chat marked public can be bound to a private model it has not used yet, and
+/// its next turn marks it private. A caller that can reach only public work may
+/// not start that turn, so whoever runs the turn has to know who is asking.
+#[derive(Debug, Clone, Copy)]
+pub enum DetachedTurnReach {
+    /// Another chat starts the turn, on the capability its tool call was
+    /// admitted with.
+    Caller(crate::privacy::CallCapability),
+    /// The chat wakes itself: work it started earlier, such as a job it was
+    /// watching, has ended. The tier is the one that work was started on, not the
+    /// one the chat has now. A direct tool call can start such work too, and it
+    /// reaches public work only, whatever model the chat uses.
+    OwnChat(crate::privacy::ProviderTier),
+}
+
+impl DetachedTurnReach {
+    /// Whether the turn may run only as a public one.
+    pub fn is_public_only(&self) -> bool {
+        match self {
+            Self::Caller(cap) => cap.restricts_private_data(),
+            Self::OwnChat(started_on) => {
+                !started_on.is_private() && crate::privacy::privacy_tiers_enabled()
+            }
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait WorkspaceServices: Send + Sync {
     /// True when at least one GUI window has a live workspace channel.
@@ -93,10 +122,15 @@ pub trait WorkspaceServices: Send + Sync {
     /// Cancel any turn, then evict the agent from the registry (session survives).
     async fn stop_agent(&self, session_id: &str) -> Result<(), String>;
     /// Start a detached turn; `Ok(turn_id)` or an error naming the conflict.
+    ///
+    /// `reach` is required, never defaulted: whoever starts a turn in a chat says
+    /// on whose reach, and an implementation that runs turns refuses one the
+    /// caller may not start (see [`DetachedTurnReach`]).
     async fn start_detached_turn(
         &self,
         session_id: &str,
         message: Message,
+        reach: DetachedTurnReach,
     ) -> Result<String, String>;
     /// Create a session the way `POST /agent/start` does (extension names are
     /// resolved against the config registry). Returns the new session id.
@@ -396,6 +430,7 @@ impl WorkspaceServices for NullServices {
         &self,
         _session_id: &str,
         _message: crate::conversation::message::Message,
+        _reach: DetachedTurnReach,
     ) -> Result<String, String> {
         Ok("turn-1".into())
     }

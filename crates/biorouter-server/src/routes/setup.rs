@@ -3,6 +3,7 @@ use axum::{http::StatusCode, routing::post, Json, Router};
 use biorouter::config::signup_openrouter::OpenRouterAuth;
 use biorouter::config::signup_tetrate::{configure_tetrate, TetrateAuth};
 use biorouter::config::{configure_openrouter, Config};
+use biorouter::logging::error_kind;
 use serde::Serialize;
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -31,7 +32,7 @@ async fn start_openrouter_setup() -> Result<Json<SetupResponse>, StatusCode> {
     tracing::info!("Starting OpenRouter setup flow");
 
     let mut auth_flow = OpenRouterAuth::new().map_err(|e| {
-        tracing::error!("Failed to initialize auth flow: {}", e);
+        tracing::error!("Failed to initialize auth flow: {}", error_kind(&e));
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
@@ -44,7 +45,7 @@ async fn start_openrouter_setup() -> Result<Json<SetupResponse>, StatusCode> {
             let config = Config::global();
 
             if let Err(e) = configure_openrouter(config, api_key) {
-                tracing::error!("Failed to configure OpenRouter: {}", e);
+                tracing::error!("Failed to configure OpenRouter: {}", error_kind(&e));
                 return Ok(Json(SetupResponse {
                     success: false,
                     message: format!("Failed to configure OpenRouter: {}", e),
@@ -58,7 +59,7 @@ async fn start_openrouter_setup() -> Result<Json<SetupResponse>, StatusCode> {
             }))
         }
         Err(e) => {
-            tracing::error!("OpenRouter setup failed: {}", e);
+            tracing::error!("OpenRouter setup failed: {}", error_kind(&e));
             Ok(Json(SetupResponse {
                 success: false,
                 message: format!("Setup failed: {}", e),
@@ -78,7 +79,7 @@ async fn start_tetrate_setup() -> Result<Json<SetupResponse>, StatusCode> {
     tracing::info!("Starting Tetrate Agent Router Service setup flow");
 
     let mut auth_flow = TetrateAuth::new().map_err(|e| {
-        tracing::error!("Failed to initialize auth flow: {}", e);
+        tracing::error!("Failed to initialize auth flow: {}", error_kind(&e));
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
@@ -91,7 +92,10 @@ async fn start_tetrate_setup() -> Result<Json<SetupResponse>, StatusCode> {
             let config = Config::global();
 
             if let Err(e) = configure_tetrate(config, api_key) {
-                tracing::error!("Failed to configure Tetrate Agent Router Service: {}", e);
+                tracing::error!(
+                    "Failed to configure Tetrate Agent Router Service: {}",
+                    error_kind(&e)
+                );
                 return Ok(Json(SetupResponse {
                     success: false,
                     message: format!("Failed to configure Tetrate Agent Router Service: {}", e),
@@ -105,7 +109,10 @@ async fn start_tetrate_setup() -> Result<Json<SetupResponse>, StatusCode> {
             }))
         }
         Err(e) => {
-            tracing::error!("Tetrate Agent Router Service setup failed: {}", e);
+            tracing::error!(
+                "Tetrate Agent Router Service setup failed: {}",
+                error_kind(&e)
+            );
             Ok(Json(SetupResponse {
                 success: false,
                 message: format!("Setup failed: {}", e),

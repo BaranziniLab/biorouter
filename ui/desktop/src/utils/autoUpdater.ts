@@ -16,6 +16,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { writeFileSync } from 'fs';
 import log from './logger';
+import { errorKind, errorTrace, libraryLine, linkForLog } from './logText';
 import {
   assistedUpdateInstructions,
   assistedUpdateKind,
@@ -169,12 +170,11 @@ export function registerUpdateIpcHandlers() {
       log.info(
         `About to check for updates with currentVersion: ${JSON.stringify(autoUpdater.currentVersion)}`
       );
-      log.info(`Feed URL: ${autoUpdater.getFeedURL()}`);
 
       const result = await autoUpdater.checkForUpdates();
       const duration = Date.now() - checkStartTime;
       log.info(`=== MANUAL UPDATE CHECK COMPLETED in ${duration}ms ===`);
-      log.info('Auto-updater checkForUpdates result:', result);
+      log.info(`Version on offer: ${result?.updateInfo?.version ?? 'none'}`);
 
       return {
         updateInfo: result?.updateInfo,
@@ -183,17 +183,7 @@ export function registerUpdateIpcHandlers() {
     } catch (error) {
       const duration = Date.now() - checkStartTime;
       log.error(`=== MANUAL UPDATE CHECK FAILED after ${duration}ms ===`);
-      log.error('Error checking for updates:', error);
-      log.error('Manual check error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : 'No stack',
-        name: error instanceof Error ? error.name : 'Unknown',
-        code:
-          error instanceof Error && 'code' in error
-            ? (error as Error & { code: unknown }).code
-            : undefined,
-        toString: error?.toString(),
-      });
+      log.error('Error checking for updates:', errorTrace(error));
 
       // If electron-updater fails, try GitHub API fallback
       if (
@@ -204,7 +194,7 @@ export function registerUpdateIpcHandlers() {
           error.message.includes('No published versions'))
       ) {
         log.info('Using GitHub API fallback in check-for-updates...');
-        log.info('Manual fallback triggered by error:', error.message);
+        log.info('Manual fallback triggered by error:', errorKind(error));
         isUsingGitHubFallback = true;
 
         try {
@@ -244,7 +234,7 @@ export function registerUpdateIpcHandlers() {
             error: null,
           };
         } catch (fallbackError) {
-          log.error('GitHub fallback also failed:', fallbackError);
+          log.error('GitHub fallback also failed:', errorKind(fallbackError));
           return {
             updateInfo: null,
             error: 'Could not check for updates. Check your internet connection.',
@@ -296,7 +286,7 @@ export function registerUpdateIpcHandlers() {
         return error ? { success: false, error } : { success: true, error: null };
       }
     } catch (error) {
-      log.error('Error downloading update:', error);
+      log.error('Error downloading update:', errorKind(error));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -382,7 +372,7 @@ export function registerUpdateIpcHandlers() {
         // response === 2 is Cancel
         return { ok: true };
       } catch (error) {
-        log.error('Error installing GitHub update:', error);
+        log.error('Error installing GitHub update:', errorKind(error));
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     }
@@ -435,7 +425,7 @@ export function setupAutoUpdater(tray?: Tray) {
   log.info('Setting up auto-updater...');
   log.info(`Current app version: ${biorouterVersion(app)}`);
   log.info(`Platform: ${process.platform}, Arch: ${process.arch}`);
-  log.info(`ENABLE_DEV_UPDATES: ${process.env.ENABLE_DEV_UPDATES}`);
+  log.info(`Dev updates are on: ${process.env.ENABLE_DEV_UPDATES === 'true'}`);
   log.info(`App is packaged: ${app.isPackaged}`);
   log.info(`App path: ${app.getAppPath()}`);
   log.info(`Resources path: ${process.resourcesPath}`);
@@ -463,9 +453,9 @@ export function setupAutoUpdater(tray?: Tray) {
       );
       autoUpdater.updateConfigPath = cfgPath;
       autoUpdater.forceDevUpdateConfig = true;
-      log.info(`Update feed override active: ${feedOverride} (config: ${cfgPath})`);
+      log.info(`Update feed override active: ${linkForLog(feedOverride)} (config: ${cfgPath})`);
     } catch (e) {
-      log.error('Failed to apply update feed override:', e);
+      log.error('Failed to apply update feed override:', errorKind(e));
     }
   } else {
     const feedConfig = {
@@ -474,7 +464,7 @@ export function setupAutoUpdater(tray?: Tray) {
       repo: 'biorouter',
       releaseType: 'release' as const,
     };
-    log.info('Setting feed URL with config:', feedConfig);
+    log.info(`Update feed: ${feedConfig.provider}, ${feedConfig.owner}/${feedConfig.repo}`);
     // Same reason as the override branch above: electron-updater reads its
     // config file (Resources/app-update.yml) at *download* time to resolve
     // `updaterCacheDirName`, even when the provider is set via setFeedURL().
@@ -492,17 +482,9 @@ export function setupAutoUpdater(tray?: Tray) {
       autoUpdater.updateConfigPath = cfgPath;
       log.info(`Wrote github update config: ${cfgPath}`);
     } catch (e) {
-      log.error('Failed to write github update config:', e);
+      log.error('Failed to write github update config:', errorKind(e));
     }
     autoUpdater.setFeedURL(feedConfig);
-  }
-
-  // Log the feed URL after setting it
-  try {
-    const feedUrl = autoUpdater.getFeedURL();
-    log.info(`Feed URL set to: ${feedUrl}`);
-  } catch (e) {
-    log.error('Error getting feed URL:', e);
   }
 
   // Configure auto-updater settings. Updates still download on their own, but
@@ -544,14 +526,20 @@ export function setupAutoUpdater(tray?: Tray) {
       log.info(`Auto-updater allowPrerelease: ${autoUpdater.allowPrerelease}`);
       log.info(`Auto-updater allowDowngrade: ${autoUpdater.allowDowngrade}`);
     } catch (e) {
-      log.error('Error getting auto-updater properties:', e);
+      log.error('Error getting auto-updater properties:', errorKind(e));
     }
   } else {
     log.info('App is not packaged - this is a development build');
   }
 
-  // Set logger
-  autoUpdater.logger = log;
+  // electron-updater writes lines of its own. `libraryLine` keeps the links, the headers and the
+  // reply of a failed request out of them.
+  autoUpdater.logger = {
+    info: (message: unknown) => log.info(libraryLine(message)),
+    warn: (message: unknown) => log.warn(libraryLine(message)),
+    error: (message: unknown) => log.error(libraryLine(message)),
+    debug: (message: unknown) => log.debug(libraryLine(message)),
+  };
 
   log.info('Auto-updater setup completed');
 
@@ -564,7 +552,6 @@ export function setupAutoUpdater(tray?: Tray) {
     log.info(`=== ${reasonLabel} UPDATE CHECK INITIATED ===`);
     log.info(`Checking for updates (${reason}) at ${new Date().toISOString()}`);
     log.info(`autoUpdater.currentVersion: ${JSON.stringify(autoUpdater.currentVersion)}`);
-    log.info(`autoUpdater.getFeedURL(): ${autoUpdater.getFeedURL()}`);
     log.info(
       `Network online status: ${typeof navigator !== 'undefined' ? navigator.onLine : 'unknown'}`
     );
@@ -586,18 +573,12 @@ export function setupAutoUpdater(tray?: Tray) {
       const result = await autoUpdater.checkForUpdates();
       const duration = Date.now() - checkStartTime;
       log.info(`=== ${reasonLabel} UPDATE CHECK COMPLETED in ${duration}ms ===`);
-      log.info('Update check result:', result);
+      log.info(`Version on offer: ${result?.updateInfo?.version ?? 'none'}`);
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       const duration = Date.now() - checkStartTime;
       log.error(`=== ${reasonLabel} UPDATE CHECK FAILED after ${duration}ms ===`);
-      log.error(`Error checking for updates (${reason}):`, error);
-      log.error('Error details:', {
-        message: error.message,
-        stack: error.stack,
-        name: error.name,
-        code: 'code' in error ? error.code : undefined,
-      });
+      log.error(`Error checking for updates (${reason}):`, errorTrace(error));
 
       // If electron-updater fails, try GitHub API as fallback
       if (
@@ -607,7 +588,7 @@ export function setupAutoUpdater(tray?: Tray) {
         error.message.includes('No published versions')
       ) {
         log.info(`Using GitHub API fallback for ${reason} update check...`);
-        log.info('Fallback triggered by error containing:', error.message);
+        log.info('Fallback triggered by error:', errorKind(error));
         isUsingGitHubFallback = true;
 
         try {
@@ -643,7 +624,10 @@ export function setupAutoUpdater(tray?: Tray) {
             });
           }
         } catch (fallbackError) {
-          log.error(`GitHub fallback also failed during ${reason} check:`, fallbackError);
+          log.error(
+            `GitHub fallback also failed during ${reason} check:`,
+            errorKind(fallbackError)
+          );
         }
       }
     } finally {
@@ -659,13 +643,12 @@ export function setupAutoUpdater(tray?: Tray) {
   // Handle update events
   autoUpdater.on('checking-for-update', () => {
     log.info('Auto-updater: Checking for update...');
-    log.info(`Auto-updater: Feed URL during check: ${autoUpdater.getFeedURL()}`);
     lastReportedProgress = 0; // Reset progress tracking for new check
     sendStatusToWindow('checking-for-update');
   });
 
   autoUpdater.on('update-available', (info: UpdateInfo) => {
-    log.info('Update available:', info);
+    log.info('Update available:', info.version);
     // electron-updater answered, so it is the path: a fallback chosen after an
     // earlier failed check no longer applies.
     isUsingGitHubFallback = false;
@@ -676,21 +659,14 @@ export function setupAutoUpdater(tray?: Tray) {
   });
 
   autoUpdater.on('update-not-available', (info: UpdateInfo) => {
-    log.info('Update not available:', info);
+    log.info('Update not available:', info.version);
     isUsingGitHubFallback = false;
     clearUpdateAvailabilityUnlessDownloaded();
     sendStatusToWindow('update-not-available', info);
   });
 
   autoUpdater.on('error', async (err) => {
-    log.error('Error in auto-updater:', err);
-    log.error('Auto-updater error details:', {
-      message: err.message,
-      stack: err.stack,
-      name: err.name,
-      code: 'code' in err ? err.code : undefined,
-      toString: err.toString(),
-    });
+    log.error('Error in auto-updater:', errorTrace(err));
 
     // A failed download is reported once, by startUpdateDownload, which also
     // sees this error as its rejection. Treating it here as well sent it down
@@ -700,7 +676,7 @@ export function setupAutoUpdater(tray?: Tray) {
     // Squirrel.Mac staging or installing the update: the install failed, and
     // the person must see why rather than a Restart button that does nothing.
     if (process.platform === 'darwin' && macInstall.ownsErrors) {
-      macInstall.fail(err.message);
+      macInstall.fail(err.message, errorKind(err));
       return;
     }
 
@@ -712,7 +688,7 @@ export function setupAutoUpdater(tray?: Tray) {
       err.message.includes('No published versions')
     ) {
       log.info('Falling back to GitHub API for update check...');
-      log.info('Fallback triggered by error:', err.message);
+      log.info('Fallback triggered by error:', errorKind(err));
       isUsingGitHubFallback = true;
 
       try {
@@ -744,7 +720,7 @@ export function setupAutoUpdater(tray?: Tray) {
           });
         }
       } catch (fallbackError) {
-        log.error('GitHub fallback also failed:', fallbackError);
+        log.error('GitHub fallback also failed:', errorKind(fallbackError));
         sendStatusToWindow('error', 'Unable to check for updates. Check your internet connection.');
       }
     } else {
@@ -770,7 +746,7 @@ export function setupAutoUpdater(tray?: Tray) {
   });
 
   autoUpdater.on('update-downloaded', (info: UpdateInfo) => {
-    log.info('Update downloaded:', info);
+    log.info('Update downloaded:', info.version);
     if (process.platform === 'darwin') {
       // Not installable yet: Squirrel.Mac stages it first, and macInstall says
       // `update-downloaded` to the windows once it has.
@@ -839,10 +815,11 @@ function startUpdateDownload(version: string): Promise<string | null> {
     .then(() => null)
     .catch((error: unknown) => {
       if (error instanceof Error && error.name === 'CancellationError') return null;
-      log.error('[update] Update download failed:', error);
+      log.error('[update] Update download failed:', errorKind(error));
       const message = describeUpdateDownloadError(error);
-      if (process.platform === 'darwin' && macInstall.ownsErrors) macInstall.fail(message);
-      else sendStatusToWindow('error', message);
+      if (process.platform === 'darwin' && macInstall.ownsErrors) {
+        macInstall.fail(message, errorKind(error));
+      } else sendStatusToWindow('error', message);
       return message;
     })
     .finally(() => {
@@ -918,15 +895,13 @@ async function githubAutoDownload(
       githubUpdateInfo.extractedPath = downloadResult.extractedPath;
       sendStatusToWindow('update-downloaded', { version: latestVersion });
     } else {
-      log.error(
-        `GitHub auto-download failed${contextLabel ? ` (${contextLabel})` : ''}:`,
-        downloadResult.error
-      );
+      // githubUpdater has logged what kind of failure it was.
+      log.error(`GitHub auto-download failed${contextLabel ? ` (${contextLabel})` : ''}`);
     }
   } catch (downloadError) {
     log.error(
       `Error during GitHub auto-download${contextLabel ? ` (${contextLabel})` : ''}:`,
-      downloadError
+      errorKind(downloadError)
     );
   }
 }

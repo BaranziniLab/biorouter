@@ -376,7 +376,11 @@ pub(crate) async fn usage_limit_state(
                 });
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(session_id, "could not estimate the next request: {e:#}"),
+            Err(e) => tracing::warn!(
+                session_id,
+                "could not estimate the next request: {}",
+                biorouter::logging::error_kind(&e)
+            ),
         }
     }
     let warning = warning.filter(|_| reached.is_none());

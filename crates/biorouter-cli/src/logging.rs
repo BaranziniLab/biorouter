@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
+use biorouter::logging::{LogFile, LIBRARY_DIRECTIVES};
 use std::sync::Arc;
 use std::sync::Once;
 use tokio::sync::Mutex;
-use tracing_appender::rolling::Rotation;
 use tracing_subscriber::{
     filter::LevelFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer,
     Registry,
@@ -16,7 +16,7 @@ static INIT: Once = Once::new();
 
 /// Sets up the logging infrastructure for the application.
 /// This includes:
-/// - File-based logging with JSON formatting (DEBUG level)
+/// - A JSON log file in `logs/cli/` (DEBUG level; see [`biorouter::logging`])
 /// - No console output (all logs go to files only)
 /// - Optional error capture layer for benchmarking
 pub fn setup_logging(
@@ -41,31 +41,20 @@ fn setup_logging_internal(
 
     let mut setup = || {
         result = (|| {
-            let log_dir = biorouter::logging::prepare_log_directory("cli", true)?;
-            let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
-            let log_filename = if let Some(n) = name {
-                format!("{}-{}.log", timestamp, n)
-            } else {
-                format!("{}.log", timestamp)
-            };
-            let file_appender = tracing_appender::rolling::RollingFileAppender::new(
-                Rotation::NEVER, // we do manual rotation via file naming and cleanup_old_logs
-                log_dir,
-                log_filename,
-            );
+            let log_file = LogFile::create("cli", name)?;
 
             // Create JSON file logging layer with all logs (DEBUG and above)
             let file_layer = fmt::layer()
                 .with_target(true)
                 .with_level(true)
-                .with_writer(file_appender)
+                .with_writer(log_file.clone())
                 .with_ansi(false)
                 .json();
 
             // Base filter
             let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
                 // Set default levels for different modules
-                EnvFilter::new("")
+                let filter = EnvFilter::new("")
                     // Set mcp-client to DEBUG
                     .add_directive("mcp_client=debug".parse().unwrap())
                     // Set biorouter module to DEBUG
@@ -73,7 +62,10 @@ fn setup_logging_internal(
                     // Set biorouter-cli to INFO
                     .add_directive("biorouter_cli=info".parse().unwrap())
                     // Set everything else to WARN
-                    .add_directive(LevelFilter::WARN.into())
+                    .add_directive(LevelFilter::WARN.into());
+                LIBRARY_DIRECTIVES.iter().fold(filter, |filter, directive| {
+                    filter.add_directive(directive.parse().unwrap())
+                })
             });
 
             // Start building the subscriber
@@ -104,6 +96,7 @@ fn setup_logging_internal(
                 subscriber
                     .try_init()
                     .context("Failed to set global subscriber")?;
+                log_file.log_problems();
                 Ok(())
             }
         })();

@@ -70,7 +70,8 @@ fn commands_or_default(
         Err(err) => {
             warn!(
                 "Failed to load {}: {}. Falling back to empty list.",
-                SLASH_COMMANDS_CONFIG_KEY, err
+                SLASH_COMMANDS_CONFIG_KEY,
+                err.for_log()
             );
             Vec::new()
         }
@@ -466,5 +467,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["123", "foo.bar", "révision"]
         );
+    }
+
+    #[test]
+    fn commands_that_do_not_parse_stay_out_of_the_log() {
+        let error = serde_json::from_str::<Vec<SlashCommandMapping>>("\"zebraword\"").unwrap_err();
+        crate::test_tracing::unmarked(&["Failed to load slash_commands"], || {
+            assert!(commands_or_default(Err(error.into())).is_empty());
+        });
     }
 }

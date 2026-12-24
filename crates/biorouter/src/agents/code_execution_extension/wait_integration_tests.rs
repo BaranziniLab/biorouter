@@ -1,5 +1,6 @@
 use super::*;
 use crate::execution::manager::AgentManager;
+use crate::privacy::ProviderTier;
 use crate::tool_monitor::jobs::{self, JobCheck, LocalKind};
 
 async fn shared_harness(results: Vec<CallToolResult>) -> Harness {
@@ -167,8 +168,8 @@ async fn script_watch_job_accepts_a_job_id() {
         &harness.session_id,
         "registered-job",
         incarnation,
-        LocalKind::Tool,
-        "fixture job",
+        (LocalKind::Tool, "fixture job"),
+        ProviderTier::Public,
         CancellationToken::new(),
         &mut start,
     )

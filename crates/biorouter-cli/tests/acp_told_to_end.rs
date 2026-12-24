@@ -23,7 +23,7 @@ use biorouter::agents::stopped_turn::{TURN_CUT_OFF_NOTICE, TURN_STOPPED_NOTICE};
 use biorouter::conversation::message::Message;
 use biorouter::session::SessionManager;
 use biorouter::workspace_services::{
-    KbPrimaryChoice, KbSelectionView, WorkspaceServices, WorkspaceTurnLease,
+    DetachedTurnReach, KbPrimaryChoice, KbSelectionView, WorkspaceServices, WorkspaceTurnLease,
 };
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -692,7 +692,12 @@ impl WorkspaceServices for Jobs {
     async fn stop_agent(&self, _: &str) -> Result<(), String> {
         Ok(())
     }
-    async fn start_detached_turn(&self, _: &str, _: Message) -> Result<String, String> {
+    async fn start_detached_turn(
+        &self,
+        _: &str,
+        _: Message,
+        _: DetachedTurnReach,
+    ) -> Result<String, String> {
         Err("not here".into())
     }
     async fn start_session(

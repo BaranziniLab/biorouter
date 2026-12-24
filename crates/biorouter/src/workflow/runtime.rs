@@ -483,7 +483,8 @@ pub async fn supervision_notice(
         Err(error) => {
             tracing::warn!(
                 session_id,
-                "could not read whether a workflow seeded this chat: {error:#}"
+                "could not read whether a workflow seeded this chat: {}",
+                crate::logging::error_kind(&error)
             );
             false
         }

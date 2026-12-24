@@ -303,29 +303,32 @@ impl Provider for TetrateProvider {
         let response = match self.api_client.response_get("v1/models").await {
             Ok(response) => response,
             Err(e) => {
-                tracing::warn!("Failed to fetch models from Tetrate Agent Router Service API: {}, falling back to manual model entry", e);
+                tracing::warn!(
+                    "Failed to fetch models from Tetrate Agent Router Service API: {}, falling back to manual model entry",
+                    crate::logging::error_kind(&e)
+                );
                 return Ok(None);
             }
         };
 
         // Handle JSON parsing failures gracefully
+        let status = response.status().as_u16();
         let json: serde_json::Value = match response.json().await {
             Ok(json) => json,
             Err(e) => {
-                tracing::warn!("Failed to parse Tetrate Agent Router Service API response as JSON: {}, falling back to manual model entry", e);
+                tracing::warn!(
+                    "Failed to parse Tetrate Agent Router Service API response as JSON: {}, falling back to manual model entry",
+                    crate::logging::request_error(&e)
+                );
                 return Ok(None);
             }
         };
 
         // Check for error in response
-        if let Some(err_obj) = json.get("error") {
-            let msg = err_obj
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown error");
+        if json.get("error").is_some() {
             tracing::warn!(
                 "Tetrate Agent Router Service API returned an error: {}",
-                msg
+                crate::logging::refusal(status, &json)
             );
             return Ok(None);
         }
@@ -467,6 +470,26 @@ mod hosted_refresh_route_tests {
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    fn provider(host: String) -> TetrateProvider {
+        TetrateProvider {
+            api_client: ApiClient::new(host, AuthMethod::BearerToken("fixture".into())).unwrap(),
+            model: ModelConfig::new_or_fail("claude-opus-5-5"),
+            supports_streaming: true,
+            name: "tetrate".into(),
+        }
+    }
+
+    #[test]
+    fn a_refused_model_list_is_logged_by_its_status_and_code() {
+        let text = crate::test_tracing::logged_when_the_model_list_is_refused(provider);
+        for line in [
+            "Service API returned an error: HTTP 403 (code no_access)\n",
+            "Service API response as JSON: the reply could not be read,",
+        ] {
+            assert!(text.contains(line), "no {line:?} in:\n{text}");
+        }
+    }
+
     #[tokio::test]
     async fn hosted_refresh_tetrate_live_account_list_keeps_protocol_exclusions() {
         let server = MockServer::start().await;
@@ -480,14 +503,11 @@ mod hosted_refresh_route_tests {
             ]})))
             .mount(&server)
             .await;
-        let provider = TetrateProvider {
-            api_client: ApiClient::new(server.uri(), AuthMethod::BearerToken("fixture".into()))
-                .unwrap(),
-            model: ModelConfig::new_or_fail("claude-opus-5-5"),
-            supports_streaming: true,
-            name: "tetrate".into(),
-        };
-        let supported = provider.fetch_supported_models().await.unwrap().unwrap();
+        let supported = provider(server.uri())
+            .fetch_supported_models()
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(supported, ["claude-sonnet-5-5"]);
     }
 }

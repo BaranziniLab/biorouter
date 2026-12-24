@@ -63,3 +63,28 @@ fn test_pkce_verifier_length_bounds() {
     assert!(flow.code_verifier.len() >= 43);
     assert!(flow.code_verifier.len() <= 128);
 }
+
+#[test]
+fn a_refused_sign_in_code_and_the_reply_stay_out_of_the_log() {
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let (refused, text) = crate::test_tracing::logged_by(async {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {"code": "invalid_code", "message": "zebraword is not valid"},
+            })))
+            .mount(&server)
+            .await;
+        PkceAuthFlow::new()
+            .unwrap()
+            .exchange_code_at(&server.uri(), "zebraword".to_owned())
+            .await
+    });
+
+    assert!(refused.unwrap_err().to_string().contains("zebraword"));
+    assert!(text.contains("HTTP 403 (code invalid_code)"), "{text}");
+    assert!(!text.contains("zebraword"), "{text}");
+    // The desktop app logs what the daemon prints, and a test cannot capture that here.
+    assert!(!include_str!("mod.rs").contains("eprintln!"));
+}

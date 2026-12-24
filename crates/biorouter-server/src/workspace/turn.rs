@@ -136,6 +136,12 @@ pub struct TurnExtras {
     pub register_active_work: bool,
     /// What kind of turn this is; supplies the `session_type` telemetry label.
     pub kind: TurnKind,
+    /// The turn was started by a caller that can reach only public work, so it
+    /// may run only as a public one (issue #56). `start_detached_turn` has
+    /// checked that already; this carries the limit to `Agent::reply`, which
+    /// asks again as it samples the model, so a model switched in between ends
+    /// the turn before anything is sent. `false` for a turn a person starts.
+    pub public_only: bool,
 }
 
 pub struct TurnRequest {
@@ -556,7 +562,8 @@ async fn restore_delegated_runtime_profile(
         Err(e) => {
             tracing::error!(
                 session_id,
-                "turn: failed to restore subagent runtime profile: {e}"
+                "turn: failed to restore subagent runtime profile: {}",
+                biorouter::logging::error_kind(&e)
             );
             evict_partially_restored_child(state, session_id).await;
             publish_turn_error(
@@ -645,7 +652,10 @@ async fn prepare_turn(
     let agent = match state.get_agent(session_id.to_string()).await {
         Ok(agent) => agent,
         Err(e) => {
-            tracing::error!("turn: failed to get session agent: {e}");
+            tracing::error!(
+                "turn: failed to get session agent: {}",
+                biorouter::logging::error_kind(&e)
+            );
             publish_turn_error(
                 session_id,
                 format!("Failed to get session agent: {e}"),
@@ -695,7 +705,8 @@ async fn prepare_turn(
     if let Err(e) = agent.restore_persisted_provider_if_missing(&session).await {
         tracing::error!(
             session_id,
-            "turn: failed to restore persisted provider: {e}"
+            "turn: failed to restore persisted provider: {}",
+            biorouter::logging::error_kind(&e)
         );
         abandon_prepared_turn(session_id, &agent).await;
         publish_turn_error(
@@ -1042,7 +1053,7 @@ async fn run_turn_body(
         &state,
         &session_id,
         &agent,
-        (user_message, &session_config),
+        (user_message, &session_config, extras.public_only),
         &cancel_token,
         (&all_messages, turn_message_start),
         &outcome,
@@ -1160,7 +1171,10 @@ async fn drive_turn_with_continuations<'a>(
                 {
                     tracing::error!("turn: failed to settle accepted interrupts: {settle}");
                 }
-                tracing::error!("turn: failed to continue the turn for a steer: {error:?}");
+                tracing::error!(
+                    "turn: failed to continue the turn for a steer: {}",
+                    biorouter::logging::error_kind(&error)
+                );
                 publish_turn_error(
                     session_id,
                     error.to_string(),
@@ -1242,7 +1256,7 @@ async fn open_reply_stream<'a>(
     state: &AppState,
     session_id: &str,
     agent: &'a biorouter::agents::Agent,
-    (user_message, session_config): (Message, &SessionConfig),
+    (user_message, session_config, public_only): (Message, &SessionConfig, bool),
     cancel_token: &CancellationToken,
     turn_messages: (&Conversation, usize),
     outcome: &AtomicU8,
@@ -1256,7 +1270,14 @@ async fn open_reply_stream<'a>(
             Some(cancel_token.clone()),
         )
     });
-    match reply.await {
+    // The limit covers the reply's own prologue, where the model is sampled, and
+    // ends with it: a person's later message in the same turn is not under it.
+    let opened = if public_only {
+        biorouter::privacy::next_turn::public_only(reply).await
+    } else {
+        reply.await
+    };
+    match opened {
         Ok(stream) => Some(stream),
         Err(e) => {
             biorouter::agents::boxed_off_frame(|| abandon_prepared_turn(session_id, agent)).await;
@@ -1320,7 +1341,10 @@ async fn report_reply_start_failure(
     turn_messages: (&Conversation, usize),
     outcome: &AtomicU8,
 ) {
-    tracing::error!("turn: failed to start reply stream: {error:?}");
+    tracing::error!(
+        "turn: failed to start reply stream: {}",
+        biorouter::logging::error_kind(error)
+    );
     // Before the terminal, so the child's chat says why the turn stopped first.
     let cancelled = cancel_token.is_cancelled();
     let stop_cause = note_child_turn_stop_cause(state, session_id, cancelled).await;
@@ -1683,7 +1707,10 @@ async fn publish_stream_failure(
             return;
         }
     }
-    tracing::error!("turn: stream error: {error}");
+    tracing::error!(
+        "turn: stream error: {}",
+        biorouter::logging::error_kind(&error)
+    );
     publish_turn_error(
         session_id,
         error.to_string(),
@@ -5022,5 +5049,36 @@ mod tests {
             .iter()
             .filter_map(|c| c.as_text())
             .any(|t| t.contains(needle))
+    }
+
+    /// The chat is told what went wrong. An error's text can quote the chat, so the log is not.
+    #[test]
+    fn a_failed_reply_stream_is_logged_by_the_kind_of_its_error() {
+        let sid = "stream-error-out-of-the-log";
+        let mut told = session_events::subscribe(sid);
+        let failed = async {
+            let stream = futures::stream::iter(vec![Err(anyhow::anyhow!("zebraword"))]);
+            drive_stream(
+                sid,
+                stream.boxed(),
+                (
+                    &CancellationToken::new(),
+                    &crate::state::TurnStopRecord::detached(true),
+                ),
+                &mut Conversation::new_unvalidated(Vec::new()),
+                None,
+                &mut Vec::new(),
+            )
+            .await
+        };
+        assert!(biorouter_mcp::test_tracing::unmarked_after(
+            &["turn: stream error: unknown"],
+            failed
+        ));
+        let mut answered = Vec::new();
+        while let Ok(event) = told.try_recv() {
+            answered.push(format!("{event:?}"));
+        }
+        assert!(answered.concat().contains("zebraword"), "{answered:?}");
     }
 }

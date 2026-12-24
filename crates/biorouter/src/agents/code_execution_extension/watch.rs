@@ -17,7 +17,7 @@ pub use durable::{restore_job_watches, restore_watch_agent, saved_watch_count, W
 use super::wait::{self, CheckReading, Until, WaitEnd, WaitForParams, WaitPlan, WaitUntilParam};
 use super::{CodeExecutionClient, CollectedArtifacts, ManagedCheck};
 use crate::agents::extension_manager::ExtensionManager;
-use crate::privacy::CallCapability;
+use crate::privacy::{CallCapability, ProviderTier};
 use crate::tool_monitor::job_status::JobActivity;
 use crate::tool_monitor::jobs::{self, Job, JobCheck, LocalKind};
 use crate::tool_monitor::poll_pacing::PacingMode;
@@ -305,8 +305,21 @@ pub(super) trait WatchHost: Send + Sync {
     }
     /// Whether a turn started now could raise an approval no window can show.
     async fn approvals_would_go_unseen(&self, session_id: &str) -> bool;
-    /// Start a turn in the chat on `text`. `Ok` is the turn id.
-    async fn start_turn(&self, session_id: &str, text: &str) -> Result<String, String>;
+    /// Whether work started on `started_on` may wake the chat as it is now, or
+    /// add text its model reads (issue #56).
+    ///
+    /// A chat can move to a private model while a job runs. Work started when it
+    /// could reach only public work, or by a direct tool call, which never reaches
+    /// more, may not start or steer a turn on that model.
+    async fn may_wake(&self, session_id: &str, started_on: ProviderTier) -> bool;
+    /// Start a turn in the chat on `text`, for work started on `started_on`. `Ok`
+    /// is the turn id.
+    async fn start_turn(
+        &self,
+        session_id: &str,
+        text: &str,
+        started_on: ProviderTier,
+    ) -> Result<String, String>;
     /// Store `text` in the chat as a note, with no turn.
     async fn append_note(
         &self,
@@ -453,10 +466,31 @@ impl WatchHost for LiveHost {
         }
     }
 
-    async fn start_turn(&self, session_id: &str, text: &str) -> Result<String, String> {
+    async fn may_wake(&self, session_id: &str, started_on: ProviderTier) -> bool {
+        if started_on.is_private() || !crate::privacy::privacy_tiers_enabled() {
+            return true;
+        }
+        let Ok(row) = self.session_manager.get_session(session_id, false).await else {
+            return false;
+        };
+        let live = self.agent(session_id).await;
+        !row.privacy_tier.is_private()
+            && crate::privacy::next_turn::next_turn_is_public(&row, live.as_deref()).await
+    }
+
+    async fn start_turn(
+        &self,
+        session_id: &str,
+        text: &str,
+        started_on: ProviderTier,
+    ) -> Result<String, String> {
         let services = crate::workspace_services::get().ok_or("no Biorouter daemon is running")?;
         services
-            .start_detached_turn(session_id, Self::message(session_id, text))
+            .start_detached_turn(
+                session_id,
+                Self::message(session_id, text),
+                crate::workspace_services::DetachedTurnReach::OwnChat(started_on),
+            )
             .await
     }
 
@@ -601,6 +635,9 @@ pub(super) struct WatchSpec {
     pub note: String,
     /// Seconds the watch may last.
     pub max_wait: u64,
+    /// The tier of the call that set the watch, which is what it may wake the
+    /// chat with ([`WatchHost::may_wake`]).
+    pub started_on: ProviderTier,
 }
 
 /// How a watch ended.
@@ -867,6 +904,9 @@ pub(super) enum Delivery {
     /// (a reached usage limit, approvals nobody could see, a turn that could
     /// not start), or a cancellation.
     Noted,
+    /// The work may not wake this chat ([`WatchHost::may_wake`]): the person got
+    /// [`NOT_RESUMED`], and nothing the model reads was added.
+    Withheld,
     /// Nothing could be stored; the reason was logged.
     Lost,
 }
@@ -875,13 +915,41 @@ fn is_busy(error: &str) -> bool {
     error.contains("already in flight")
 }
 
+/// What the person reads in place of a wake that [`WatchHost::may_wake`] refused.
+/// It names no job, and the model never reads it.
+pub(super) const NOT_RESUMED: &str = "A background job in this chat has ended or is no longer \
+     followed. The chat was not resumed, because it uses a private model and the job is not \
+     recorded as started on one. Send any message to continue.";
+
+/// Ask [`WatchHost::may_wake`] and tell the person when the answer is no. Asked
+/// before every steer, turn and note a job's end adds to a chat.
+pub(super) async fn withheld(
+    host: &dyn WatchHost,
+    session_id: &str,
+    started_on: ProviderTier,
+    incarnation: Option<i64>,
+) -> bool {
+    if host.may_wake(session_id, started_on).await {
+        return false;
+    }
+    if incarnation.is_none() || host.incarnation(session_id).await == incarnation {
+        if let Err(error) = host.append_notice(session_id, NOT_RESUMED).await {
+            tracing::warn!(
+                session_id,
+                "a job watch could not store its notice: {error}"
+            );
+        }
+    }
+    true
+}
+
 /// Resume the chat once with `text`: a steer into a running turn, otherwise a
 /// new turn, otherwise a note. A chat paused by a usage limit gets a note and
 /// no turn.
 pub(super) async fn deliver(
     host: &dyn WatchHost,
     session_id: &str,
-    text: &str,
+    (text, started_on): (&str, ProviderTier),
     unit: Duration,
     steer_key: Option<&str>,
     incarnation: Option<i64>,
@@ -889,6 +957,9 @@ pub(super) async fn deliver(
     let note = |extra: String| async move {
         if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
             return Delivery::Lost;
+        }
+        if withheld(host, session_id, started_on, incarnation).await {
+            return Delivery::Withheld;
         }
         let body = if extra.is_empty() {
             text.to_string()
@@ -919,6 +990,9 @@ pub(super) async fn deliver(
         if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
             return Delivery::Lost;
         }
+        if withheld(host, session_id, started_on, incarnation).await {
+            return Delivery::Withheld;
+        }
         if host.turn_active(session_id) {
             match host.try_steer(session_id, text, steer_key).await {
                 Ok(()) => return Delivery::Steered,
@@ -940,7 +1014,7 @@ pub(super) async fn deliver(
         if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
             return Delivery::Lost;
         }
-        match host.start_turn(session_id, text).await {
+        match host.start_turn(session_id, text, started_on).await {
             Ok(turn) => return Delivery::TurnStarted(turn),
             Err(error) if is_busy(&error) => last_error = error,
             Err(error) => {
@@ -1016,7 +1090,7 @@ async fn deliver_finished(manager: &Arc<crate::session::SessionManager>, event: 
         host.as_ref(),
         session_id,
         &event.job_id,
-        &text,
+        (&text, job.started_on),
         job.incarnation,
         session.session_type == crate::session::SessionType::User && !job.wake_muted(),
     )
@@ -1061,7 +1135,7 @@ async fn deliver_finish_note(
     host: &dyn WatchHost,
     session_id: &str,
     job_id: &str,
-    text: &str,
+    (text, started_on): (&str, ProviderTier),
     incarnation: i64,
     wake: bool,
 ) {
@@ -1070,7 +1144,7 @@ async fn deliver_finish_note(
         deliver(
             host,
             session_id,
-            text,
+            (text, started_on),
             wait::wait_unit(),
             Some(&key),
             Some(incarnation),
@@ -1079,6 +1153,9 @@ async fn deliver_finish_note(
     } else {
         while host.incarnation(session_id).await == Some(incarnation) {
             if !host.turn_active(session_id) {
+                if withheld(host, session_id, started_on, Some(incarnation)).await {
+                    return;
+                }
                 if host
                     .append_note(session_id, text, Some(incarnation))
                     .await
@@ -1210,7 +1287,10 @@ async fn watch_task(
     };
     let resumes = matches!(report.end, WatchEnd::Job(_));
     let delivery = if resumes {
-        deliver(host.as_ref(), &spec.session_id, &text, unit, None, None).await
+        let work = (text.as_str(), spec.started_on);
+        deliver(host.as_ref(), &spec.session_id, work, unit, None, None).await
+    } else if withheld(host.as_ref(), &spec.session_id, spec.started_on, None).await {
+        Delivery::Withheld
     } else {
         match host.append_note(&spec.session_id, &text, None).await {
             Ok(()) => Delivery::Noted,
@@ -1511,7 +1591,7 @@ pub(super) async fn start_watch(
                     note,
                     max_wait,
                     turn,
-                    (job_id, identity),
+                    (job_id, identity, request.cap.tier()),
                 )
                 .await;
             }
@@ -1621,6 +1701,7 @@ async fn start_legacy_watch(
             admitted,
             note,
             max_wait,
+            started_on: cap.tier(),
         },
         FirstCheck {
             first,
@@ -2041,6 +2122,7 @@ mod tests {
             admitted: "{}".into(),
             note: "Summarise the export and plot it.".into(),
             max_wait: 3600,
+            started_on: ProviderTier::Public,
         };
         let big = serde_json::json!({
             "status": "completed",
@@ -2204,6 +2286,7 @@ mod watch_tests {
         steer_key: std::sync::Mutex<Option<String>>,
         agent_gone: AtomicBool,
         unseen_approvals: AtomicBool,
+        on_a_private_model: AtomicBool,
         busy_turns: AtomicU32,
         limit: std::sync::Mutex<Option<String>>,
         actions: std::sync::Mutex<Vec<String>>,
@@ -2224,6 +2307,10 @@ mod watch_tests {
         pub(super) fn set_turn_state(&self, active: bool, busy_starts: u32) {
             self.turn_active.store(active, Ordering::SeqCst);
             self.busy_turns.store(busy_starts, Ordering::SeqCst);
+        }
+
+        pub(super) fn set_on_a_private_model(&self) {
+            self.on_a_private_model.store(true, Ordering::SeqCst);
         }
 
         fn act(&self, what: &str, text: &str) {
@@ -2288,7 +2375,15 @@ mod watch_tests {
         async fn approvals_would_go_unseen(&self, _session_id: &str) -> bool {
             self.unseen_approvals.load(Ordering::SeqCst)
         }
-        async fn start_turn(&self, _session_id: &str, text: &str) -> Result<String, String> {
+        async fn may_wake(&self, _session_id: &str, started_on: ProviderTier) -> bool {
+            started_on.is_private() || !self.on_a_private_model.load(Ordering::SeqCst)
+        }
+        async fn start_turn(
+            &self,
+            _session_id: &str,
+            text: &str,
+            _started_on: ProviderTier,
+        ) -> Result<String, String> {
             if self
                 .busy_turns
                 .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -2409,8 +2504,8 @@ mod watch_tests {
             &harness.session_id,
             job_id,
             incarnation,
-            jobs::LocalKind::Tool,
-            "build",
+            (jobs::LocalKind::Tool, "build"),
+            ProviderTier::Public,
             CancellationToken::new(),
             &mut result,
         )
@@ -2511,11 +2606,150 @@ mod watch_tests {
         assert!(harness.host.actions().is_empty());
     }
 
+    const FINISHED: (&str, ProviderTier) = ("finished", ProviderTier::Public);
+
+    /// The person is told, and the model is not: no turn, no steer and no note.
+    fn assert_not_resumed(host: &FakeHost) {
+        assert!(host.actions().is_empty(), "{:?}", host.actions());
+        let told: Vec<String> = host
+            .notices()
+            .into_iter()
+            .filter(|notice| !notice.contains("This chat will continue by itself"))
+            .collect();
+        assert_eq!(told, [NOT_RESUMED]);
+    }
+
+    #[tokio::test]
+    async fn a_job_started_on_public_work_does_not_wake_a_chat_on_a_private_model() {
+        for (turn_active, wake) in [(false, true), (true, true), (false, false)] {
+            let host = FakeHost::default();
+            host.set_on_a_private_model();
+            host.set_turn_state(turn_active, 0);
+            deliver_finish_note(&host, "chat", "operation", FINISHED, 7, wake).await;
+            assert_not_resumed(&host);
+        }
+        // A usage limit stores a note the model reads, so it is asked there too.
+        let host = FakeHost::default();
+        host.set_on_a_private_model();
+        *host.limit.lock().unwrap() = Some("Limit reached.".into());
+        deliver_finish_note(&host, "chat", "operation", FINISHED, 7, true).await;
+        assert_not_resumed(&host);
+        // A chat that was replaced meanwhile is told nothing.
+        let host = FakeHost::default();
+        host.set_on_a_private_model();
+        deliver_finish_note(&host, "chat", "operation", FINISHED, 6, true).await;
+        assert!(host.actions().is_empty() && host.notices().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_job_started_on_a_private_model_wakes_its_chat() {
+        for (turn_active, expected) in [(false, "turn: finished"), (true, "steer: finished")] {
+            let host = FakeHost::default();
+            host.set_on_a_private_model();
+            host.set_turn_state(turn_active, 0);
+            let work = ("finished", ProviderTier::Private);
+            deliver_finish_note(&host, "chat", "operation", work, 7, true).await;
+            assert_eq!(host.actions(), [expected]);
+            assert!(host.notices().is_empty());
+        }
+    }
+
+    /// The job keeps the tier of the call that started it, so its end is judged
+    /// by that and not by the chat's model at the time.
+    #[tokio::test]
+    async fn a_finished_job_is_judged_by_the_call_that_started_it() {
+        let harness = harness(vec![]).await;
+        let event = finish_fixture(&harness, "operation").await;
+        harness.host.set_on_a_private_model();
+        deliver_finished(&harness.client.context.session_manager, &event).await;
+        assert_not_resumed(&harness.host);
+    }
+
+    #[tokio::test]
+    async fn a_watch_set_on_public_work_does_not_wake_a_chat_on_a_private_model() {
+        // The job ends, and the watch runs out of its own accord.
+        for (results, cancelled) in [
+            (vec![job("running"), job("completed")], false),
+            (vec![job("running")], true),
+        ] {
+            let h = harness(results).await;
+            let id = watch_id(&text_of(&watch(&h, job_args("private")).await));
+            h.host.set_on_a_private_model();
+            if cancelled {
+                assert!(biorouter_mcp::active_work::active_work().cancel(&id));
+            }
+            until_ended(&id).await;
+            assert_not_resumed(&h.host);
+        }
+    }
+
+    /// The daemon's own answer, from the chat's row.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_chat_is_woken_on_the_tier_its_work_started_on() {
+        use crate::privacy::SessionClassification;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(crate::session::SessionManager::new(
+            dir.path().to_path_buf(),
+        ));
+        let host = LiveHost {
+            session_manager: Arc::clone(&manager),
+        };
+        let chat = |name: &'static str, provider: &'static str, model: &'static str| {
+            let manager = Arc::clone(&manager);
+            async move {
+                let id = manager
+                    .create_session(
+                        std::env::temp_dir(),
+                        name.into(),
+                        crate::session::SessionType::User,
+                    )
+                    .await
+                    .unwrap()
+                    .id;
+                manager
+                    .update(&id)
+                    .provider_name(provider)
+                    .model_config(crate::model::ModelConfig::new_or_fail(model))
+                    .apply()
+                    .await
+                    .unwrap();
+                id
+            }
+        };
+        let public = chat("public model", "anthropic", "claude-sonnet-4-5").await;
+        let switched = chat("switched, not used yet", "versa_azure", "gpt-5.5").await;
+        let marked = chat("marked private", "versa_azure", "gpt-5.5").await;
+        manager
+            .update(&marked)
+            .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+            .apply()
+            .await
+            .unwrap();
+
+        for (id, started_on, may) in [
+            (&public, ProviderTier::Public, true),
+            (&public, ProviderTier::Private, true),
+            (&switched, ProviderTier::Public, false),
+            (&switched, ProviderTier::Private, true),
+            (&marked, ProviderTier::Public, false),
+            (&marked, ProviderTier::Private, true),
+        ] {
+            assert_eq!(
+                host.may_wake(id, started_on).await,
+                may,
+                "{id} on {started_on:?}"
+            );
+        }
+        // No row is no answer, and no answer is no.
+        assert!(!host.may_wake("no such chat", ProviderTier::Public).await);
+    }
+
     #[tokio::test]
     async fn a_current_user_turn_gets_a_keyed_finish_steer() {
         let host = FakeHost::default();
         host.set_turn_state(true, 0);
-        deliver_finish_note(&host, "chat", "operation", "finished", 7, true).await;
+        deliver_finish_note(&host, "chat", "operation", FINISHED, 7, true).await;
         assert_eq!(host.actions(), ["steer: finished"]);
         assert_eq!(
             *host.steer_key.lock().unwrap(),
@@ -2527,7 +2761,7 @@ mod watch_tests {
     async fn stale_incarnations_cannot_receive_finish_notes_or_turns() {
         let host = FakeHost::default();
         for wake in [true, false] {
-            deliver_finish_note(&host, "chat", "operation", "finished", 6, wake).await;
+            deliver_finish_note(&host, "chat", "operation", FINISHED, 6, wake).await;
         }
         assert!(host.actions().is_empty());
     }
@@ -2535,9 +2769,9 @@ mod watch_tests {
     #[tokio::test]
     async fn a_muted_finish_and_a_usage_limit_store_notes_without_turns() {
         let host = FakeHost::default();
-        deliver_finish_note(&host, "chat", "muted", "finished", 7, false).await;
+        deliver_finish_note(&host, "chat", "muted", FINISHED, 7, false).await;
         *host.limit.lock().unwrap() = Some("Limit reached.".into());
-        deliver_finish_note(&host, "chat", "limited", "finished", 7, true).await;
+        deliver_finish_note(&host, "chat", "limited", FINISHED, 7, true).await;
         let actions = host.actions();
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0], "note: finished");

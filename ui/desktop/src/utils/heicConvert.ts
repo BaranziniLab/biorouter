@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import log from 'electron-log';
+import { errorKind } from './logText';
 import {
   IMAGE_MAX_DIMENSION,
   IMAGE_MAX_PIXELS,
@@ -106,7 +107,7 @@ async function heicDimensions(filePath: string): Promise<{ width: number; height
     if (width <= 0 || height <= 0) return null;
     return { width, height };
   } catch (error) {
-    log.info('[heic] could not read dimensions:', error);
+    log.info('[heic] could not read dimensions:', errorKind(error));
     return null;
   }
 }
@@ -187,7 +188,7 @@ export async function heicToPng(filePath: string): Promise<Buffer | null> {
       await handle.close();
     }
   } catch (error) {
-    log.info('[heic] conversion failed:', error);
+    log.info('[heic] conversion failed:', errorKind(error));
     return null;
   } finally {
     await fs.rm(outDir, { recursive: true, force: true }).catch(() => {});

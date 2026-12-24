@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import log from './logger';
+import { errorKind } from './logText';
 
 /**
  * Ensures Windows shims are available in %LOCALAPPDATA%\Biorouter\bin
@@ -29,7 +30,7 @@ export async function ensureWinShims(): Promise<void> {
           await fs.promises.copyFile(src, dst); // overwrites with newer build
           log.info(`Copied Windows shim: ${shim} to ${dst}`);
         } catch (e) {
-          log.error(`Failed to copy shim ${shim}`, e);
+          log.error(`Failed to copy shim ${shim}`, errorKind(e));
         }
       })
     );
@@ -55,7 +56,7 @@ export async function ensureWinShims(): Promise<void> {
     // AFTER all standard locations so system git always wins if present.
     await ensureBundledGit(srcDir, localAppData);
   } catch (error) {
-    log.error('Failed to ensure Windows shims:', error);
+    log.error('Failed to ensure Windows shims:', errorKind(error));
   }
 }
 
@@ -113,7 +114,10 @@ async function replaceBundledGit(srcGitDir: string, dstGitDir: string): Promise<
     try {
       await fs.promises.rm(backupDir, { recursive: true, force: true });
     } catch (error) {
-      log.error(`Bundled Git was updated but its old backup remains at ${backupDir}`, error);
+      log.error(
+        `Bundled Git was updated but its old backup remains at ${backupDir}`,
+        errorKind(error)
+      );
     }
   }
 }
