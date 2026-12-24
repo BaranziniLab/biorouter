@@ -184,6 +184,10 @@ def _long_outage(record):
     checks = _comes_back("long-outage")(record)
     # From the first dial after the loss to the return, no quiet stretch over 6 minutes.
     start, back = record["marks"]["down"], record["marks"]["back"]
+    # A server that answers and closes the connection is another fault, tried every 10 minutes.
+    saw = {str(last_state(record, one["id"], back)) for one in record["connections"]}
+    checks.add("the server could not be reached", all(one.endswith("/network") for one in saw),
+               ", ".join(sorted(saw)), "network, for each")
     tried = bridge_dials(record, start, back)
     # ssh itself needs up to 2 minutes to see that a silent link is gone, and one dial takes 30 s.
     stretches = gaps([start + 150, *[when for when in tried if when > start + 150], back])

@@ -184,7 +184,7 @@ def _outage(minutes, cut, watch_all=False):
         if cut:
             ctx.cut()
         ctx.probe()
-        ctx.wait(minutes * MINUTE - 7, scaled=minutes > 1)
+        ctx.wait(minutes * MINUTE - 7)
         ctx.probe()
         if ctx.broken != "stays-down":
             ctx.lab.network(True)
@@ -198,21 +198,29 @@ def _outage(minutes, cut, watch_all=False):
     return run
 
 
-def frozen_server(ctx):
-    ctx.begin()
-    ctx.lab.pause(True)
-    ctx.mark("down")
-    ctx.probe()
-    ctx.wait(3 * MINUTE, scaled=True)
-    ctx.probe()
-    if ctx.broken != "stays-down":
-        ctx.lab.pause(False)
-    ctx.mark("back")
-    ctx.wait(judge.LIMITS[ctx.run])
-    if ctx.broken == "stays-down":
-        ctx.lab.pause(False)  # so that the log can be read; the watch has ended by then
-        ctx.lab.stop_brokers()
-    ctx.finish()
+def _no_answer(minutes, watch_all=False):
+    """The server stops answering, as one that nobody can reach. Without its network it would not do
+    for a long one: Docker then takes each connection itself and closes it, which is another fault."""
+    def run(ctx):
+        ctx.begin()
+        ctx.lab.pause(True)
+        ctx.mark("down")
+        ctx.probe()
+        ctx.wait(minutes * MINUTE, scaled=True)
+        ctx.probe()
+        if ctx.broken != "stays-down":
+            ctx.lab.pause(False)
+        ctx.mark("back")
+        limit = judge.LIMITS[ctx.run]
+        if watch_all:
+            ctx.wait(limit)
+        else:
+            ctx.until(ctx.all_up, limit + 5, settle=10)
+        if ctx.broken == "stays-down":
+            ctx.lab.pause(False)  # so that the log can be read; the watch has ended by then
+            ctx.lab.stop_brokers()
+        ctx.finish()
+    return run
 
 
 def frozen_workspace(ctx):
@@ -266,6 +274,7 @@ def silent_login(ctx):
 
 def jump_key(ctx):
     ctx.begin(workspaces=2, jump=True, via_jump=True)
+    ctx.mark("down")
     ctx.lab.restart(ctx.lab.hop)
     if ctx.broken == "stays-down":
         ctx.lab.login_mode("password", "hop", ctx.lab.hop)
@@ -639,8 +648,8 @@ def odd_lines(folder, since):
 RUNS = {
     "drop": _outage(0.5, cut=False, watch_all=True),
     "drop-cut": _outage(0.5, cut=True),
-    "long-outage": _outage(90, cut=False),
-    "frozen-server": frozen_server,
+    "long-outage": _no_answer(90),
+    "frozen-server": _no_answer(3, watch_all=True),
     "frozen-workspace": frozen_workspace,
     "silent-login": silent_login,
     "jump-key": jump_key,

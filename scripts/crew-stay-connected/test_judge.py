@@ -64,6 +64,8 @@ def waiting(record, when, reason="needs_you/sign_in"):
 def good_long_outage():
     record = returns("long-outage", T + 5410, 200)
     record["dials"] = [bridge(T + 10 + 150 + 300 * n) for n in range(18)]
+    for one in record["states"].values():
+        one[1][1] = "reconnecting/network"
     return record
 
 
@@ -232,7 +234,8 @@ SPOILED = {
     "server-restart": COMES_BACK, "service-restart": COMES_BACK, "frozen-workspace": ONE_BACK,
     "long-outage": COMES_BACK + [
         (lambda r: r.update(dials=r["dials"][:9]), "no gap over 6 minutes"),
-        (lambda r: r.update(dials=[]), "no gap over 6 minutes")],
+        (lambda r: r.update(dials=[]), "no gap over 6 minutes"),
+        (lambda r: r["states"]["b"][1].__setitem__(1, "retrying/closed_early"), "could not be reached")],
     "frozen-server": AWAY + [
         (slow_list, "under 50 ms"), (busy_computer, "under 50 ms"),
         (lambda r: r.update(list_ms=[]), "under 50 ms"), (put(["missed"], 30), "answered throughout")],
