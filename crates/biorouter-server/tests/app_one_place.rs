@@ -1030,11 +1030,16 @@ fn a_turn_that_waits_can_be_stopped() {
         let told = second
             .until("the notice", |frame| frame["cmd"] == "notify")
             .await;
-        let told = told.last().unwrap()["message"].as_str().unwrap();
+        let told = told.last().unwrap();
         assert!(
-            told.starts_with("Another answer is still being written"),
+            told["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Another answer is still being written"),
             "{told}"
         );
+        // The page's own clock runs from the call. It gives the wait on top.
+        assert_eq!(told["waitsMs"], 120_000, "{told}");
         second.sends(json!({"type": "cancel"})).await;
         let ended = second.turn().await;
         assert_eq!(kinds(&ended).last(), Some(&"done"), "{ended:?}");
@@ -1147,3 +1152,134 @@ fn the_stop_of_the_desktop_reaches_the_page() {
 // ---------------------------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------------------------
+
+/// The notice with `text` in it.
+fn notice<'a>(frames: &'a [Value], text: &str) -> Option<&'a Value> {
+    frames.iter().find(|frame| {
+        frame["cmd"] == "notify"
+            && frame["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(text))
+    })
+}
+
+impl Window {
+    /// The notice that follows a refused turn.
+    async fn is_notified(&mut self) -> Value {
+        let frames = self
+            .until("a notice", |frame| frame["cmd"] == "notify")
+            .await;
+        frames.last().unwrap().clone()
+    }
+}
+
+/// A public main agent beside a private profile. The page says at its opening what will happen,
+/// and afterwards what happened, once in a load for good, with the way to a new conversation.
+#[test]
+fn the_person_is_told_when_the_main_agent_stops() {
+    with_the_daemon(|daemon| async move {
+        const BEFORE: &str = "Once \"critic\" has answered on its private model";
+        const AFTER: &str = "the main agent uses a public model, so it no longer answers here";
+        let app = App::new(
+            daemon,
+            "one-place-told",
+            json!({
+                "model": ollama(CLOUD),
+                "orchestration": {"agents": {"critic": {"model": ollama(HOME)}}},
+            }),
+        );
+        let load = app.loads().await;
+        let mut page = app.connects(&load, "told-browser").await.unwrap();
+        // The page's own frames of its opening end where the first turn begins.
+        let mut opening = page.says("a public question").await;
+        opening.append(&mut page.seen);
+        let told = notice(&opening, BEFORE).unwrap_or_else(|| panic!("{opening:?}"));
+        assert_eq!(told["timeoutMs"], 0, "{told}");
+        assert!(told.get("button").is_none(), "{told}");
+
+        // The connection comes back. The notice is still on the page.
+        drop(page);
+        let mut page = app.connects(&load, "told-browser").await.unwrap();
+        let mut again = page.asks("critic", "and what do you say").await;
+        again.append(&mut page.seen);
+        assert_eq!(kinds(&again).last(), Some(&"done"), "{again:?}");
+        assert!(notice(&again, BEFORE).is_none(), "{again:?}");
+
+        for (attempt, lasts) in [("the first one", true), ("the second one", false)] {
+            let frames = page.says("another public question").await;
+            assert!(refusal(&frames).contains(AFTER), "{attempt}: {frames:?}");
+            let told = page.is_notified().await;
+            assert!(told["message"].as_str().unwrap().contains(AFTER), "{told}");
+            assert_eq!(told["button"], "new_conversation", "{told}");
+            assert_eq!(told["timeoutMs"] == 0, lasts, "{attempt}: {told}");
+        }
+
+        // A reload says it before anybody asks. A new conversation starts from the beginning.
+        let mut page = app
+            .connects(&app.loads().await, "told-browser")
+            .await
+            .unwrap();
+        let mut opening = page.asks("critic", "go on").await;
+        opening.append(&mut page.seen);
+        let told = notice(&opening, AFTER).unwrap_or_else(|| panic!("{opening:?}"));
+        assert_eq!(
+            (&told["timeoutMs"], &told["button"]),
+            (&json!(0), &json!("new_conversation"))
+        );
+        let mut page = app
+            .connects(&app.loads().await, "a-new-client-id")
+            .await
+            .unwrap();
+        let frames = page.says("a question to the new one").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+    });
+}
+
+/// Another model answers than the page asked for, or none does. The person reads why.
+#[test]
+fn the_person_is_told_when_a_public_model_is_left_out() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-left-out",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {
+                    "agents": {"critic": {"model": ollama(CLOUD)}},
+                    "routes": {"fast": ollama(CLOUD)},
+                },
+            }),
+        );
+        let mut page = app.opens().await;
+        page.says("bed five").await;
+        page.starts_a_call("bed-five", "fast").await;
+        let frames = page.turn().await;
+        let told = notice(&frames, "its own model answered, not \"fast\"");
+        assert!(told.is_some(), "{frames:?}");
+
+        let frames = page.asks("critic", "and you").await;
+        assert!(
+            refusal(&frames).contains("\"critic\" uses a public model"),
+            "{frames:?}"
+        );
+        let told = page.is_notified().await;
+        assert_eq!(told["button"], "new_conversation", "{told}");
+
+        // The other way round. The public model answers, as it always did, and the notice is new.
+        let app = App::new(
+            daemon,
+            "one-place-left-in",
+            json!({
+                "model": ollama(CLOUD),
+                "orchestration": {"routes": {"local": ollama(HOME)}},
+            }),
+        );
+        let mut page = app.opens().await;
+        page.starts_a_call("nothing-private", "local").await;
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        let told = notice(&frames, "\"local\" is a private model");
+        assert!(told.is_some(), "{frames:?}");
+        assert_eq!(models_sent("nothing-private").first().unwrap(), CLOUD);
+    });
+}

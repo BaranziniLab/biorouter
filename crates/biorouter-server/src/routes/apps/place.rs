@@ -57,11 +57,40 @@ const PAGE_IS_PRIVATE: &str = "The page of this application holds private text a
 const NOT_OF_THIS_PAGE: &str =
     "Only an agent that is answering this page can use it, so nothing was changed.";
 
-fn profile_is_public(profile: &str) -> String {
-    format!(
+fn profile_is_public(profile: &str) -> Notice {
+    let text = format!(
         "This conversation holds private text and \"{profile}\" uses a public model, so nothing \
          was sent. To use it, give it a private model and start a new conversation."
-    )
+    );
+    Notice {
+        text,
+        lasting: false,
+        new_conversation: true,
+    }
+}
+
+/// What the page says when it opens on a public main agent and `profiles` have private models.
+pub(super) fn once_it_answered(profiles: &[&str]) -> Notice {
+    let who = profiles.join("\" or \"");
+    let text = format!(
+        "Once \"{who}\" has answered on its private model, the main agent stops in this \
+         conversation, because its model is public. To use both, ask Biorouter in a chat to give \
+         the main agent a private model, then start a new conversation."
+    );
+    Notice {
+        text,
+        lasting: true,
+        new_conversation: false,
+    }
+}
+
+/// What the page says of a public main agent in a private conversation.
+pub(super) fn main_is_public() -> Notice {
+    Notice {
+        text: MAIN_IS_PUBLIC.to_string(),
+        lasting: true,
+        new_conversation: true,
+    }
 }
 
 fn cannot_answer_without_a_model(profile: Option<&str>) -> String {
@@ -84,6 +113,62 @@ fn not_on_one_level(profile: &str, asker_is_private: bool) -> String {
     format!(
         "\"{profile}\" is on a {its} model and this answer on a {this} one, so it was not asked."
     )
+}
+
+/// How long a notice with a button stays on the page.
+const TIME_FOR_A_BUTTON: u64 = 15_000;
+
+/// What the page tells its person, beside an answer or in place of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Notice {
+    pub(super) text: String,
+    /// It stays until the person closes it. Once in a load of the page is enough.
+    lasting: bool,
+    /// It has a button that starts a new conversation.
+    new_conversation: bool,
+}
+
+impl From<String> for Notice {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            lasting: false,
+            new_conversation: false,
+        }
+    }
+}
+
+impl From<&str> for Notice {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}
+
+impl Notice {
+    /// The `notify` frame, which every SDK draws. An older one leaves out the button.
+    pub(super) async fn frame(&self, load: &SeatOfLoad) -> serde_json::Value {
+        self.drawn(self.lasting && self.is_new_to(load).await)
+    }
+
+    pub(super) fn drawn(&self, lasting: bool) -> serde_json::Value {
+        let mut frame = super::notice("warn", &self.text);
+        if self.new_conversation {
+            frame["button"] = "new_conversation".into();
+            frame["timeoutMs"] = TIME_FOR_A_BUTTON.into();
+        }
+        if lasting {
+            frame["timeoutMs"] = 0.into();
+        }
+        frame
+    }
+
+    /// Whether this load of the page is told it for the first time.
+    pub(super) async fn is_new_to(&self, load: &SeatOfLoad) -> bool {
+        match load.lock().await.as_mut() {
+            Some(seat) => seat.told.insert(self.text.clone()),
+            None => true,
+        }
+    }
 }
 
 /// What a chat of an application records about its place.
@@ -362,11 +447,11 @@ impl Place {
         model: Option<AppProvider>,
         bridge: &UiBridge,
         cancel: CancellationToken,
-    ) -> Result<(Turn, UnboundedReceiver<ConsultRequest>), String> {
+    ) -> Result<(Turn, UnboundedReceiver<ConsultRequest>), Notice> {
         let model = model.ok_or_else(|| cannot_answer_without_a_model(profile))?;
         let not_stored = |e: anyhow::Error| {
             warn!(session = %self.main, "a turn of an application did not start: {}", biorouter::logging::error_kind(&e));
-            NOT_STORED.to_string()
+            Notice::from(NOT_STORED)
         };
         let private = self.runs_private(chat, &model).await.map_err(not_stored)?;
         if private {
@@ -375,7 +460,7 @@ impl Place {
                 .await
                 .map_err(not_stored)?;
         } else if self.is_private().await.map_err(not_stored)? {
-            return Err(profile.map_or_else(|| MAIN_IS_PUBLIC.to_string(), profile_is_public));
+            return Err(profile.map_or_else(main_is_public, profile_is_public));
         }
         bridge.clear_evidence();
         let consults = bridge.set_consult_handler();
@@ -395,7 +480,7 @@ impl Place {
 
     /// Whether a turn of `chat` on `model` runs with private capability. Always false with the
     /// privacy levels switched off.
-    async fn runs_private(&self, chat: &str, model: &AppProvider) -> Result<bool> {
+    pub(super) async fn runs_private(&self, chat: &str, model: &AppProvider) -> Result<bool> {
         if !privacy_tiers_enabled() {
             return Ok(false);
         }
@@ -692,6 +777,8 @@ const MAX_LOADS: usize = 1000;
 pub(super) struct Seat {
     pub(super) chat: String,
     pub(super) client_id: Option<String>,
+    /// The lasting notices this load has shown.
+    pub(super) told: std::collections::HashSet<String>,
 }
 
 pub(super) type SeatOfLoad = Arc<tokio::sync::Mutex<Option<Seat>>>;
@@ -827,7 +914,7 @@ mod tests {
         }
 
         /// One turn of the main agent, from its lock to its end.
-        async fn turn(&self, bridge: &UiBridge, model: Option<AppProvider>) -> Result<(), String> {
+        async fn turn(&self, bridge: &UiBridge, model: Option<AppProvider>) -> Result<(), Notice> {
             let cancel = CancellationToken::new();
             let locks = self.try_lock(None, &cancel).unwrap();
             let started = self
@@ -884,7 +971,7 @@ mod tests {
         assert!(!place.is_private().await.unwrap());
         place.raise(&critic, "mcp:chart").await.unwrap();
         let refused = place.turn(&bridge, a_public_model()).await.unwrap_err();
-        assert_eq!(refused, MAIN_IS_PUBLIC);
+        assert_eq!(refused.text, MAIN_IS_PUBLIC);
         assert_eq!(place.profile_chat("critic").await.unwrap().id, critic);
         // Its row is gone with the chat. What it left on the page is not.
         place.sessions().delete_session(&critic).await.unwrap();
@@ -925,6 +1012,7 @@ mod tests {
         Arc::new(tokio::sync::Mutex::new(Some(Seat {
             chat: place.main.to_string(),
             client_id: None,
+            told: Default::default(),
         })))
     }
 

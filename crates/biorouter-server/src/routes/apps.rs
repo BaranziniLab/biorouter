@@ -4097,24 +4097,18 @@ async fn configure_worker_provider(
         refusal
     };
 
-    if let Some(sel) = cfg.model.as_ref() {
-        if let (Some(provider), Some(model)) = (sel.provider.as_ref(), sel.model.as_ref()) {
-            if let Ok(mc) = ModelConfig::new(model) {
-                if let Ok(p) = app_provider_bind::app_provider(provider, mc).await {
-                    if !admits(&p) {
-                        warn!(app = %manifest.id, profile = %profile_name, provider = %provider,
-                              "profile pins a public provider for an app with a sensitive data source; not bound");
-                    } else {
-                        match app_provider_bind::bind_app_provider(agent, session_id, p).await {
-                            Ok(()) => return Ok(false),
-                            Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                                return Err(refused(refusal))
-                            }
-                            Err(e) => {
-                                warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {}", e.for_log())
-                            }
-                        }
-                    }
+    if let Some(p) = pinned_model(cfg).await {
+        if !admits(&p) {
+            warn!(app = %manifest.id, profile = %profile_name, provider = %p.name(),
+                  "profile pins a public provider for an app with a sensitive data source; not bound");
+        } else {
+            match app_provider_bind::bind_app_provider(agent, session_id, p).await {
+                Ok(()) => return Ok(false),
+                Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
+                    return Err(refused(refusal))
+                }
+                Err(e) => {
+                    warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {}", e.for_log())
                 }
             }
         }
@@ -4181,6 +4175,15 @@ fn profile_admits(
         .is_some_and(app_has_sensitive_source)
         || app_has_sensitive_source(cfg);
     !sensitive || model.tier().is_private()
+}
+
+/// The model a profile names for itself, when it can be built.
+async fn pinned_model(cfg: &AgentConfig) -> Option<app_provider_bind::AppProvider> {
+    let named = cfg.model.as_ref()?;
+    let config = ModelConfig::new(named.model.as_ref()?).ok()?;
+    app_provider_bind::app_provider(named.provider.as_ref()?, config)
+        .await
+        .ok()
 }
 
 /// The model the next answer of a profile runs on: its own, or for a profile without one
@@ -5408,6 +5411,23 @@ async fn route_start_warnings(cfg: &AgentConfig) -> Vec<(String, String)> {
     out
 }
 
+/// Why the model of a route does not answer.
+struct RouteRefused {
+    why: String,
+    /// The levels decide it, and the application works. The person is told as well, because
+    /// another model answers than the page asked for.
+    by_level: bool,
+}
+
+impl From<String> for RouteRefused {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            by_level: false,
+        }
+    }
+}
+
 /// The model of a named route, for the one turn that asked for it, or the reason the page is told
 /// when the route cannot answer. The turn then runs on the conversation's own model.
 ///
@@ -5424,7 +5444,7 @@ async fn model_of_route(
     cfg: &AgentConfig,
     route_name: &str,
     place_is_private: bool,
-) -> Result<app_provider_bind::AppProvider, String> {
+) -> Result<app_provider_bind::AppProvider, RouteRefused> {
     let own = app_provider_bind::own_model(agent, session_id).await;
     let (own_provider, own_model) = own
         .map(|own| (own.name().to_string(), own.model_name()))
@@ -5443,8 +5463,13 @@ async fn model_of_route(
         return Err(format!(
             "route \"{route_name}\" resolves to \"{provider}\", which is not a private model as \
              configured; blocked because this app holds a sensitive data source"
-        ));
+        )
+        .into());
     }
+    let by_level = |why| RouteRefused {
+        why,
+        by_level: true,
+    };
     if let Err(e) = app_provider_bind::refuse_a_raise(agent, session_id, &lent).await {
         warn!(
             event = "app_session_tier_fixed",
@@ -5452,12 +5477,18 @@ async fn model_of_route(
             route = %route_name,
             "{}", e.for_log()
         );
-        return Err(e.to_string());
+        return Err(match e {
+            app_provider_bind::AppBindError::TierFixed(_) => by_level(format!(
+                "\"{route_name}\" is a private model and this conversation is on a public one, so \
+                 its own model answered."
+            )),
+            e => e.to_string().into(),
+        });
     }
     if place_is_private && !lent.tier().is_private() {
-        return Err(format!(
+        return Err(by_level(format!(
             "This conversation holds private text, so its own model answered, not \"{route_name}\"."
-        ));
+        )));
     }
     Ok(lent)
 }
@@ -6203,6 +6234,7 @@ mod app_isolation_and_lifecycle_tests {
             *seat.lock().await = Some(place::Seat {
                 chat: chat.to_string(),
                 client_id: None,
+                told: Default::default(),
             });
         }
         assert!(asks(&own).await.contains("bed four"));
@@ -6913,7 +6945,10 @@ async fn wait_for_the_place(
         }
         if !told && started.elapsed() >= WAIT_UNTOLD.min(longest) {
             told = true;
-            if !send_json(page.tx, notice("info", place::WAITING)).await {
+            // The page's own clock counts from the call, so it is told how long this can take.
+            let mut waiting = notice("info", place::WAITING);
+            waiting["waitsMs"] = json!(longest.as_millis() as u64);
+            if !send_json(page.tx, waiting).await {
                 return Waited::Gone;
             }
         }
@@ -6962,13 +6997,44 @@ fn notice(level: &str, message: &str) -> serde_json::Value {
 
 /// Tell the page why nothing was sent. The `error` frame ends the turn for its SDK, so no `done`
 /// follows.
-async fn refuse_the_turn(tx: &mut WsSink, stamp: Option<&str>, why: &str) -> bool {
-    send_json(
-        tx,
-        stamp_agent(json!({"type":"error","message":why}), stamp),
-    )
-    .await
-        && send_json(tx, notice("warn", why)).await
+async fn refuse_the_turn(
+    tx: &mut WsSink,
+    load: &place::SeatOfLoad,
+    stamp: Option<&str>,
+    why: impl Into<place::Notice>,
+) -> bool {
+    let why = why.into();
+    let error = json!({"type":"error","message":why.text});
+    send_json(tx, stamp_agent(error, stamp)).await && send_json(tx, why.frame(load).await).await
+}
+
+/// What the person has to know before the first turn, when the main agent is on a public model:
+/// that it does not go on beside private text, which one of its profiles will bring or has
+/// brought.
+async fn opening_notice(
+    place: &place::Place,
+    main: Option<app_provider_bind::AppProvider>,
+    session_id: &str,
+    profiles: &std::collections::BTreeMap<String, AgentConfig>,
+) -> Option<place::Notice> {
+    if !biorouter::privacy::privacy_tiers_enabled()
+        || place.runs_private(session_id, &main?).await.ok()?
+    {
+        return None;
+    }
+    if place.is_private().await.ok()? {
+        return Some(place::main_is_public());
+    }
+    let mut private = Vec::new();
+    for (name, cfg) in profiles {
+        if pinned_model(cfg)
+            .await
+            .is_some_and(|model| model.tier().is_private())
+        {
+            private.push(name.as_str());
+        }
+    }
+    (!private.is_empty()).then(|| place::once_it_answered(&private))
 }
 
 /// What the page asked its agent.
@@ -7200,12 +7266,14 @@ async fn handle_agent_socket_inner(
     })
     .await;
     if let Err(why) = opened {
-        refuse_the_turn(&mut socket_tx, None, &why).await;
+        drop(seat);
+        refuse_the_turn(&mut socket_tx, &load, None, why).await;
         return;
     }
     *seat = Some(place::Seat {
         chat: session_id.clone(),
         client_id: client_id.clone(),
+        told: seat.take().map(|seat| seat.told).unwrap_or_default(),
     });
     drop(seat);
 
@@ -7317,6 +7385,15 @@ async fn handle_agent_socket_inner(
         return;
     }
 
+    let own_model = app_provider_bind::own_model(&agent, &session_id).await;
+    let notice_of_levels =
+        on_the_heap(|| opening_notice(&place, own_model, &session_id, &valid_profiles.valid));
+    if let Some(notice) = notice_of_levels.await {
+        if notice.is_new_to(&load).await {
+            send_json(&mut socket_tx, notice.drawn(true)).await;
+        }
+    }
+
     // Degraded-capability report. Sent whenever the app asked for a knowledge
     // base, skill, or extension this install does not have. The page renders it
     // itself — the user learns the app is running without its grants even if the
@@ -7398,7 +7475,7 @@ async fn handle_agent_socket_inner(
                     continue $next;
                 }
                 Waited::TooLong => {
-                    refuse_the_turn(&mut socket_tx, $stamp, place::BUSY).await;
+                    refuse_the_turn(&mut socket_tx, &load, $stamp, place::BUSY).await;
                     continue $next;
                 }
                 Waited::Gone => {
@@ -7636,6 +7713,7 @@ async fn handle_agent_socket_inner(
                 if place.is_private().await.is_err() {
                     let _ = refuse_the_turn(
                         &mut socket_tx,
+                        &load,
                         None,
                         "The conversation could not be read. Reload the page.",
                     )
@@ -7850,7 +7928,7 @@ async fn handle_agent_socket_inner(
         let mut locks = lock_the_place!('next, &cancel, None, stamp);
         // The model the main agent's row names: what an unpinned profile answers on.
         let own_model = app_provider_bind::own_model(&agent, &session_id).await;
-        let mut route_frame: Option<serde_json::Value> = None;
+        let mut route_frames: Vec<serde_json::Value> = Vec::new();
         // `turn_agent` is an owned `Arc` so it never borrows `worker_agents` across the turn
         // (leaving it free for `consult`).
         let (turn_agent, turn_session_id, turn_model) = if let Some(profile) = stamp {
@@ -7903,21 +7981,23 @@ async fn handle_agent_socket_inner(
             if let (Some(route), Some(cfg)) = (selected_route.as_deref(), manifest.agent.as_ref()) {
                 // A level that cannot be read counts as private.
                 let private = place.is_private().await.unwrap_or(true);
-                route_frame = Some(
-                    match on_the_heap(|| model_of_route(&agent, &session_id, cfg, route, private))
-                        .await
-                    {
-                        Ok(lent) => {
-                            let frame = json!({
-                                "type":"model","ok":true,"route":route,
-                                "provider":lent.name(),"model":lent.model_name(),
-                            });
-                            model = Some(lent);
-                            frame
+                match on_the_heap(|| model_of_route(&agent, &session_id, cfg, route, private)).await
+                {
+                    Ok(lent) => {
+                        route_frames.push(json!({
+                            "type":"model","ok":true,"route":route,
+                            "provider":lent.name(),"model":lent.model_name(),
+                        }));
+                        model = Some(lent);
+                    }
+                    Err(RouteRefused { why, by_level }) => {
+                        route_frames
+                            .push(json!({"type":"model","ok":false,"route":route,"error":why}));
+                        if by_level {
+                            route_frames.push(notice("info", &why));
                         }
-                        Err(why) => json!({"type":"model","ok":false,"route":route,"error":why}),
-                    },
-                );
+                    }
+                }
             }
             (agent.clone(), session_id.clone(), model)
         };
@@ -7937,11 +8017,11 @@ async fn handle_agent_socket_inner(
         let (turn, mut consult_rx) = match started {
             Ok(started) => started,
             Err(why) => {
-                refuse_the_turn(&mut socket_tx, stamp, &why).await;
+                refuse_the_turn(&mut socket_tx, &load, stamp, why).await;
                 continue;
             }
         };
-        if let Some(frame) = route_frame {
+        for frame in route_frames {
             ui_bridge.emit_frame(frame);
         }
 
@@ -16494,8 +16574,8 @@ mod tests {
                 let route = model_of_route(&agent, &session, &cfg, "deep", false).await;
                 let row = session_manager.get_session(&session, false).await.unwrap();
                 match route {
-                    Err(why) => {
-                        assert!(refused, "{why}");
+                    Err(crate::routes::apps::RouteRefused { why, by_level }) => {
+                        assert!(refused && by_level, "{why}");
                         assert!(why.contains("private"), "{why}");
                     }
                     Ok(lent) => {
@@ -16546,7 +16626,7 @@ mod tests {
                 .is_ok());
             let why = match model_of_route(&agent, &session, &cfg, "fast", true).await {
                 Ok(lent) => panic!("a public {} was lent", lent.model_name()),
-                Err(why) => why,
+                Err(refused) => refused.why,
             };
             assert!(why.contains("holds private text"), "{why}");
         }
