@@ -684,8 +684,9 @@ this section is the ledger.
   because their turns run with public capability. `WorkspaceServices::start_detached_turn` takes
   the caller's reach as a required argument and the daemon asks again with the turn lock held; the
   limit then travels with the turn to Gate B, which ends it if the model has become private.
-  `workspace_send_prompt` with `wait` and `workspace_watch` judge the target again before they
-  return anything. A private caller, and any caller with tiers off, is unchanged.
+  `workspace_send_prompt` with `wait` asks both questions about the target again before it returns
+  an answer, and `workspace_watch` asks about the stored mark again before it reports. A private
+  caller, and any caller with tiers off, is unchanged.
 
   **Two more doors that start a turn ask the same question (1.96.1).** `POST /reply` asks
   `routes::session_reach::new_turn_reach` of every new turn, before it writes, queues or locks anything:
