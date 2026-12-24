@@ -899,30 +899,38 @@ pub(crate) mod tests {
         exists
     }
 
+    /// Real time, also while a test has stopped the clock that the runner's limits read. While the
+    /// blocking task runs, tokio does not move that clock by itself.
+    async fn a_moment() {
+        let moment = || std::thread::sleep(Duration::from_millis(10));
+        tokio::task::spawn_blocking(moment).await.unwrap();
+    }
+
     async fn gone(pid: i32) -> bool {
-        for _ in 0..200 {
+        for _ in 0..2000 {
             if !alive(pid) {
                 return true;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            a_moment().await;
         }
         false
     }
 
     async fn wait_for_file(path: &Path) -> i32 {
-        for _ in 0..500 {
+        for _ in 0..6000 {
             if let Some(pid) = std::fs::read_to_string(path)
                 .ok()
                 .and_then(|text| text.trim().parse().ok())
             {
                 return pid;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            a_moment().await;
         }
         panic!("fixture never started");
     }
 
-    #[tokio::test]
+    /// The clock stands still, so the grace does not run out on a busy computer.
+    #[tokio::test(start_paused = true)]
     async fn stop_gives_the_release_guard_a_grace_then_ends_the_whole_group() {
         let root = tempfile::tempdir().unwrap();
         // The engine traps SIGTERM like a release guard would, writes that it released, and
@@ -964,30 +972,27 @@ pub(crate) mod tests {
             "released",
             "SIGTERM came first, so the release guard could run"
         );
-        // The group got SIGKILL after the grace because the trapping child outlived SIGTERM.
+        // The group gets SIGKILL once the engine has exited: its child outlived SIGTERM.
         assert!(gone(child).await, "a descendant outlived Stop");
     }
 
-    #[tokio::test]
+    /// The clock stands still until the command runs, however long a busy computer takes to start it.
+    #[tokio::test(start_paused = true)]
     async fn the_outer_deadline_ends_a_command_that_hangs() {
         let root = tempfile::tempdir().unwrap();
         let engine = fake_engine(
             root.path(),
             "echo $$ > \"$AGENT_DESKTOP_HOME/engine\"\nsleep 60",
         );
-        let mut call = invocation(&["snapshot"]);
-        call.deadline = Duration::from_millis(1);
-        let started = std::time::Instant::now();
-        let error = tokio::time::timeout(
-            Duration::from_secs(20),
-            run(&engine, &call, &CancellationToken::new()),
-        )
-        .await
-        .expect("the outer bound must end the command")
-        .unwrap_err();
+        let started = engine.home.join("engine");
+        let call = invocation(&["snapshot"]);
+        let bound = call.deadline + OUTER_GRACE;
+        let hung =
+            tokio::spawn(async move { run(&engine, &call, &CancellationToken::new()).await });
+        let pid = wait_for_file(&started).await;
+        tokio::time::advance(bound).await;
+        let error = hung.await.unwrap().unwrap_err();
         assert_eq!(error, RunError::TimedOut { physical: false });
-        assert!(started.elapsed() < Duration::from_secs(10));
-        let pid = wait_for_file(&engine.home.join("engine")).await;
         assert!(gone(pid).await);
     }
 

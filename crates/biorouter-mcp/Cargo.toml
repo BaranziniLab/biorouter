@@ -143,6 +143,8 @@ colored = "2"
 serial_test = { workspace = true }
 wiremock = { workspace = true }
 env-lock = { workspace = true }
+# The clock that `computer_use`'s tests stop and move. Not part of `full`, so no shipped build has it.
+tokio = { workspace = true, features = ["test-util"] }
 # `test_tracing`'s before-main registration in this crate's own test binary.
 ctor = "0.2"
 
