@@ -3172,21 +3172,37 @@ mod tests {
         }
     }
 
-    /// The page on patient data says what this command does with a private chat, and the tests
-    /// above hold the command to it.
+    /// The pages that send a reader to this command for a private chat name both things it asks
+    /// for, a private model and the computer's sign-in, and the tests above hold the command to
+    /// them.
     #[test]
-    fn the_patient_data_page_says_when_diagnostics_holds_a_private_chat() {
-        let page = include_str!("../../../../docs/security/data-privacy-and-phi.md")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            page.contains(
+    fn the_pages_say_when_diagnostics_holds_a_private_chat() {
+        for (page, text, said) in [
+            (
+                "docs/security/data-privacy-and-phi.md",
+                include_str!("../../../../docs/security/data-privacy-and-phi.md"),
                 "`biorouter session export` and `biorouter session diagnostics` write a private \
-                 chat to a file only on a private model and after this computer's sign-in"
+                 chat to a file only on a private model and after this computer's sign-in",
             ),
-            "the page no longer says when the two commands write a private chat"
-        );
+            (
+                "docs/deployment/browser-access.md",
+                include_str!("../../../../docs/deployment/browser-access.md"),
+                "with a private model on the machine running `biorouter serve`, and approve that \
+                 machine's own sign-in. Without both, that file leaves them out too.",
+            ),
+            (
+                "docs/deployment/programmatic-session-access.md",
+                include_str!("../../../../docs/deployment/programmatic-session-access.md"),
+                "(../cli/command-reference.md#session-diagnostics-options) on a private model and \
+                 after the computer's sign-in.",
+            ),
+        ] {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                text.contains(said),
+                "{page} no longer says when the command writes a private chat"
+            );
+        }
     }
 
     /// W1-30 (c): `--regex` that matches nothing fails, as a `--name` that matches nothing

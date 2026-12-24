@@ -287,13 +287,16 @@ Add any other context about the problem here.
             {isBrowserSurface() ? (
               // A `biorouter serve` page holds no proof of a person, so the daemon answers it as
               // the terminal answers someone who has not signed in, and the file itself says so.
+              // The command asks for two things before it includes a private chat, and this names
+              // both, as the note in the file does (`bundle_scope` in `routes/status.rs`).
               <>
                 While privacy tiers are on, a file made from this page leaves its messages out. To
                 include them, run{' '}
                 <code className="font-mono [overflow-wrap:anywhere]">
                   biorouter session diagnostics --session-id {sessionId}
                 </code>{' '}
-                on the computer that runs Biorouter.
+                with a private model on the computer that runs Biorouter, and approve that
+                computer&apos;s sign-in.
               </>
             ) : (
               <>

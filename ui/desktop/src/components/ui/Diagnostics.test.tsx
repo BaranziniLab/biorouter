@@ -248,7 +248,7 @@ describe('DiagnosticsModal', () => {
   /**
    * A page of `biorouter serve` has no proof of a person to send, so the daemon leaves a private
    * chat out of the file it makes there. The dialog says that and names the command that includes
-   * it, and the file is still made.
+   * it, with the two things that command asks for, and the file is still made.
    */
   it('says in a browser that the file leaves a private chat out, and how to include it', async () => {
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
@@ -263,7 +263,11 @@ describe('DiagnosticsModal', () => {
     const warning = screen.getByTestId('diagnostics-private-warning');
     expect(warning).toHaveTextContent('This chat is private.');
     expect(warning).toHaveTextContent('a file made from this page leaves its messages out');
-    expect(warning).toHaveTextContent('biorouter session diagnostics --session-id 20260716_27');
+    // Both conditions: on a public model, or without the sign-in, the command leaves the chat out.
+    expect(warning).toHaveTextContent(
+      'To include them, run biorouter session diagnostics --session-id 20260716_27 with a private ' +
+        "model on the computer that runs Biorouter, and approve that computer's sign-in."
+    );
     expect(warning).not.toHaveTextContent('includes its messages');
 
     fireEvent.click(screen.getByRole('button', { name: 'Generate diagnostics' }));
