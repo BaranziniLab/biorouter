@@ -3386,6 +3386,15 @@ impl WorkspaceClient {
         } else {
             (payload, Some(provenance.clone()))
         };
+        // Its queue would take the words. That turn stays on the model it was judged on, which
+        // may not be the one the chat has now.
+        if services.answers_a_page(&args.session_id) {
+            return Err(
+                "steer refused: the target session answers the page of an application, and that \
+                 turn takes no messages; use mode:\"turn\" when it is done"
+                    .into(),
+            );
+        }
         let turn = agent
             .try_queue_soft_interrupt(queued_text, queued_provenance)
             .map_err(|refused| {
@@ -11309,6 +11318,8 @@ pub(crate) mod tests {
         gui: bool,
         /// Sessions `is_turn_active` reports busy.
         active: Mutex<std::collections::HashSet<String>>,
+        /// Sessions `answers_a_page` reports, beside `active`.
+        pages: Mutex<std::collections::HashSet<String>>,
         /// Published to the target BEFORE the new turn's start — i.e. attributed
         /// to whatever was running when the caller asked.
         preamble: Mutex<Vec<SessionBusEvent>>,
@@ -11376,6 +11387,10 @@ pub(crate) mod tests {
         fn busy(self, session_id: &str) -> Self {
             self.active.lock().unwrap().insert(session_id.to_string());
             self
+        }
+        fn busy_with_a_page(self, session_id: &str) -> Self {
+            self.pages.lock().unwrap().insert(session_id.to_string());
+            self.busy(session_id)
         }
         fn preamble(self, events: Vec<SessionBusEvent>) -> Self {
             *self.preamble.lock().unwrap() = events;
@@ -11503,6 +11518,9 @@ pub(crate) mod tests {
         }
         fn is_turn_active(&self, session_id: &str) -> bool {
             self.active.lock().unwrap().contains(session_id)
+        }
+        fn answers_a_page(&self, session_id: &str) -> bool {
+            self.pages.lock().unwrap().contains(session_id)
         }
         /// Records the call and answers the way the daemon does: there is a
         /// token to trip only while a turn is in flight, and tripping it ends
@@ -12721,6 +12739,41 @@ pub(crate) mod tests {
             "a refused steer must not be sitting in the queue waiting to ambush \
              the next turn"
         );
+    }
+
+    /// The turn of an application's page accepts at the queue, like any other. It is refused
+    /// before that: it keeps its model, and the chat may have another one by now.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn an_answer_in_the_page_of_an_application_is_not_steered() {
+        let c = client();
+        let target = seeded_target(&c, "steered-page").await;
+        let _services = FakeServices::with_gui(true)
+            .busy_with_a_page(&target)
+            .install();
+        let agent = crate::execution::manager::AgentManager::instance()
+            .await
+            .expect("agent manager")
+            .get_or_create_agent(target.clone())
+            .await
+            .expect("agent");
+        agent.open_for_turn(crate::agents::agent::TurnId::new("turn-of-a-page"));
+
+        let result = send_prompt(
+            &c,
+            &unique_id("caller"),
+            serde_json::json!({ "session_id": target, "text": "one more", "mode": "steer" }),
+        )
+        .await;
+        crate::workspace_services::clear_test_override();
+
+        assert_eq!(result.is_error, Some(true), "got: {}", text_of(&result));
+        assert!(
+            text_of(&result).contains("the page of an application"),
+            "got: {}",
+            text_of(&result)
+        );
+        assert!(!agent.has_soft_interrupts());
     }
 
     // ---- #145: the supervisory steer -----------------------------------

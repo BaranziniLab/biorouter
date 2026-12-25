@@ -689,6 +689,19 @@ impl App {
         (answer.status(), answer.text().await.unwrap())
     }
 
+    /// "Add this message to the current turn" of the desktop.
+    async fn is_steered(&self, chat: &str, text: &str) -> (reqwest::StatusCode, Value) {
+        let answer = client()
+            .post(format!("http://{}/interrupt", self.daemon.addr))
+            .header("X-Secret-Key", SECRET)
+            .header("X-User-Action", PERSON)
+            .json(&json!({"session_id": chat, "text": text}))
+            .send()
+            .await
+            .unwrap();
+        (answer.status(), answer.json().await.unwrap())
+    }
+
     /// A knowledge base with one page, `knowledge/note.md`.
     fn has_a_base(&self, base: &str, private: bool, note: &str) {
         let knowledge = &self.daemon.state.knowledge_service;
@@ -1189,6 +1202,56 @@ fn the_stop_of_the_desktop_reaches_the_page() {
         model.goes_on();
         let frames = page.says("the next one").await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+    });
+}
+
+/// The person gives the chats of a conversation a private model while a public one answers its
+/// page, and then adds words to the running answer in the desktop. That answer keeps its model,
+/// so it does not take them, and nothing of them is stored: they are still in the box.
+#[test]
+fn words_are_not_added_to_an_answer_in_the_page() {
+    with_the_daemon(|daemon| async move {
+        const WORDS: &str = "bed twenty-one, for the private model";
+        let app = App::new(
+            daemon,
+            "one-place-steer",
+            json!({
+                "model": ollama(CLOUD),
+                "orchestration": {"agents": {"loader": {"model": ollama(CLOUD)}}},
+            }),
+        );
+        let mut page = app.opens().await;
+        let main = page.main();
+        app.model("main").then(Step::Call(
+            "appcontrol__consult",
+            json!({"agent": "loader", "prompt": "how many beds are free"}),
+        ));
+        let loader = app.model("loader");
+        loader.held(says("twelve"));
+        page.sends(json!({"type": "prompt", "text": "count the free beds"}))
+            .await;
+        loader.is_asked().await;
+        let of_the_loader = app.profile_chat(&main, "loader").await;
+        let mut answers = Vec::new();
+        for chat in [&main, &of_the_loader] {
+            app.is_given(chat, HOME).await.unwrap();
+            answers.push(app.is_steered(chat, WORDS).await);
+        }
+        loader.goes_on();
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        assert_eq!(models_sent(WORDS).len(), 0);
+        for (status, why) in answers {
+            assert_eq!(status, 409, "{why}");
+            assert_eq!(why["reason"], "no_turn", "{why}");
+        }
+
+        for chat in [&main, &of_the_loader] {
+            let (status, body) = app.is_told(chat, "and what now").await;
+            assert_eq!(status, 200, "{body}");
+        }
+        assert_eq!(models_sent(WORDS).len(), 0, "the words were stored");
+        no_public_model_was_sent("and what now");
     });
 }
 

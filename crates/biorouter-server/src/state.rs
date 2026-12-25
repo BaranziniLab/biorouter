@@ -1124,7 +1124,19 @@ impl AppState {
         }))
     }
 
+    /// Whether the chat answers a page of an application right now.
+    pub(crate) fn answers_a_page(&self, session_id: &str) -> bool {
+        self.app_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id)
+    }
+
     /// Hold the session turn generation fixed across the synchronous admission.
+    ///
+    /// `None` also for a chat that answers a page. That turn keeps the model it was judged on,
+    /// and the person, who may have given the chat another one since, does not see it: their
+    /// words are for the next turn.
     pub(crate) fn with_steer_target<T>(
         &self,
         session_id: &str,
@@ -1144,6 +1156,11 @@ impl AppState {
             if !matches {
                 return None;
             }
+        }
+        // Asked under the lock of the turns. A chat is noted before its turn for the page takes
+        // words, and until that turn is over.
+        if self.answers_a_page(session_id) {
+            return None;
         }
         Some(admit())
     }

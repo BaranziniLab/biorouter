@@ -488,7 +488,7 @@ impl Place {
         bridge.clear_evidence();
         let consults = bridge.set_consult_handler();
         let turn = Turn {
-            _running: running,
+            running: Some(running),
             place: self.clone(),
             chat: chat.to_string(),
             model,
@@ -630,7 +630,7 @@ pub(super) const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_mil
 ///
 /// ⚠ Declare it before the stream of the turn, so that the stream is dropped first.
 pub(super) struct Turn {
-    _running: [Note; 2],
+    running: Option<[Note; 2]>,
     place: Place,
     chat: String,
     model: AppProvider,
@@ -721,9 +721,10 @@ impl Drop for Turn {
         if self.finished || !self.private {
             return;
         }
-        // The page went away in the middle. The lock is kept until the rows are written.
+        // The page went away in the middle. The lock is kept until the rows are written, and with
+        // it the note: the agent would still take words for this answer, and nobody reads them.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let (place, chat, locks) = (
+            let (place, chat, running, locks) = (
                 self.place.clone(),
                 std::mem::take(&mut self.chat),
                 self.locks.take(),
@@ -761,11 +762,13 @@ impl KbDoor {
             _ => self
                 .own()
                 .assert_reachable(root, base)
+                self.running.take(),
                 .map_err(|refused| match &self.own {
                     Some(own) if own.is_private() => refused,
                     Some(_) => anyhow!(BASE_NEEDS_A_PRIVATE_MODEL),
                     None => anyhow!(BASE_NEEDS_A_MODEL),
                 }),
+                drop(running);
         }
     }
 
@@ -1257,7 +1260,7 @@ mod tests {
         } else {
             drop(turn);
         }
-        assert_eq!(place.running(&critic), None);
+        assert_eq!(place.running(&critic), Some(true));
         let ended = async {
             while place
                 .try_lock(Some(&critic), &CancellationToken::new())
@@ -1316,6 +1319,7 @@ mod tests {
         let shut = door(None, false).reaches(root.path(), "notes").unwrap_err();
         assert_eq!(shut.to_string(), BASE_NEEDS_A_PRIVATE_MODEL);
         // The same when it became private only while it was read.
+        assert_eq!(place.running(&critic), None);
         let read = door(None, false)
             .read(&knowledge, "notes", "history", &serde_json::json!({}))
             .await;

@@ -630,7 +630,8 @@ shared state.
   nothing takes it off. Making a chat public frees that chat's words, not the page.
 - **One turn at a time.** Every turn of the main agent, a route or a profile takes the turn lock of
   the main chat, the one `/reply` takes, over all windows. A second turn of a page waits up to two
-  minutes. A message from the desktop is refused with a sentence and stays in its box.
+  minutes. A message from the desktop is refused with a sentence and stays in its box, and so are
+  words for the answer that runs: it takes no steer.
 - **A turn keeps the model it was judged on** (`next_turn::on_model`). A bind from elsewhere that
   arrives while a turn of such a chat runs writes the row and is used from the next turn. The model
   of a route belongs to its one turn. The main agent's own model is the one its row names.

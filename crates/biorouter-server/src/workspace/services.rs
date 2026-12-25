@@ -303,6 +303,10 @@ impl WorkspaceServices for ServerWorkspaceServices {
         self.state.is_turn_active(session_id)
     }
 
+    fn answers_a_page(&self, session_id: &str) -> bool {
+        self.state.answers_a_page(session_id)
+    }
+
     fn cancel_turn(&self, session_id: &str) -> Option<String> {
         self.state.cancel_turn(session_id)
     }
@@ -1445,6 +1449,18 @@ mod tests {
         // Dropping the lease frees the session.
         drop(lease);
         assert!(!services.is_turn_active("lease-s1"));
+    }
+
+    /// `workspace_send_prompt mode:"steer"` asks this before it queues words.
+    #[tokio::test]
+    async fn a_chat_that_answers_a_page_says_so() {
+        let state = crate::state::AppState::new().await.unwrap();
+        let services = ServerWorkspaceServices::new(state.clone());
+        assert!(!services.answers_a_page("page-s1"));
+        let mut turns = state.app_turns.lock().unwrap();
+        turns.insert("page-s1".into(), false);
+        drop(turns);
+        assert!(services.answers_a_page("page-s1"));
     }
 
     /// A turn injected into a session with NO live agent must run against that

@@ -4687,9 +4687,10 @@ fn publish_worker_terminal(session_id: &str, failure: Option<&str>, cancelled: b
 ///
 /// BR-71 decision 13: the turn is ALSO published to the worker session's event
 /// bus and holds the server turn lock, so a consulted worker is observable
-/// (`GET /sessions/{id}/events`), steerable (`POST /interrupt` reaches the live
-/// agent) and cancellable (`workspace_close scope:"turn"`) exactly like a
-/// subagent — the "same gap in miniature" §3.3 named. The collected-text
+/// (`GET /sessions/{id}/events`) and cancellable (`workspace_close scope:"turn"`)
+/// exactly like a subagent — the "same gap in miniature" §3.3 named. It takes no
+/// steer: it answers for a page, on the model it was judged by
+/// (`AppState::with_steer_target`). The collected-text
 /// contract is unchanged: callers still get the assistant text, or an error.
 ///
 /// The bus bracket is closed on every exit, including the one where this future
@@ -4721,9 +4722,9 @@ async fn run_bounded_turn(
         })?;
     let turn_id = turn_guard.turn_id().to_string();
 
-    // (2) The live worker agent is addressable, so /interrupt and
-    //     workspace_send_prompt mode:"steer" reach THIS instance rather than
-    //     minting a fresh one (the AgentManager::register_agent added in Task 33).
+    // (2) The live worker agent is addressable, so a caller that asks for the agent of this
+    //     chat gets THIS instance rather than a fresh one (the AgentManager::register_agent
+    //     added in Task 33).
     let manager = biorouter::execution::manager::AgentManager::instance()
         .await
         .map_err(|e| e.to_string())?;
@@ -4846,8 +4847,7 @@ async fn run_bounded_turn(
 /// - the registration is refcounted, because consult #1's spawned cleanup can
 ///   land *after* consult #2 registered the same `Arc`. With a plain remove,
 ///   `Arc::ptr_eq` matches and the live registration disappears mid-turn — and
-///   "steerable via `/interrupt`", the property this task advertises, silently
-///   stops being true.
+///   whoever asks for the agent of the chat silently gets another one.
 struct ConsultRegistration {
     manager: Arc<biorouter::execution::manager::AgentManager>,
     agent: Arc<biorouter::agents::Agent>,
