@@ -15,6 +15,7 @@ This file holds three related things about one QA pass, in order: the checklist 
 | `[audited]` | Verified by code review plus automated `TestBackend`/unit tests. Cannot be driven headlessly. |
 | `[verified-by-code]` | Used once, on the TUI `/clear` item, to the same standard as `[audited]`: confirmed by reading the code rather than by driving the UI. |
 | `[gap]` | A known GUI-parity gap — the behaviour is not in the CLI yet. |
+| `[known fault]` | Confirmed to go wrong in the version named. It stays listed until a repair is tested. |
 
 ## Before you start
 
@@ -74,23 +75,25 @@ Run `biorouter session`, then work through the four groups below.
   arguments in plain text (no green).
 - [manual] **Permission modal**: a tool needing approval shows a modal that opens on Deny;
   `↑/↓` + `Enter` pick Deny / Allow / Always allow / Cancel; `Esc`/`Ctrl+C` cancels.
-- [verified] `Enter` alone never approves, in the TUI and the classic prompt, and keys typed
-  before the question opens neither answer it nor move its choice. `Up`, `h`, `k` or a typed "ok",
+- [verified] `Enter` alone never approves, in the TUI and the classic prompt, and a line finished
+  before the question opens neither answers it nor moves its choice. `Up`, `h`, `k` or a typed "ok",
   then `Enter`, does not approve either (`tests/tool_approval_terminal.rs` for every card of the
   classic prompt and one TUI card at a real terminal, the unit tests of `session/tui/mod.rs` for
-  every TUI card, with keys that arrive while a card is first drawn).
+  every TUI card, with keys that arrive while a card is first drawn). Keys that still arrive when
+  the question opens are a known fault of the [classic prompt](#classic-repl); the TUI takes no
+  letters at a question.
 - [verified] The list stops at both ends: `Up` pressed any number of times from Deny stays on Deny,
   and `Down` stays on the last answer (the same tests; `Up`, `Up`, `Enter` at a real terminal runs
   nothing and saves no permission).
-- [verified] The same holds for the Biorouter Copilot question, and keys typed before the TUI's
-  `/compact` question opens do not answer it either (unit tests of `session/mod.rs` for the
-  classic prompt and of `session/tui/mod.rs` for the TUI; none of them starts Copilot). In the
-  classic prompt `Esc` and `Ctrl+C` deny it, and `Ctrl+C` also reaches the process as the signal
-  that stops a turn.
+- [verified] The same holds for the Biorouter Copilot question, with the same known fault in the
+  classic prompt. Keys typed before the TUI's `/compact` question opens do not answer it either
+  (unit tests of `session/mod.rs` for the classic prompt and of `session/tui/mod.rs` for the TUI;
+  none of them starts Copilot). In the classic prompt `Esc` and `Ctrl+C` deny it, and `Ctrl+C` also
+  reaches the process as the signal that stops a turn.
 - [manual] On **Windows**, type "ok" and `Enter` a few times while a reply runs that ends in a tool
-  approval, in the classic prompt: the question opens on Deny and still waits. No automated test
-  covers there that keys typed ahead are dropped, because the terminal tests run on macOS and Linux
-  only.
+  approval, in the classic prompt, and stop before the reply ends: the question opens on Deny and
+  still waits. No automated test covers there that keys typed ahead are dropped, because the
+  terminal tests run on macOS and Linux only.
 - [manual] **Ctrl-C mid-stream** cancels the in-flight response promptly (event-channel fix).
 - [audited] Markdown rendering: headings, **bold**, `inline code`, bullets, code fences.
   A masked key such as `sk-fake-****real` keeps its asterisks.
@@ -127,14 +130,21 @@ Run `BIOROUTER_CLI_CLASSIC=1 biorouter session`.
 
 - [manual] `/help`, `/t [light|dark|ansi]`, `/r`, `/mode <m>`, `/plan` … `/endplan`,
   `/compact`, `/clear`, `/workflow`, `/extension`, `/builtin`.
-- [verified] The question whether to act on a plan opens on No, and keys typed while the plan was
-  written do not answer it. `y` alone does not start the plan. The saved permission mode is
+- [verified] The question whether to act on a plan opens on No, and a line finished while the plan
+  was written does not answer it. `y` alone does not start the plan. The saved permission mode is
   Autonomous only while the plan is carried out, and goes back when that step ends, with an error
   or without (`tests/tool_approval_terminal.rs`).
-- [verified] A tool call or a plan whose question would open while keys keep arriving (a large
-  paste) is refused without asking, one line says why, and the chat goes on
+- [verified] A tool call or a plan whose question would open while keys arrive without any pause is
+  refused without asking, one line says why, and the chat goes on
   (`tests/tool_approval_terminal.rs`). The Biorouter Copilot question is refused the same way (unit
-  test of `session/mod.rs`).
+  test of `session/mod.rs`). These tests type one key that no question takes, so they say nothing
+  about the next point.
+- [known fault] In 1.96.1, keys that still arrive when a question opens can move the choice and
+  confirm it, also with Allow: a line the person is still typing, or a large paste. Measured on
+  Linux on 2026-12-25 with a copy of the question code, for a plain tool call, Biorouter Copilot
+  and the plan. The folder and settings questions use the same code. The
+  [command reference](command-reference.md#keyboard-shortcuts) tells people not to type or paste
+  there while a reply runs.
 - [audited] `/bug` is in the completion list ahead of `/builtin`, so `/b` ghosts and
   Tab-completes to `/bug` and `/bui` still reaches `/builtin`; `/help` lists
   `/bug [description]`. `handle_slash_command("/bug x")` returns `None`, so the text goes to

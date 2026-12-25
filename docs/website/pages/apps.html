@@ -22,7 +22,7 @@
     <tr><td><code>ui_ask</code></td><td>Show a form and wait for the answer. See <a href="#apps-ask">Questions that wait</a>.</td></tr>
     <tr><td><code>ui_subscribe</code></td><td>Listen to signals the application declares, such as a row being selected.</td></tr>
     <tr><td><code>app_call</code>, <code>emit_result</code></td><td>Call an action the application registered, or return a structured result the application is waiting for.</td></tr>
-    <tr><td><code>consult</code></td><td>Ask one of the application's worker profiles a question that stands on its own. Works only when the application declares worker profiles; otherwise it says there are none.</td></tr>
+    <tr><td><code>consult</code></td><td>Ask one of the application's worker profiles a question that stands on its own. Works only when the application declares worker profiles; otherwise it says there are none. It reaches only profiles on the level, private or public, of the turn that asks.</td></tr>
   </tbody>
 </table></div>
 
@@ -81,7 +81,7 @@
   <li><strong>Approvals.</strong> A tool listed in the agent's <code>guardrails.needs_approval</code> asks a person before every use, in every permission mode, <strong>Autonomous</strong> included. The run's progress in the page shows <strong>Approval needed</strong> with <strong>Approve</strong> and <strong>Reject</strong>. If nobody answers within two minutes, Biorouter denies the tool and the turn goes on without it.</li>
   <li><strong>Knowledge.</strong> An application reads only the knowledge bases its manifest names, and writes only where it is granted write access.</li>
   <li><strong>Sensitive data.</strong> An application with an OMOP or CDW source, or a knowledge base it can write, may not send work to a public model. A model route or a worker profile that names one is refused.</li>
-  <li><strong>One conversation, one level.</strong> A conversation of an application is private or public as a whole. It turns private when a private model answers in it or its page reads a private knowledge base, and it stays private. The application's agents on a public model then stop answering there, and the page says why. Start a new conversation to use them again.</li>
+  <li><strong>One conversation, one level.</strong> A conversation of an application is private or public as a whole. It turns private when a private model answers in it or its page reads a private knowledge base, and it stays private. The application's agents on a public model then stop answering there, and the page says why. Start a new conversation to use them again. The rule does not keep two institutions apart inside one application.</li>
 </ul>
 <p>The rules in <a href="#privacy">Private and public</a> apply to an application's agents too. So do the usage limits in <a href="#agentloop-limits">Loop limits</a>: when one stops a turn, the run's progress in the page shows <strong>Usage limit reached</strong> and the reason.</p>
 

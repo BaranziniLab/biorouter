@@ -119,8 +119,8 @@
 
 <h2 id="orchestration-privacy">Privacy across chats</h2>
 <ul>
-  <li><strong>A public chat cannot reach a private one.</strong> It cannot read it, write into it or change its tools.</li>
-  <li><strong>A private chat writing into a public one asks you first.</strong> Before it sends a message into a public chat or changes its tools, Biorouter shows you exactly what it would send and waits, in every approval mode. The button is <strong>Allow</strong>, and approving stops the asking for that pair of chats until Biorouter restarts. A write into a subagent that this chat started while it was public asks every time, with <strong>Allow once</strong>.</li>
+  <li><strong>A public chat cannot reach a private one.</strong> It cannot read it, write into it, steer it, close it or change its tools. It also cannot write into, steer, close or change a chat whose next turn would use a private model.</li>
+  <li><strong>A private chat writing into a public one asks you first.</strong> Before it sends a message into a public chat or changes its tools, Biorouter shows you exactly what it would send and waits, in every approval mode. The button is <strong>Allow</strong>, and approving stops the asking for that pair of chats until Biorouter restarts. A write into a subagent that this chat started while it was public asks every time, with <strong>Allow once</strong>. The public chat sees the sender only as “another agent”.</li>
   <li><strong>Some changes always ask.</strong> In every approval mode, Biorouter asks before the agent gives another chat an extension that can start programs or that sends the chat's traffic to a remote endpoint, removes one that matters for security or that you set up yourself, switches its provider (any model change names one), or adds a skill.</li>
   <li><strong>A chat keeps its privacy level.</strong> The agent can move another chat only between models at that chat's own level. Moving a public chat to a private model is your decision, in that chat's model picker.</li>
 </ul>
