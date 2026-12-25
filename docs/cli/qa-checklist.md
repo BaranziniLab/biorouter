@@ -75,11 +75,13 @@ Run `biorouter session`, then work through the four groups below.
 - [manual] **Permission modal**: a tool needing approval shows a modal that opens on Deny;
   `↑/↓` + `Enter` pick Deny / Allow / Always allow / Cancel; `Esc`/`Ctrl+C` cancels.
 - [verified] `Enter` alone never approves, in the TUI and the classic prompt, and keys typed
-  before the question opens neither answer it nor move its choice. One `Up`, `h`, `k` or a typed
-  "ok", then `Enter`, does not approve either (`tests/tool_approval_terminal.rs` for every card of
-  the classic prompt and one TUI card at a real terminal, the unit tests of `session/tui/mod.rs`
-  for every TUI card, with keys that arrive while a card is first drawn). A TUI settings card has
-  two answers, so `Up` leads from Deny to Allow there.
+  before the question opens neither answer it nor move its choice. `Up`, `h`, `k` or a typed "ok",
+  then `Enter`, does not approve either (`tests/tool_approval_terminal.rs` for every card of the
+  classic prompt and one TUI card at a real terminal, the unit tests of `session/tui/mod.rs` for
+  every TUI card, with keys that arrive while a card is first drawn).
+- [verified] The list stops at both ends: `Up` pressed any number of times from Deny stays on Deny,
+  and `Down` stays on the last answer (the same tests; `Up`, `Up`, `Enter` at a real terminal runs
+  nothing and saves no permission).
 - [verified] The same holds for the Biorouter Copilot question, and keys typed before the TUI's
   `/compact` question opens do not answer it either (unit tests of `session/mod.rs` for the
   classic prompt and of `session/tui/mod.rs` for the TUI; none of them starts Copilot). In the
