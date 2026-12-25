@@ -754,7 +754,8 @@ than deleted: the question is what makes the answer legible.
    a consulted worker's turn takes the server turn lock, registers in `AgentManager`, and
    publishes to the session event bus, so it is observable via
    `GET /sessions/{id}/events`, steerable via `POST /interrupt`, and cancellable via
-   `workspace_close scope:"turn"` — exactly like a glass-box subagent. The resolution
+   `workspace_close scope:"turn"` — exactly like a glass-box subagent. (Since 2026-12-24 it
+   takes no steer: a turn for a page keeps the model it was judged on.) The resolution
    paragraph lives with the apps platform owners, in
    [apps platform design](../../agent-drafter/apps-platform-design.md) (§ "`consult` runs
    on the BR-71 workspace spine").

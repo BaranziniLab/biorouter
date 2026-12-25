@@ -1050,11 +1050,27 @@ export const emptyCopy = {
     }
   },
   /**
-   * For a network failure only (Q4-06): the daemon re-dials a connection a network failure took
-   * down, for up to an hour (D-KEEPALIVE, Q4-01). Never said for a sign-in or host-key failure,
-   * which nothing retries by itself.
+   * Biorouter keeps connecting a workspace by itself for as long as the person wants it. Never said
+   * for a sign-in or host-key failure, which waits for the person (Q4-06). For a server that cannot
+   * be reached it names the VPN: this computer's own network is often fine then.
    */
-  keepsTrying: 'Crew keeps trying by itself while the network is down.',
+  keepsTrying: 'Crew keeps trying by itself. If your institution needs a VPN, check that it is on.',
+  keepsTryingAnyway: 'Crew keeps trying by itself.',
+  cantReachTitle: (server: string) => `Can’t reach ${server}`,
+  cantConnectTitle: (server: string) => `Can’t connect to ${server}`,
+  /**
+   * The server left two sign-ins unanswered while nobody was asked for anything here. It may be
+   * asking on the person's phone, so Biorouter does not ask a third time by itself.
+   */
+  waitsForApprovalBody: (server: string) =>
+    `${server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect.`,
+  /**
+   * An unknown or changed key, or another workspace, that Biorouter met while it connected by
+   * itself. Whose key it is, a jump host's perhaps, and the fingerprints come with the person's own
+   * Connect, which shows the trust screen.
+   */
+  unverifiedTitle: (server: string) => `Can’t verify the connection to ${server}`,
+  unverifiedBody: 'An identity check failed, so Crew waits for you. Connect to see what it found.',
   /**
    * The workspace server is not running (R-7): stopped, killed, or the server restarted. The host
    * gets the line that starts it, from the manual's "After the server restarts"; a member is told
@@ -1065,14 +1081,12 @@ export const emptyCopy = {
   brokerStoppedMember: (host: string | null) =>
     `The workspace server isn’t running. Once ${host ?? 'your host'} starts Crew, this computer connects by itself within a few minutes, or you can connect now.`,
   /**
-   * The daemon is dialling the connection again by itself (a request was answered
-   * `crew_reconnecting`, RES2-N5): one state for the whole wait, instead of "offline" under a bar
-   * that said "Reconnecting". `time` is when Crew first said so; its re-dials grow from 20 s to
-   * 3 min apart, so "a moment" was not true.
+   * Biorouter is connecting the workspace again by itself: one state for the first tries, instead
+   * of "offline" under a bar that said "Reconnecting" (RES2-N5). `time` is when it began.
    */
   redialTitle: (workspace: string) => `Reconnecting to ${workspace}`,
   redialBody: (time: string) =>
-    `The connection dropped, and Crew has been dialling it again by itself since ${time}. That can take a few minutes, and nothing reaches the workspace until then. You can connect now instead.`,
+    `Crew has been reconnecting by itself since ${time}. Nothing reaches the workspace until it connects. You can connect now instead.`,
   redialAction: 'Connect now',
   /** When this computer cannot tell whether its person hosts the workspace. */
   brokerStoppedUnknown: (workspace: string) =>
@@ -1101,6 +1115,8 @@ export const emptyCopy = {
   connectionSettings: 'Connection settings…',
   signInTitle: (host: string) => `Sign in to ${host}`,
   signInBody: 'The server needs your password or a verification code.',
+  /** Where Crew does not know that: the terminal and the manual say the same sentence. */
+  refusedEarlierBody: 'The server refused a sign-in earlier, so Crew waits for you.',
   signInAction: 'Sign in',
   memberTitle: (workspace: string) => `You’re in ${workspace}`,
   memberBody: (host: string) => `Ask ${host} to add you to a team.`,

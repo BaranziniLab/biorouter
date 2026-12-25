@@ -56,6 +56,7 @@ pub(crate) mod figure_preview;
 mod figure_source;
 pub mod final_output_tool;
 pub mod goal;
+mod held_model;
 mod install_retry_approval;
 pub mod knowledge_source_tool;
 pub mod knowledge_tool;

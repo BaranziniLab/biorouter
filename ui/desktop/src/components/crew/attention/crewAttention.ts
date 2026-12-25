@@ -214,6 +214,8 @@ export function attentionNotice(input: {
 
 /** How often each connected workspace's snapshot is read for its unread counts. */
 export const ATTENTION_POLL_MS = 10_000;
+/** The same while the window is not in front, which may be all day. Coming back reads at once. */
+export const ATTENTION_IDLE_POLL_MS = 30_000;
 /** How often the saved connections are listed again, to follow a connect or a disconnect. */
 export const CONNECTIONS_REFRESH_MS = 60_000;
 
@@ -225,9 +227,24 @@ export interface AttentionNotification extends AttentionNotice {
   channelId: string;
 }
 
+/** A saved connection, as far as the watcher reads it. */
+export interface AttentionConnection {
+  id: string;
+  status: string;
+  link?: { background_reads: boolean };
+}
+
+/**
+ * Whether its messages may be read with nobody asking. Each read is signed with this computer's
+ * key, and on a Mac the first use of the key can raise a password prompt, so the daemon says no
+ * (`background_reads`) until the person used Crew there.
+ */
+const countable = (connection: AttentionConnection) =>
+  connection.status === 'connected' && connection.link?.background_reads !== false;
+
 /** Everything the watcher reaches outside itself, injected so it is tested without them. */
 export interface AttentionWatcherDeps {
-  listConnections(signal: AbortSignal): Promise<readonly { id: string; status: string }[]>;
+  listConnections(signal: AbortSignal): Promise<readonly AttentionConnection[]>;
   /** `workspace.snapshot` for one saved connection. */
   readSnapshot(connectionId: string, signal: AbortSignal): Promise<unknown>;
   /** The newest `limit` messages of a channel (`messages.history`, which marks nothing read). */
@@ -242,6 +259,8 @@ export interface AttentionWatcherDeps {
   onTotal(total: number): void;
   /** The person is looking at Crew in this window now: nothing to announce. */
   attended(): boolean;
+  /** The window is in front now. */
+  focused(): boolean;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
 }
@@ -293,8 +312,9 @@ function peopleOf(value: unknown): CrewMessagePeople | undefined {
 }
 
 /**
- * Reads each connected workspace's snapshot every {@link ATTENTION_POLL_MS}, keeps the unread
- * total, and announces a channel whose count rose while the person is not looking at Crew.
+ * Reads each connected workspace's snapshot every {@link ATTENTION_POLL_MS} while the window is in
+ * front ({@link ATTENTION_IDLE_POLL_MS} otherwise), keeps the unread total, and announces a channel
+ * whose count rose while the person is not looking at Crew.
  *
  * A snapshot read rather than a live observation: a live one re-reads the snapshot twice every
  * two seconds and holds one of the daemon's sixteen observer slots, which every Crew view needs
@@ -352,7 +372,8 @@ export class CrewAttentionWatcher {
       if (this.signal.aborted) return;
       await new Promise<void>((resolve) => {
         this.wake = resolve;
-        void this.deps.sleep(ATTENTION_POLL_MS, this.signal).then(resolve, resolve);
+        const pace = this.deps.focused() ? ATTENTION_POLL_MS : ATTENTION_IDLE_POLL_MS;
+        void this.deps.sleep(pace, this.signal).then(resolve, resolve);
       });
       this.wake = null;
     }
@@ -362,9 +383,7 @@ export class CrewAttentionWatcher {
     try {
       const listed = await this.deps.listConnections(this.signal);
       this.listedAt = this.deps.now();
-      const connected = listed
-        .filter((connection) => connection.status === 'connected')
-        .map((connection) => connection.id);
+      const connected = listed.filter(countable).map((connection) => connection.id);
       for (const known of [...this.counts.keys()])
         if (!connected.includes(known)) this.counts.delete(known);
       this.connections = connected;

@@ -1123,8 +1123,10 @@ export function useCrewObservation(context: CrewObservationContext): CrewObserva
 
   // The daemon now calls the selected connection connected — a connect from a terminal, or a
   // host's bootstrap — while an observation error is still on show: observe again at once, rather
-  // than leave the person to find Retry.
-  const savedStatus = connections.find((item) => item.id === connectionId)?.status;
+  // than leave the person to find Retry. Never for a membership the workspace ended.
+  const savedRecord = connections.find((item) => item.id === connectionId);
+  const savedStatus = savedRecord?.status;
+  const savedEnded = isMembershipEnded(savedRecord);
   const statusSeen = useRef<{ connectionId: string; status: string | undefined }>({
     connectionId: '',
     status: undefined,
@@ -1137,6 +1139,7 @@ export function useCrewObservation(context: CrewObservationContext): CrewObserva
       seen.status === undefined ||
       seen.status === 'connected' ||
       savedStatus !== 'connected' ||
+      savedEnded ||
       !refreshErrorRef.current
     )
       return;
@@ -1144,7 +1147,7 @@ export function useCrewObservation(context: CrewObservationContext): CrewObserva
     setRefreshError('');
     setRefreshErrorCode(null);
     setObservationRevision((revision) => revision + 1);
-  }, [connectionId, savedStatus, cancelRecovery]);
+  }, [connectionId, savedStatus, savedEnded, cancelRecovery]);
 
   useEffect(() => {
     if (!connectionId) return;

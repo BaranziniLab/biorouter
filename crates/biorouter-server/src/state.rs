@@ -157,6 +157,8 @@ struct TurnRetirement {
     /// same reason `stopped` is: the one object the door's registry entry and
     /// the runner already share, for exactly one turn.
     cancelled_by_the_person: AtomicBool,
+    /// The chat is being deleted, and its turn was cancelled for that ([`CancelledBy::Deletion`]).
+    chat_is_being_deleted: AtomicBool,
 }
 
 impl TurnRetirement {
@@ -166,14 +168,17 @@ impl TurnRetirement {
             notify: Notify::new(),
             stopped: StdMutex::new(Vec::new()),
             cancelled_by_the_person: AtomicBool::new(false),
+            chat_is_being_deleted: AtomicBool::new(false),
         })
     }
 
     /// Say who is about to cancel this turn. Called before the token trips; a
     /// person's cancel is never taken back by a later one from elsewhere.
     fn note_cancel(&self, by: CancelledBy) {
-        if by == CancelledBy::Person {
-            self.cancelled_by_the_person.store(true, Ordering::Release);
+        match by {
+            CancelledBy::Person => self.cancelled_by_the_person.store(true, Ordering::Release),
+            CancelledBy::Deletion => self.chat_is_being_deleted.store(true, Ordering::Release),
+            CancelledBy::Other => {}
         }
     }
 
@@ -253,6 +258,8 @@ pub enum CancelledBy {
     /// The person, through a door they use: `POST /agent/cancel` (the desktop's
     /// and a `serve` page's Stop, `biorouter session cancel`) or `POST /agent/stop`.
     Person,
+    /// `DELETE /sessions/{id}`, which deletes the chat right after this cancel.
+    Deletion,
     /// Anything else.
     Other,
 }
@@ -268,6 +275,11 @@ impl TurnStopRecord {
     /// only after saying so.
     pub fn cancelled_by_the_person(&self) -> bool {
         self.0.cancelled_by_the_person.load(Ordering::Acquire)
+    }
+
+    /// Whether the chat is being deleted ([`CancelledBy::Deletion`]). Its row can still be there.
+    pub(crate) fn chat_is_being_deleted(&self) -> bool {
+        self.0.chat_is_being_deleted.load(Ordering::Acquire)
     }
 
     /// A record that belongs to no registered turn, for a runner's unit tests:
@@ -997,6 +1009,9 @@ pub struct AppState {
     /// running turn's cancellation token so cancel is addressable by session id
     /// rather than only by dropping the SSE socket (BR-62).
     active_turns: Arc<StdMutex<TurnRegistry>>,
+    /// The chats that answer a page of an application right now, by the turn the page started
+    /// (`routes::apps::place`), and whether that turn runs on a private model.
+    pub(crate) app_turns: Arc<StdMutex<HashMap<String, bool>>>,
     /// Session-observer SSE responses this daemon is holding open right now.
     /// See [`MAX_LIVE_OBSERVER_STREAMS`] for why the count is bounded at all.
     observer_streams: Arc<AtomicUsize>,
@@ -1031,6 +1046,7 @@ impl AppState {
             agent_manager,
             workflow_session_tracker: Arc::new(Mutex::new(HashSet::new())),
             active_turns: Arc::new(StdMutex::new(TurnRegistry::default())),
+            app_turns: Arc::default(),
             observer_streams: Arc::new(AtomicUsize::new(0)),
             tunnel_manager,
             extension_loading_tasks: Arc::new(Mutex::new(HashMap::new())),
@@ -1109,6 +1125,7 @@ impl AppState {
             agent_manager,
             workflow_session_tracker: Arc::new(Mutex::new(HashSet::new())),
             active_turns: Arc::new(StdMutex::new(TurnRegistry::default())),
+            app_turns: Arc::default(),
             observer_streams: Arc::new(AtomicUsize::new(0)),
             tunnel_manager,
             extension_loading_tasks: Arc::new(Mutex::new(HashMap::new())),
@@ -1119,7 +1136,19 @@ impl AppState {
         }))
     }
 
+    /// Whether the chat answers a page of an application right now.
+    pub(crate) fn answers_a_page(&self, session_id: &str) -> bool {
+        self.app_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id)
+    }
+
     /// Hold the session turn generation fixed across the synchronous admission.
+    ///
+    /// `None` also for a chat that answers a page. That turn keeps the model it was judged on,
+    /// and the person, who may have given the chat another one since, does not see it: their
+    /// words are for the next turn.
     pub(crate) fn with_steer_target<T>(
         &self,
         session_id: &str,
@@ -1139,6 +1168,11 @@ impl AppState {
             if !matches {
                 return None;
             }
+        }
+        // Asked under the lock of the turns. A chat is noted before its turn for the page takes
+        // words, and until that turn is over.
+        if self.answers_a_page(session_id) {
+            return None;
         }
         Some(admit())
     }

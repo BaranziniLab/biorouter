@@ -1,0 +1,6 @@
+# fail2ban as it ships: 5 counted lines in 10 minutes ban the address for 10 minutes. Only where to
+# read is said here, because a container has no journal.
+[sshd]
+enabled = true
+backend = polling
+logpath = /var/log/auth.log

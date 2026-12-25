@@ -29,7 +29,8 @@ use rmcp::{
         ServerInfo,
     },
     schemars::JsonSchema,
-    tool, tool_handler, tool_router, ServerHandler,
+    service::RequestContext,
+    tool, tool_router, RoleServer, ServerHandler,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -714,7 +715,40 @@ pub struct ConsultRequest {
     pub prompt: String,
 }
 
+/// What a call of one of the page's tools says about the agent that makes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageCall {
+    /// The chat the call belongs to.
+    pub chat: Option<String>,
+    /// Whether the call is made with private capability. `None` when it does not say.
+    pub private: Option<bool>,
+}
+
+impl PageCall {
+    fn of(meta: &rmcp::model::Meta) -> Self {
+        use crate::knowledge::tier::{caller_is_private, CAPABILITY_TIER_META_KEY};
+        Self {
+            chat: meta
+                .0
+                .get("biorouter-session-id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            private: meta
+                .0
+                .contains_key(CAPABILITY_TIER_META_KEY)
+                .then(|| caller_is_private(meta)),
+        }
+    }
+}
+
+/// Whether the page answers a call, or the sentence the agent gets instead.
+pub type PageGate =
+    Arc<dyn Fn(PageCall) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
 struct BridgeInner {
+    /// Asked before and after every call of a tool of the page. The daemon sets it with the
+    /// page's connection; a bridge without one belongs to no conversation and answers every call.
+    gate: Mutex<Option<PageGate>>,
     /// Outbound half of the *current* connection. `None` between connections.
     tx: Mutex<Option<mpsc::UnboundedSender<Value>>>,
     /// Serializes the complete attach/detach lifecycle. A generation check
@@ -799,6 +833,24 @@ struct BridgeInner {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnToken(u64);
 
+/// The way back to one window, for the answers to its own questions. A command to the page goes
+/// through the [`UiBridge`], to the window that was opened last.
+#[derive(Clone)]
+pub struct PageWindow {
+    tx: mpsc::UnboundedSender<Value>,
+    bridge: UiBridge,
+}
+
+impl PageWindow {
+    /// Send `frame` to this window, or when it is gone, as after a reload, to the one that is open
+    /// now.
+    pub fn answer(&self, frame: Value) {
+        if let Err(gone) = self.tx.send(frame) {
+            self.bridge.emit_frame(gone.0);
+        }
+    }
+}
+
 impl Default for UiBridge {
     fn default() -> Self {
         Self::new()
@@ -809,6 +861,7 @@ impl UiBridge {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(BridgeInner {
+                gate: Mutex::new(None),
                 tx: Mutex::new(None),
                 generation: Mutex::new(0),
                 pending: Mutex::new(HashMap::new()),
@@ -840,6 +893,12 @@ impl UiBridge {
     /// the reloaded page has none of it. The semantic `state` bag survives and is
     /// re-emitted so the fresh page rehydrates.
     pub fn attach(&self) -> (mpsc::UnboundedReceiver<Value>, ConnToken) {
+        let (rx, token, _) = self.attach_window();
+        (rx, token)
+    }
+
+    /// [`Self::attach`], with the way back to the window that connects.
+    pub fn attach_window(&self) -> (mpsc::UnboundedReceiver<Value>, ConnToken, PageWindow) {
         let mut generation = self
             .inner
             .generation
@@ -849,6 +908,10 @@ impl UiBridge {
         let gen = *generation;
         self.cancel_all();
         let (tx, rx) = mpsc::unbounded_channel();
+        let window = PageWindow {
+            tx: tx.clone(),
+            bridge: self.clone(),
+        };
         if let Ok(mut slot) = self.inner.tx.lock() {
             *slot = Some(tx);
         }
@@ -874,7 +937,7 @@ impl UiBridge {
                 "version": version,
             }));
         }
-        (rx, ConnToken(gen))
+        (rx, ConnToken(gen), window)
     }
 
     /// Release a connection. A no-op unless `token` is the current generation, so
@@ -893,6 +956,41 @@ impl UiBridge {
             *slot = None;
         }
         self.cancel_all();
+    }
+
+    /// Have every call of a tool of the page ask `gate`.
+    pub fn set_gate(&self, gate: PageGate) {
+        *self.inner.gate.lock().unwrap_or_else(|p| p.into_inner()) = Some(gate);
+    }
+
+    /// Run one call of a tool of the page. The gate is asked again when the tool has ended: what
+    /// it read may have become private while it waited for the page.
+    pub(super) async fn gated<S: Send + Sync + 'static>(
+        &self,
+        router: &ToolRouter<S>,
+        server: &S,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let call = PageCall::of(&context.meta);
+        self.admit(call.clone()).await?;
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(server, request, context);
+        let result = router.call(tcc).await;
+        self.admit(call).await?;
+        result
+    }
+
+    async fn admit(&self, call: PageCall) -> Result<(), ErrorData> {
+        let gate = self
+            .inner
+            .gate
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        match gate {
+            Some(gate) => gate(call).await.map_err(invalid),
+            None => Ok(()),
+        }
     }
 
     fn next_id(&self, prefix: &str) -> String {
@@ -1137,16 +1235,25 @@ impl UiBridge {
     // ── consult (multi-agent profiles, design §3.8) ─────────────────────────
 
     /// Install the consult handler channel and return the receiver the app socket
-    /// loop drains. Called once per connection (like [`attach`](Self::attach)); a
-    /// reconnect replaces the sender so a stale receiver is dropped. Only the MAIN
-    /// agent's turn loop drains this — a worker turn deliberately does not, which
-    /// is what bounds consult depth to 1.
+    /// loop drains while the turn that asked for it runs. The turn takes it away
+    /// again ([`Self::clear_consult_handler`]), so a request reaches only the loop
+    /// that runs the turn. The loop refuses one made by a profile, which is what
+    /// bounds consult depth to 1.
     pub fn set_consult_handler(&self) -> mpsc::UnboundedReceiver<ConsultRequest> {
         let (tx, rx) = mpsc::unbounded_channel();
         if let Ok(mut slot) = self.inner.consult_tx.lock() {
             *slot = Some(tx);
         }
         rx
+    }
+
+    /// No turn of the page runs any more: `consult` says that nobody can answer.
+    pub fn clear_consult_handler(&self) {
+        *self
+            .inner
+            .consult_tx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     /// Hand a [`ConsultRequest`] to the installed handler. Returns whether a
@@ -4408,8 +4515,29 @@ impl AppControlServer {
     }
 }
 
-#[tool_handler(router = self.tool_router)]
 impl ServerHandler for AppControlServer {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+        Ok(rmcp::model::ListToolsResult {
+            tools: self.tool_router.list_all(),
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.bridge
+            .gated(&self.tool_router, self, request, context)
+            .await
+    }
+
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             server_info: Implementation {
@@ -7559,6 +7687,19 @@ mod tests {
         // With no receiver attached, it reports failure instead of panicking.
         drop(rx);
         assert!(!bridge.emit_frame(json!({ "x": 1 })));
+    }
+
+    #[test]
+    fn a_window_gets_its_answer_and_after_a_reload_the_next_one_does() {
+        let bridge = UiBridge::new();
+        let (mut first, _, window) = bridge.attach_window();
+        let (mut second, _) = bridge.attach();
+        window.answer(json!({ "n": 1 }));
+        assert_eq!(first.try_recv().unwrap()["n"], 1);
+        assert!(second.try_recv().is_err());
+        drop(first);
+        window.answer(json!({ "n": 2 }));
+        assert_eq!(second.try_recv().unwrap()["n"], 2);
     }
 
     /// The report is a line of the log.

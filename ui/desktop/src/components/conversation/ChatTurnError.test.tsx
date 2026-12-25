@@ -311,6 +311,24 @@ describe('ChatTurnError', () => {
    * request failed · Crew connection is disconnected; authenticate and connect in Crew" — the model
    * blamed for Crew's outage. The daemon's words are `crates/biorouter/src/crew/mod.rs`'s.
    */
+  it('says that a message refused by a busy chat was not sent, and leaves the model out', () => {
+    const presentation = presentChatTurnError(
+      error({
+        message: 'This conversation was busy, so nothing was sent.',
+        code: 'chat_is_busy',
+        scope: 'session',
+      })
+    );
+    expect(presentation).toEqual({
+      title: 'Message not sent',
+      message: 'This conversation was busy, so nothing was sent.',
+      details: undefined,
+    });
+    expect(presentChatTurnError(error({ code: 'agent_load_failed', scope: 'session' })).title).toBe(
+      'Model could not be prepared'
+    );
+  });
+
   it('names a Crew connection that is down instead of blaming the model', () => {
     const daemon = 'Crew connection is disconnected; authenticate and connect in Crew';
     for (const failure of [

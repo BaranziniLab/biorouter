@@ -120,8 +120,9 @@ export interface ChatCrewAccessBarProps {
  *   grant stops on this device at once and the workspace confirms it by itself later (F3). Nothing
  *   is held. The chat notices the outage while it is
  *   watched: `useChatCrewAccess` re-reads the connections while it holds a grant (Q3-04). When the
- *   cause is the network, which the daemon retries by itself, it says Crew will reconnect when the
- *   network is back, with **Connect now** (Q4-06).
+ *   server cannot be reached, which the daemon retries by itself, it says Crew will reconnect when
+ *   it can, with **Connect now** (Q4-06). When the server wants a password or a code, it says that
+ *   Crew needs the person to sign in.
  * - **Revoked or expired:** a calm notice, "Crew access to #general was removed, so this chat
  *   can't continue. …", with **Start a new chat** and **Grant access again**, which opens this
  *   chat's consent in Crew in one hop. The chat holds its composer (`access.blocksComposer`) so the
@@ -379,15 +380,17 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
   );
 
   if (access.state === 'offline') {
-    // A network drop is dialled again by the daemon itself once the network is back (Q4-01), so
-    // the bar says so and its button is an offer, not a requirement (Q4-06). Every other cause —
-    // sign-in, a host key, a membership that ended, a Disconnect — keeps "until you connect".
+    // What the daemon connects again by itself (Q4-01) is said so, and the button is an offer, not
+    // a requirement (Q4-06). Where the server wants a password or a code, the bar says so. Where it
+    // waits for the person otherwise (a host key, a Disconnect, a membership that ended) it keeps
+    // "until you connect".
     //
     // Revoke stays here while offline (final polish, observation (a)): it needs no connection.
     // The daemon stops the grant on this device at once (a 503, "Stopped on this device") and
     // confirms it with the workspace by itself once the connection is back (F3). Without it the
     // chat offered only Connect, and stopping the chat meant going to Crew first.
-    const network = access.offlineCause === 'network';
+    const cause = access.offlineCause;
+    const byItself = cause === 'network' || cause === 'reconnecting';
     return (
       <div className={cn('flex flex-col gap-2', className)} data-testid="crew-chat-access-bar">
         {outcomeNote}
@@ -398,13 +401,19 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="secondary" size="sm" onClick={connectInCrew}>
-                {network ? accessCopy.chatConnectNow : accessCopy.chatConnectInCrew}
+                {byItself ? accessCopy.chatConnectNow : accessCopy.chatConnectInCrew}
               </Button>
               {confirming || outcome ? null : revokeControl}
             </div>
           }
         >
-          {network ? accessCopy.chatOfflineNetwork : accessCopy.chatOffline(destination)}
+          {cause === 'network'
+            ? accessCopy.chatOfflineNetwork
+            : cause === 'reconnecting'
+              ? accessCopy.chatOfflineReconnecting
+              : cause === 'sign-in'
+                ? accessCopy.chatOfflineSignIn(destination)
+                : accessCopy.chatOffline(destination)}
         </Note>
         {confirming ? revokeQuestion : null}
       </div>

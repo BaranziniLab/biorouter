@@ -1867,21 +1867,34 @@ impl CliSession {
         match planner_response_type {
             PlannerResponseType::Plan => {
                 println!();
-                let should_act = match cliclack::confirm(
-                    "Do you want to clear message history & act on this plan?",
-                )
-                .initial_value(true)
-                .interact()
-                {
-                    Ok(choice) => choice,
-                    Err(e) => {
-                        if e.kind() == std::io::ErrorKind::Interrupted {
-                            false // If interrupted, set should_act to false
-                        } else {
-                            return Err(e.into());
+                // Enter alone starts nothing, and neither does a letter: the question is a list
+                // that opens on No, and what was typed while the planner worked is dropped.
+                let should_act = typed_ahead_dropped("The plan was not started")
+                    && match cliclack::select(
+                        "Do you want to clear message history & act on this plan?",
+                    )
+                    .item(
+                        false,
+                        "No",
+                        "stay in plan mode: reply to change the plan, or /endplan to leave",
+                    )
+                    .item(
+                        true,
+                        "Yes",
+                        "clear the message history and start on the plan",
+                    )
+                    .initial_value(false)
+                    .interact()
+                    {
+                        Ok(choice) => choice,
+                        Err(e) => {
+                            if e.kind() == std::io::ErrorKind::Interrupted {
+                                false // If interrupted, set should_act to false
+                            } else {
+                                return Err(e.into());
+                            }
                         }
-                    }
-                };
+                    };
                 if should_act {
                     output::render_act_on_plan();
                     self.run_mode = RunMode::Normal;
@@ -1900,14 +1913,19 @@ impl CliSession {
                     self.push_message(plan_message);
                     // act on the plan
                     output::show_thinking();
-                    self.boxed_agent_response(true, CancellationToken::default())
-                        .await?;
+                    let acted = self
+                        .boxed_agent_response(true, CancellationToken::default())
+                        .await;
                     output::hide_thinking();
 
-                    // Reset run & biorouter mode
-                    if curr_biorouter_mode != BioRouterMode::Auto {
-                        config.set_biorouter_mode(curr_biorouter_mode)?;
-                    }
+                    // Reset run & biorouter mode, also when acting on the plan failed
+                    let reset = if curr_biorouter_mode != BioRouterMode::Auto {
+                        config.set_biorouter_mode(curr_biorouter_mode)
+                    } else {
+                        Ok(())
+                    };
+                    acted?;
+                    reset?;
                 } else {
                     // add the plan response (assistant message) & carry the conversation forward
                     // in the next round, the user might wanna slightly modify the plan
@@ -3344,12 +3362,12 @@ fn prompt_tool_confirmation(
         eprintln!("\n{artefact}\n");
     }
 
-    let permission_result = if settings_card {
+    let select = if settings_card {
         let mut select = cliclack::select("Make this change?");
         for (value, label, hint) in SETTINGS_CARD_CHOICES {
             select = select.item(value, label, hint);
         }
-        select.initial_value(Permission::DenyOnce).interact()
+        select
     } else if security_prompt
         .as_deref()
         .is_some_and(|prompt| prompt.starts_with("External folder access\n"))
@@ -3375,35 +3393,39 @@ fn prompt_tool_confirmation(
                 "Cancel",
                 "Cancel the response and file operation",
             )
-            .interact()
     } else if security_prompt.is_none() {
         cliclack::select(prompt)
+            .item(Permission::DenyOnce, "Deny", "Deny the tool call")
             .item(Permission::AllowOnce, "Allow", "Allow the tool call once")
             .item(
                 Permission::AlwaysAllow,
                 "Always Allow",
                 "Always allow the tool call",
             )
-            .item(Permission::DenyOnce, "Deny", "Deny the tool call")
             .item(
                 Permission::Cancel,
                 "Cancel",
                 "Cancel the AI response and tool call",
             )
-            .interact()
     } else {
         cliclack::select(prompt)
-            .item(Permission::AllowOnce, "Allow", "Allow the tool call once")
             .item(Permission::DenyOnce, "Deny", "Deny the tool call")
+            .item(Permission::AllowOnce, "Allow", "Allow the tool call once")
             .item(
                 Permission::Cancel,
                 "Cancel",
                 "Cancel the AI response and tool call",
             )
-            .interact()
     };
 
-    match permission_result {
+    // Enter alone never approves: every question opens on Deny, its first answer, so the keys
+    // that move up stay on it. What was typed while the reply ran is dropped, so it neither
+    // answers the question nor moves its choice.
+    let mut select = select.initial_value(Permission::DenyOnce);
+    if !typed_ahead_dropped("Not allowed") {
+        return Ok(Permission::DenyUnanswered);
+    }
+    match select.interact() {
         Ok(p) => Ok(p),
         Err(e) => {
             if e.kind() == std::io::ErrorKind::Interrupted {
@@ -3415,12 +3437,32 @@ fn prompt_tool_confirmation(
     }
 }
 
+/// Drop what was typed before a question opens, so it neither answers the question nor moves its
+/// choice. False when that fails, as it does while a large paste still arrives: the question is
+/// then not asked, its answer is no, and one line that starts with `refused` says why, and what
+/// becomes of the paste.
+fn typed_ahead_dropped(refused: &str) -> bool {
+    match crate::commands::shared_conversation::discard_terminal_input() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!("a question was not asked: {error:#}");
+            // Written in one piece: the terminal echoes the keys that still arrive between two.
+            let line = format!(
+                "{refused}: keys were still arriving when the question opened. If you pasted \
+                 text, part of it was dropped and the rest goes to the chat as your next messages."
+            );
+            eprintln!("{line}");
+            false
+        }
+    }
+}
+
 /// A settings card's answers in a terminal (agent-settings S5), in the order the line editor and
-/// the TUI both show them: the card's text says what changes, and the person allows it or
-/// denies it. Ctrl-C still stops the turn, as at every prompt.
+/// the TUI both show them: the card's text says what changes, and the person denies it or
+/// allows it. Ctrl-C still stops the turn, as at every prompt.
 pub(crate) const SETTINGS_CARD_CHOICES: [(Permission, &str, &str); 2] = [
-    (Permission::AllowOnce, "Allow", "make this change"),
     (Permission::DenyOnce, "Deny", "change nothing"),
+    (Permission::AllowOnce, "Allow", "make this change"),
 ];
 
 /// Whether `message` asks the terminal to answer a settings card, rather than the agent's own
@@ -3448,28 +3490,36 @@ pub(crate) fn is_settings_card(message: &Message) -> bool {
 }
 
 /// Biorouter Copilot's answers in a terminal (AD-10), in the order the line editor and the TUI
-/// both show them: look and control, look only, or keep it off. The last is the default.
+/// both show them: keep it off, look only, or look and control. The first is the default.
 pub(crate) const COMPUTER_USE_CHOICES: [(Option<ComputerUseGrant>, &str, &str); 3] = [
-    (
-        Some(ComputerUseGrant::Act),
-        "Allow",
-        "look at and control your apps for this request",
-    ),
+    (None, "Deny", "keep Biorouter Copilot off for this request"),
     (
         Some(ComputerUseGrant::Observe),
         "Only let it look",
         "look at your apps for this request, change nothing",
     ),
-    (None, "Deny", "keep Biorouter Copilot off for this request"),
+    (
+        Some(ComputerUseGrant::Act),
+        "Allow",
+        "look at and control your apps for this request",
+    ),
 ];
 
-/// Ask the person how much Biorouter Copilot may do for this request. `None` declines.
+/// Ask the person how much Biorouter Copilot may do for this request. `None` declines, and so
+/// do Enter alone and Esc: the question opens on Deny, and what was typed before it is dropped.
+/// So does Ctrl+C, and on Unix cliclack raises its signal as well, which stops the turn.
 fn computer_use_choice() -> std::io::Result<Option<ComputerUseGrant>> {
+    if !typed_ahead_dropped("Not allowed") {
+        return Ok(None);
+    }
     let mut select = cliclack::select("Allow Biorouter Copilot for this request?");
     for (value, label, hint) in COMPUTER_USE_CHOICES {
         select = select.item(value, label, hint);
     }
-    select.initial_value(None).interact()
+    match select.initial_value(None).interact() {
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+        answer => answer,
+    }
 }
 
 /// What a terminal says once the person allowed Biorouter Copilot.
@@ -4224,9 +4274,9 @@ mod tests {
     }
 
     /// The classic prompt shows a settings card's whole text and every value it says is below,
-    /// and offers Allow and Deny only (agent-settings S5).
+    /// and offers Deny and Allow only (agent-settings S5).
     #[test]
-    fn the_classic_prompt_shows_a_settings_card_whole_with_allow_and_deny() {
+    fn the_classic_prompt_shows_a_settings_card_whole_with_deny_and_allow() {
         let (message, summary) = settings_card_message();
         assert!(super::is_settings_card(&message));
         let (ids, prompt) = super::find_tool_confirmation(&message, |_| None).unwrap();
@@ -4239,15 +4289,15 @@ mod tests {
             .iter()
             .map(|(_, label, _)| *label)
             .collect();
-        assert_eq!(labels, ["Allow", "Deny"]);
+        assert_eq!(labels, ["Deny", "Allow"]);
         assert_eq!(
             super::SETTINGS_CARD_CHOICES
                 .iter()
                 .map(|(value, _, _)| value.clone())
                 .collect::<Vec<_>>(),
             [
-                biorouter::permission::Permission::AllowOnce,
-                biorouter::permission::Permission::DenyOnce
+                biorouter::permission::Permission::DenyOnce,
+                biorouter::permission::Permission::AllowOnce
             ]
         );
         // The agent's own prompt for a `settings__change` call is not a card.
@@ -4289,15 +4339,209 @@ mod tests {
         assert_eq!(
             labels,
             vec![
-                (Some(ComputerUseGrant::Act), "Allow"),
-                (Some(ComputerUseGrant::Observe), "Only let it look"),
                 (None, "Deny"),
+                (Some(ComputerUseGrant::Observe), "Only let it look"),
+                (Some(ComputerUseGrant::Act), "Allow"),
             ]
         );
         assert!(
             super::computer_use_allowed_note(ComputerUseGrant::Observe).contains("change nothing")
         );
         assert!(super::computer_use_allowed_note(ComputerUseGrant::Act).contains("control"));
+    }
+
+    /// [`super::computer_use_choice`] alone at a pseudo terminal, in a child of this test
+    /// binary. No chat runs, so nothing can start Copilot.
+    #[cfg(unix)]
+    struct CopilotQuestion {
+        child: std::process::Child,
+        keyboard: std::fs::File,
+        screen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    #[cfg(unix)]
+    impl CopilotQuestion {
+        /// Starts the child; `typed` already waits at its terminal.
+        fn open(typed: &str) -> Self {
+            use std::io::{Read, Write};
+            use std::os::fd::{FromRawFd, OwnedFd};
+            use std::process::{Command, Stdio};
+
+            let (mut master, mut slave) = (-1, -1);
+            // SAFETY: openpty writes two new descriptors into `master` and `slave`; the name, the
+            // settings and the size are not asked for or given.
+            let rc = unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
+            // SAFETY: both descriptors are new and owned by nothing else.
+            let (master, slave) =
+                unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+            let mut keyboard = std::fs::File::from(master);
+            keyboard.write_all(typed.as_bytes()).unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture", "--test-threads=1"])
+                .arg("session::tests::keys_typed_before_the_copilot_question_never_answer_it")
+                .env(COPILOT_QUESTION, "1")
+                .stdin(Stdio::from(slave.try_clone().unwrap()))
+                .stderr(Stdio::from(slave))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut terminal = keyboard.try_clone().unwrap();
+            let screen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let shown = std::sync::Arc::clone(&screen);
+            std::thread::spawn(move || {
+                let mut bytes = [0u8; 4096];
+                while let Ok(count @ 1..) = terminal.read(&mut bytes) {
+                    // Not the echo of the key that a test types over and over, nor the bell.
+                    let drawn = bytes[..count].iter().filter(|b| ![b'~', 7].contains(b));
+                    shown.lock().unwrap().extend(drawn);
+                }
+            });
+            Self {
+                child,
+                keyboard,
+                screen,
+            }
+        }
+
+        fn shows(&self, text: &str) -> bool {
+            String::from_utf8_lossy(&self.screen.lock().unwrap()).contains(text)
+        }
+
+        /// Waits until the question, or the line that says it was not asked, is on the screen.
+        /// True for the question.
+        fn asks(&self) -> bool {
+            for _ in 0..3000 {
+                if self.shows(NOT_ASKED) || self.shows("Allow Biorouter Copilot") {
+                    return !self.shows(NOT_ASKED);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("neither asked nor refused");
+        }
+
+        /// Presses `keys` one by one, once the question still waits after a moment.
+        fn press(&mut self, keys: &[&str]) {
+            use std::io::Write;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let waits = self.child.try_wait().unwrap().is_none();
+            assert!(waits, "it was answered before a key was pressed");
+            for key in keys {
+                let _ = self.keyboard.write_all(key.as_bytes());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+
+        /// What it answered, and whether Ctrl+C was signalled, which is what stops a turn.
+        fn answer(mut self) -> String {
+            for _ in 0..1500 {
+                if self.child.try_wait().unwrap().is_some() {
+                    let output = self.child.wait_with_output().unwrap();
+                    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+                    let answer = output.lines().find_map(|line| line.split_once("answer: "));
+                    return answer.expect(&output).1.to_string();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            panic!("the question still waits for an answer");
+        }
+    }
+
+    #[cfg(unix)]
+    const COPILOT_QUESTION: &str = "BIOROUTER_TEST_COPILOT_QUESTION";
+
+    #[cfg(unix)]
+    const NOT_ASKED: &str = "Not allowed: keys were still arriving when the question opened. If \
+                             you pasted text, part of it was dropped and the rest goes to the chat \
+                             as your next messages.";
+
+    /// `typed` typed before the question opens, then `pressed` once it waits.
+    #[cfg(unix)]
+    fn answer_copilot_question(typed: &str, pressed: &[&str]) -> String {
+        let mut question = CopilotQuestion::open(typed);
+        assert!(question.asks(), "not asked after {typed:?}");
+        question.press(pressed);
+        question.answer()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keys_typed_before_the_copilot_question_never_answer_it() {
+        if std::env::var_os(COPILOT_QUESTION).is_some() {
+            // Listens for Ctrl+C as a turn does while it asks.
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async {
+                let interrupt = tokio::signal::unix::SignalKind::interrupt();
+                let mut interrupted = tokio::signal::unix::signal(interrupt).unwrap();
+                let answer = super::computer_use_choice();
+                let signalled =
+                    tokio::time::timeout(std::time::Duration::from_millis(200), interrupted.recv());
+                println!("\nanswer: {answer:?}, Ctrl+C: {}", signalled.await.is_ok());
+            });
+            return;
+        }
+        for typed in ["\x1b[B\x1b[B\r", "jj", "later, ok\r", "\r", ""] {
+            let answer = answer_copilot_question(typed, &["\r"]);
+            assert_eq!(answer, "Ok(None), Ctrl+C: false", "after {typed:?}");
+        }
+    }
+
+    /// Deny is the first answer, so the keys that move up stay on it.
+    #[cfg(unix)]
+    #[test]
+    fn the_copilot_question_allows_only_after_a_move_down() {
+        for pressed in [&["\x1b[A", "\r"][..], &["h", "\r"], &["o", "k", "\r"]] {
+            let answer = answer_copilot_question("", pressed);
+            assert_eq!(answer, "Ok(None), Ctrl+C: false", "{pressed:?}");
+        }
+        let answer = answer_copilot_question("", &["\x1b[B", "\r"]);
+        assert_eq!(answer, "Ok(Some(Observe)), Ctrl+C: false");
+    }
+
+    /// Both are a Deny here. Ctrl+C also signals the process, and the turn that listens stops.
+    #[cfg(unix)]
+    #[test]
+    fn esc_and_ctrl_c_deny_the_copilot_question() {
+        let answer = answer_copilot_question("", &["\x1b"]);
+        assert_eq!(answer, "Ok(None), Ctrl+C: false");
+        let answer = answer_copilot_question("", &["\x03"]);
+        assert_eq!(answer, "Ok(None), Ctrl+C: true");
+    }
+
+    /// With keys that keep arriving, as from a large paste, the question is not asked and the
+    /// answer is Deny. The keys may pause just as it opens: it is then asked, and Enter denies.
+    #[cfg(unix)]
+    #[test]
+    fn a_copilot_question_while_keys_keep_arriving_is_not_asked() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let refused = (1..=20).any(|_| {
+            let mut question = CopilotQuestion::open("");
+            let mut keyboard = question.keyboard.try_clone().unwrap();
+            let typing = std::sync::Arc::new(AtomicBool::new(true));
+            let still = std::sync::Arc::clone(&typing);
+            std::thread::spawn(move || {
+                use std::io::Write;
+                while still.load(Ordering::SeqCst) && keyboard.write_all(&[b'~'; 1024]).is_ok() {}
+            });
+            let asked = question.asks();
+            typing.store(false, Ordering::SeqCst);
+            if asked {
+                question.press(&["\r"]);
+            }
+            assert_eq!(question.answer(), "Ok(None), Ctrl+C: false");
+            !asked
+        });
+        assert!(refused, "every question was asked");
     }
 
     #[test]

@@ -69,7 +69,7 @@ A saved chat in History and a shared transcript show the row without either butt
 | Where | What the chat gets |
 |---|---|
 | A chat of yours in the desktop app | Both tools, with cards. |
-| `biorouter session` at a terminal | Both tools. A card is printed in full and answered with **Allow** or **Deny**; a change to the approval mode applies to the chat from its next step. Changes to usage limits, privacy records, the dictionary and the app's window answer where to make them. |
+| `biorouter session` at a terminal | Both tools. A card is printed in full and answered with **Deny** or **Allow**, starting on Deny; a change to the approval mode applies to the chat from its next step. Changes to usage limits, privacy records, the dictionary and the app's window answer where to make them. |
 | A `biorouter serve` page | Both tools, for the changes that need no card. A change that needs one says where to make it. |
 | An editor or Jupyter AI through ACP | Cosmetic changes and tightening only (turning a capability off for new chats counts as tightening). Everything else says to change it in the Biorouter app, and each read line says which way a change can go there. |
 | `biorouter run`, a scheduled run, a pipe | Neither tool. |

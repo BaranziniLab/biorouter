@@ -674,6 +674,7 @@ pub async fn trust(target: HostKeyTarget, fingerprint: &str) -> Result<HostKeyTr
     })?;
     match standing(&entries, fingerprint) {
         Standing::AlreadyTrusted => {
+            tell_waiting(&target, &resolved);
             return Ok(trusted(&target, fingerprint, true, first.as_deref()));
         }
         Standing::Known => {
@@ -707,7 +708,17 @@ pub async fn trust(target: HostKeyTarget, fingerprint: &str) -> Result<HostKeyTr
             )
         })?;
     write_key(&target, &key, resolved.hash, &file).await?;
+    tell_waiting(&target, &resolved);
     Ok(trusted(&target, fingerprint, false, Some(&file)))
+}
+
+/// Connect what waited for this key.
+fn tell_waiting(target: &HostKeyTarget, resolved: &Resolved) {
+    let mut names = vec![target.host.as_str()];
+    names.extend(resolved.hostname.as_deref());
+    if let Ok(crew) = super::manager() {
+        crew.host_key_trusted(&names);
+    }
 }
 
 /// Append `key` for the target to the known hosts file `file`, under its lookup name, hashed

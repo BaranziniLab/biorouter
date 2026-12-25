@@ -4,9 +4,10 @@ import { connectionBarCopy } from '../channel/copy';
 import { emptyCopy } from '../onboarding/copy';
 import { crewObservationCopy, crewStatusCopy } from '../state/copy';
 import { chatAccessRouteState } from '../access/ChatConnectNote';
+import { CREW_CHANGED_DEBOUNCE_MS } from '../state/useCrewChanges';
 import {
+  CONNECTIONS_SAFETY_READ_MS,
   CREW_CONNECT_ROUTE_KEY,
-  OFFLINE_FOLLOW_INTERVAL_MS,
   QUIET_REOBSERVE_GAPS_MS,
 } from '../state/useCrewConnections';
 import { installResizeObserverStub } from '../test/crewTestUtils';
@@ -18,6 +19,7 @@ import {
   mocked,
   renderCrew,
   richMessages,
+  tellOfLinkChange,
   type ScriptedDaemon,
 } from './harness';
 
@@ -47,8 +49,8 @@ installResizeObserverStub();
  * ends observation with the same `observation_refused` for a dropped bridge and for a Disconnect
  * made in a terminal or another window, which this window cannot tell apart. So it reads the saved
  * record again: still (or again) connected, it observes again quietly, a few times with growing
- * gaps; disconnected, it shows the offline screen, whose Connect is the person's, and follows the
- * record every 15 s for up to an hour (Q4-02) to pick up the daemon's own re-dial.
+ * gaps; disconnected, it shows the offline screen, whose Connect is the person's, and reads the
+ * record again when the daemon says it changed (Q4-02) to pick up the daemon's own re-dial.
  */
 
 const DAEMON_SENTENCE =
@@ -211,11 +213,11 @@ describe('coming back after the SSH bridge dropped (Q2-01): Crew never connects 
     expect(currentCrew().reconnecting).toBe(false);
     expect(connects()).toBe(0);
 
-    // A quarter of an hour of following the saved record (Q4-02): it is only ever read, every
-    // 15 s, and still nothing connects.
+    // A quarter of an hour later: the saved record is only ever read, once a minute, and still
+    // nothing connects.
     const before = reads();
     await wait(15 * 60_000);
-    expect(reads()).toBe(before + (15 * 60_000) / OFFLINE_FOLLOW_INTERVAL_MS);
+    expect(reads()).toBe(before + (15 * 60_000) / CONNECTIONS_SAFETY_READ_MS);
     expect(connects()).toBe(0);
     expect(currentCrew().screen).toBe('offline');
 
@@ -247,16 +249,17 @@ describe('coming back after the SSH bridge dropped (Q2-01): Crew never connects 
 
     // The daemon's first retry after a network failure (20 s later) got through.
     saved = 'connected';
-    await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+    tellOfLinkChange(connection.id);
+    await wait(CREW_CHANGED_DEBOUNCE_MS);
 
     expect(await channelReady()).toHaveValue('half-written reply');
     expect(connects()).toBe(0);
     expect(currentCrew().status).toBe('connected');
     expect(currentCrew().refreshError).toBeNull();
-    // Nothing more is read once it is back.
+    // Nothing more is read once it is back, but for the read a minute that is always there.
     const after = reads();
     await wait(15 * 60_000);
-    expect(reads()).toBe(after);
+    expect(reads()).toBe(after + (15 * 60_000) / CONNECTIONS_SAFETY_READ_MS);
   });
 
   it('says so, with Retry, when the same end comes again sooner than the growing gap', async () => {

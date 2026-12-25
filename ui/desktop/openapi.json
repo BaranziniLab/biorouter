@@ -3071,7 +3071,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, or a setup job's new state. With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it",
+            "description": "The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, a setup job's new state, a connection that stands differently (`link`), or a server that reads by another name (`server_name`). With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it",
             "content": {
               "application/json": {
                 "schema": {
@@ -3101,7 +3101,7 @@
         "operationId": "crew_list_connections",
         "responses": {
           "200": {
-            "description": "Every connection saved on this computer, each with `server_label`, the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say",
+            "description": "Every connection saved on this computer, each with `link`, how it stands: `state` is `connected`, `reconnecting` (it was cut, or Biorouter just started, and Crew connects it again by itself), `retrying` (that failed three times or more, and goes on), `needs_you` (only the person or a change on this computer helps), `off` (disconnected, or never connected) or `ended`; `reason` says why it is not up. `status` stays `connected` or `disconnected` for older clients. `server_label` is the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), as last known: the list never waits for a name, and `GET /crew/changes` says `server_name` when one changes; and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say",
             "content": {
               "application/json": {
                 "schema": {
@@ -3741,6 +3741,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "look",
+            "in": "query",
+            "description": "Connect only to ask the workspace something. That is not a person's Connect: whether it is\nto stay connected is as it was, and one that is not is disconnected again after a short\nwhile.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3755,7 +3764,7 @@
             }
           },
           "400": {
-            "description": "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, or `crew_request_refused`",
+            "description": "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, `crew_request_invalid` for an unknown query parameter, or `crew_request_refused`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4006,6 +4015,16 @@
           },
           "403": {
             "description": "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`crew_disconnect_not_saved`: it is disconnected, but that could not be written to this computer's disk, so it may connect again when Biorouter restarts",
             "content": {
               "application/json": {
                 "schema": {
@@ -7189,6 +7208,71 @@
           },
           "503": {
             "description": "The workspace could not be asked: `crew_not_sent` (nothing reached it), `crew_outcome_unknown` (whether it applied the step is not known) or `crew_reconnecting` (Biorouter is dialling it again). Transfer routes answer the code and sentence without the fields other routes add",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/crew/try-now": {
+      "post": {
+        "tags": [
+          "Crew"
+        ],
+        "summary": "Try the workspaces that wait to connect again: this computer woke up or has a network again,",
+        "description": "or the person came to Biorouter or opened Crew.",
+        "operationId": "crew_try_now",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrewTryNow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Noted. What waits is tried again, as far as the limits that protect the person's accounts allow. Nothing here waits for that, and nothing the person disconnected is connected. `GET /crew/changes` says how it goes"
+          },
+          "400": {
+            "description": "`crew_request_invalid`: a body that is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`crew_request_invalid`: the body is not sent as `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`crew_request_invalid`: `why` is missing or not one of its words; `detail` says which",
             "content": {
               "application/json": {
                 "schema": {
@@ -18998,7 +19082,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "What changed: a `crew__change` action (`channels_create`, `grants_revoke`, `rejoin`), a\nsetup job's new state (`setup_running`, `setup_needs_sign_in`, `setup_finished`,\n`setup_failed`, `setup_cancelled`), or `route` for any other change a Crew route made."
+            "description": "What changed: a `crew__change` action (`channels_create`, `grants_revoke`, `rejoin`), a\nsetup job's new state (`setup_running`, `setup_needs_sign_in`, `setup_finished`,\n`setup_failed`, `setup_cancelled`), `link` when a connection stands differently (its\n`link` in `GET /crew/connections`), `server_name` when servers read by another name, or\n`route` for any other change a Crew route made."
           },
           "revision": {
             "type": "integer",
@@ -19083,6 +19167,7 @@
           {
             "type": "object",
             "required": [
+              "link",
               "server_label",
               "workspace_deleted",
               "new_devices"
@@ -19101,6 +19186,9 @@
                 ],
                 "nullable": true
               },
+              "link": {
+                "$ref": "#/components/schemas/CrewLink"
+              },
               "new_devices": {
                 "type": "array",
                 "items": {
@@ -19118,7 +19206,7 @@
               },
               "server_label": {
                 "type": "string",
-                "description": "What to call the connection's server on screen (D-ALIAS): the person's own SSH alias\nfor its address when one maps to it, else the host. Display only, and never saved, so\nit never enters the connection's binding or an invitation."
+                "description": "What to call the connection's server on screen (D-ALIAS): the person's own SSH alias\nfor its address when one maps to it, else the host. Display only, and never saved, so\nit never enters the connection's binding or an invitation. A name that is not known yet\nis looked up meanwhile, and `GET /crew/changes` then says `server_name`."
               },
               "server_storage": {
                 "allOf": [
@@ -19369,6 +19457,7 @@
           "crew_connection_not_found",
           "crew_connection_required",
           "crew_not_connected",
+          "crew_disconnect_not_saved",
           "crew_membership_ended",
           "crew_ssh_auth_required",
           "crew_ssh_key_refused",
@@ -19572,6 +19661,80 @@
             "nullable": true
           }
         }
+      },
+      "CrewLink": {
+        "type": "object",
+        "description": "How a connection stands. Times are in seconds since 1970.",
+        "required": [
+          "state",
+          "since",
+          "background_reads"
+        ],
+        "properties": {
+          "background_reads": {
+            "type": "boolean",
+            "description": "Whether Biorouter may read this workspace by itself. When it may not, reading would make\nthis computer ask the person for the device key."
+          },
+          "next_try": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it is tried again by itself. Absent while it is being tried, and when nothing is\nplanned.",
+            "nullable": true,
+            "minimum": 0
+          },
+          "reason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CrewLinkReason"
+              }
+            ],
+            "nullable": true
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Since when it has been in this state, as far as this Biorouter saw.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/CrewLinkState"
+          }
+        }
+      },
+      "CrewLinkReason": {
+        "type": "string",
+        "description": "Why a connection is not up.",
+        "enum": [
+          "network",
+          "broker_stopped",
+          "closed_early",
+          "account_full",
+          "stalled",
+          "local_fault",
+          "bridge_missing",
+          "bridge_ended",
+          "sign_in_needed",
+          "key_refused",
+          "refused_earlier",
+          "host_key_unknown",
+          "host_key_changed",
+          "identity_mismatch",
+          "policy_refused",
+          "person",
+          "deleted",
+          "membership_ended"
+        ]
+      },
+      "CrewLinkState": {
+        "type": "string",
+        "enum": [
+          "connected",
+          "reconnecting",
+          "retrying",
+          "needs_you",
+          "off",
+          "ended"
+        ]
       },
       "CrewPersonReadView": {
         "type": "object",
@@ -19948,6 +20111,29 @@
             }
           }
         }
+      },
+      "CrewTryNow": {
+        "type": "object",
+        "description": "`POST /crew/try-now`.",
+        "required": [
+          "why"
+        ],
+        "properties": {
+          "why": {
+            "$ref": "#/components/schemas/CrewTryNowReason"
+          }
+        }
+      },
+      "CrewTryNowReason": {
+        "type": "string",
+        "description": "What happened on this computer.",
+        "enum": [
+          "woke",
+          "unlocked",
+          "network",
+          "app",
+          "crew"
+        ]
       },
       "CrewVaultAction": {
         "type": "string",

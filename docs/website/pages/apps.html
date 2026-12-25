@@ -81,8 +81,9 @@
   <li><strong>Approvals.</strong> A tool listed in the agent's <code>guardrails.needs_approval</code> asks a person before every use, in every permission mode, <strong>Autonomous</strong> included. The run's progress in the page shows <strong>Approval needed</strong> with <strong>Approve</strong> and <strong>Reject</strong>. If nobody answers within two minutes, Biorouter denies the tool and the turn goes on without it.</li>
   <li><strong>Knowledge.</strong> An application reads only the knowledge bases its manifest names, and writes only where it is granted write access.</li>
   <li><strong>Sensitive data.</strong> An application with an OMOP or CDW source, or a knowledge base it can write, may not send work to a public model. A model route or a worker profile that names one is refused.</li>
+  <li><strong>One conversation, one level.</strong> A conversation of an application is private or public as a whole. It turns private when a private model answers in it or its page reads a private knowledge base, and it stays private. The application's agents on a public model then stop answering there, and the page says why. Start a new conversation to use them again.</li>
 </ul>
-<p>An application's agent is a chat like any other, so the rules in <a href="#privacy">Private and public</a> apply to it. So do the usage limits in <a href="#agentloop-limits">Loop limits</a>: when one stops a turn, the run's progress in the page shows <strong>Usage limit reached</strong> and the reason.</p>
+<p>The rules in <a href="#privacy">Private and public</a> apply to an application's agents too. So do the usage limits in <a href="#agentloop-limits">Loop limits</a>: when one stops a turn, the run's progress in the page shows <strong>Usage limit reached</strong> and the reason.</p>
 
 <h2 id="apps-cli">Command line</h2>
 <pre><code>biorouter apps list

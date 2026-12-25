@@ -7,6 +7,7 @@ import { isBrowserSurface } from '../../utils/surface';
 import { CrewNeedsDesktop } from './CrewNeedsDesktop';
 import { CrewLayout } from './layout/CrewLayout';
 import { CrewControllerProvider } from './state/CrewControllerContext';
+import { useCrewPageSignal } from './state/crewTryNow';
 import { useCrewController } from './state/useCrewController';
 import type { CrewControllerOptions } from './state/types';
 
@@ -56,6 +57,7 @@ function CrewDesktopApp() {
   const [params] = useSearchParams();
   const column = useCrewColumn();
   const controller = useCrewController(CREW_APP_OPTIONS);
+  useCrewPageSignal();
   return (
     <CrewControllerProvider controller={controller}>
       {column && controller.connection && params.get('section') === 'crewCapability' && (

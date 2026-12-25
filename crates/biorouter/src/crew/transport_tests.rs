@@ -1,6 +1,7 @@
 use super::{
-    classify, fit, sanitize_stderr, ChildState, SshFailure, SshFailureKind, Transport, MAX_FRAME,
-    SSH_FAILURE_DETAIL_LIMIT, STDERR_CAPTURE_LIMIT,
+    bridge_args, classify, fit, sanitize_stderr, unattended_command, ChildState, SignedIn,
+    SshFailure, SshFailureKind, Transport, MAX_FRAME, SSH_FAILURE_DETAIL_LIMIT,
+    STDERR_CAPTURE_LIMIT,
 };
 use serde_json::json;
 use std::{fs, path::Path, process::Stdio, sync::Arc, time::Duration};
@@ -458,9 +459,8 @@ async fn stale_failed_transport_cannot_retire_a_newer_replacement() {
 
     let lost: anyhow::Result<serde_json::Value> = Err(anyhow::anyhow!("answer lost"));
     manager
-        .retire_failed_transport(connection_id, &failed, "message.post", &lost)
-        .await
-        .unwrap();
+        .retire_broken_bridge(connection_id, &failed, "message.post", &lost)
+        .await;
 
     let current = manager
         .transports
@@ -483,9 +483,8 @@ async fn stale_failed_transport_cannot_retire_a_newer_replacement() {
 
     replacement.lock().await.unusable = true;
     manager
-        .retire_failed_transport(connection_id, &replacement, "message.post", &lost)
-        .await
-        .unwrap();
+        .retire_broken_bridge(connection_id, &replacement, "message.post", &lost)
+        .await;
     assert!(!manager.transports.lock().await.contains_key(connection_id));
     let registry = manager.registry.lock().await;
     let connection = registry
@@ -1425,4 +1424,164 @@ async fn a_loopback_sign_in_names_what_this_machine_is_missing() {
         assert_eq!(failure.kind, kind);
         assert_eq!(error.to_string(), expected);
     }
+}
+
+/// `ssh` says that a host accepted it, with the method, on the same stream as a refusal. Read as
+/// one, a connection the network cut would wait for a person to sign in.
+#[tokio::test]
+async fn an_authenticated_line_is_not_a_refusal() {
+    const GATE: &str =
+        "Authenticated to gate.example.edu ([192.0.2.7]:22) using \"keyboard-interactive\".\r\n";
+    const SERVER: &str = "Authenticated to hpc.example.edu (via proxy) using \"password\".\r\n";
+    let cut = format!("{GATE}{SERVER}Connection to hpc.example.edu closed by remote host.\r\n");
+    let failure = ssh_failure_for(cut.as_bytes(), 255).await;
+    assert_eq!(failure.kind, SshFailureKind::Other);
+    assert_eq!(
+        failure.detail.as_deref(),
+        Some("Connection to hpc.example.edu closed by remote host.")
+    );
+
+    // A refusal after it is still one, and names the host that refused.
+    let refused =
+        format!("{GATE}alice@hpc.example.edu: Permission denied (publickey).\r\nConnection closed by UNKNOWN port 65535\r\n");
+    let failure = ssh_failure_for(refused.as_bytes(), 255).await;
+    assert_eq!(failure.kind, SshFailureKind::KeyRefused);
+    assert_eq!(failure.host.as_deref(), Some("hpc.example.edu"));
+
+    // What it does say: how far the sign-in got, and where the first host is.
+    let script = format!("printf '%s' '{GATE}{SERVER}' >&2; exec sleep 30");
+    let mut transport = spawn_peer(&script, None);
+    let mut signed_in = Vec::new();
+    for _ in 0..500 {
+        signed_in = transport.signed_in();
+        if signed_in.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        signed_in,
+        [
+            SignedIn {
+                host: "gate.example.edu".into(),
+                address: Some("192.0.2.7".parse().unwrap()),
+            },
+            SignedIn {
+                host: "hpc.example.edu".into(),
+                address: None,
+            },
+        ]
+    );
+    transport.close().await;
+}
+
+/// Some sites print a page of rules before the sign-in. The line that says what went wrong comes
+/// after it.
+#[tokio::test]
+async fn the_last_ssh_line_survives_a_long_banner() {
+    let banner = "This system is for authorised users only. Use is recorded.\r\n".repeat(600);
+    assert!(banner.len() > 2 * STDERR_CAPTURE_LIMIT);
+    let refused = format!("{banner}alice@hpc.example.edu: Permission denied (publickey).\r\n");
+    let failure = ssh_failure_for(refused.as_bytes(), 255).await;
+    assert_eq!(failure.kind, SshFailureKind::KeyRefused);
+    let detail = failure.detail.unwrap();
+    assert!(detail.starts_with("This system is for"), "{detail}");
+    assert!(
+        detail.ends_with("Permission denied (publickey)."),
+        "{detail}"
+    );
+}
+
+fn connection_to_hpc() -> crate::crew::Connection {
+    serde_json::from_value(json!({
+        "id": "c", "name": "Lab", "ssh_target": "hpc", "port": null, "identity_file": null,
+        "proxy_jump": null, "socket_path": "/tmp/crew-1-a/broker.sock", "owner_uid": 1,
+        "workspace_id": uuid::Uuid::new_v4().to_string(), "workspace_public_key": "",
+        "cluster_connection_id": "", "mode": "private", "policy_epoch": 1,
+        "status": "disconnected", "last_error": null, "device_id": "", "public_key": "",
+    }))
+    .unwrap()
+}
+
+/// A person whose settings let `ssh` ask, and say little, for a server behind no jump host.
+#[tokio::test]
+async fn unattended_args_forbid_every_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    fs::write(
+        &config,
+        "Host hpc\n  HostName 192.0.2.7\n  User alice\n  BatchMode no\n  LogLevel QUIET\n  ConnectTimeout 600\n",
+    )
+    .unwrap();
+    let connection = connection_to_hpc();
+    let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
+    args.extend(bridge_args(&connection, &root.path().join("none.sock")).unwrap());
+    let route = crate::crew::ssh_policy::unattended(&args, "hpc", root.path())
+        .await
+        .unwrap();
+    let command = unattended_command(&connection, &route);
+    let command = command.as_std();
+    let given: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(given[given.len() - 2], "hpc");
+
+    // What that `ssh` would do, by its own account.
+    let mut settings = std::process::Command::new("ssh");
+    settings.arg("-G").args(&given[..given.len() - 1]);
+    biorouter_mcp::developer::shell::no_console_window_std(&mut settings);
+    let settings = settings.output().unwrap();
+    let settings = String::from_utf8(settings.stdout).unwrap();
+    for setting in [
+        "batchmode yes",
+        "loglevel VERBOSE",
+        "connecttimeout 30",
+        "stricthostkeychecking true",
+        "controlmaster false",
+    ] {
+        assert!(
+            settings.lines().any(|line| line == setting),
+            "{setting}\n{settings}"
+        );
+    }
+    // No approval window either.
+    for (name, value) in [("SSH_ASKPASS", ""), ("SSH_ASKPASS_REQUIRE", "never")] {
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, set)| key == name && set.is_some_and(|set| set == value)),
+            "{name}"
+        );
+    }
+}
+
+/// A settings file given by its name alone is found only from its folder.
+#[tokio::test]
+async fn an_unattended_dial_runs_where_its_settings_file_is() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    fs::write(
+        &config,
+        "Host hpc\n  HostName 192.0.2.7\n  ProxyJump gate\nHost gate\n  HostName 192.0.2.8\nHost *\n  User alice\n  IdentitiesOnly yes\n  IdentityAgent none\n  StrictHostKeyChecking yes\n  UserKnownHostsFile /dev/null\n  ForwardAgent no\n  ForwardX11 no\n  PermitLocalCommand no\n  ClearAllForwardings yes\n  NoHostAuthenticationForLocalhost no\n  Tunnel no\n  ForkAfterAuthentication no\n  GSSAPIDelegateCredentials no\n  ControlMaster no\n  ControlPersist no\n  ControlPath none\n",
+    )
+    .unwrap();
+    let spaced = root.path().join("First Last");
+    fs::create_dir(&spaced).unwrap();
+    let connection = connection_to_hpc();
+    let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
+    args.extend(bridge_args(&connection, &root.path().join("none.sock")).unwrap());
+    let route = crate::crew::ssh_policy::unattended(&args, "hpc", &spaced)
+        .await
+        .unwrap();
+    let command = unattended_command(&connection, &route);
+    let command = command.as_std();
+    let file = command
+        .get_args()
+        .skip_while(|arg| *arg != "-F")
+        .nth(1)
+        .unwrap();
+    let folder = command.get_current_dir().unwrap_or(root.path());
+    assert!(folder.join(file).is_file(), "{file:?} in {folder:?}");
+    assert_eq!(folder, spaced);
 }

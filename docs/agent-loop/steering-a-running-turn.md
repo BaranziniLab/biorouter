@@ -23,6 +23,8 @@ The loop records what it is awaiting in a phase on the `Agent` (never in the rep
 | `supervision_wait` — a forced exit collecting children | Accepted. See the exit table. |
 | `settling` — after the commit point | Refused with `409 {"reason":"turn_closing"}`; clients send the text as a new turn at the terminal frame. |
 
+An answer in the page of an application takes no steer, in any phase: neither the one of the main agent nor the one of a profile, asked by the page or by the main agent. It keeps the model it started on ([privacy levels](../security/privacy-tiers.md#applications-one-conversation-is-one-place)), and the person may have given the chat another one since. `POST /interrupt` answers `409 {"reason":"no_turn"}` before anything is queued or stored, and `workspace_send_prompt` with `mode: "steer"` is refused with a sentence, so the words stay with whoever wrote them.
+
 ## What each ending does with an accepted steer
 
 | Ending | Steer |

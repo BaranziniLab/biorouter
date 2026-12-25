@@ -1825,6 +1825,7 @@ async function runSelftest() {
   }
 
   await runKnowledgeGrantAndDefaultChatScenarios(JSDOM, bundle, WS_TOKEN, APP_ID);
+  await runNoticeScenarios(JSDOM, bundle, WS_TOKEN, APP_ID);
 
   dom.window.close();
   log(failures === 0 ? "ALL PASS" : `${failures} FAILURE(S)`);
@@ -1986,4 +1987,70 @@ async function runKnowledgeGrantAndDefaultChatScenarios(JSDOM, bundle, wsToken, 
     JSON.stringify(after)
   );
   ab.page.window.close();
+}
+
+// ── Scenarios AD-AE: a turn that waits, and the way to a new conversation ───
+async function runNoticeScenarios(JSDOM, bundle, wsToken, appId) {
+  const answer = `<div id="answer"></div>`;
+  const ad = await freshPage(JSDOM, bundle, answer, { appId, autoChat: false, ui: true, wsToken });
+  check("scenario AD page connects on its own socket", ad.up, "no ui_surface frame");
+  send({ type: "ready", protocol: 2, capabilities: ["ui"], sessionId: "harness", resumed: false });
+
+  // AD: another window's answer is written first. The daemon says how long that can take, and the
+  // page's own clock, which runs from the call, gives that time on top and not more.
+  const runs = (name, text, timeoutMs) =>
+    ad.w.eval(
+      `window.${name} = "pending";` +
+        `window.Biorouter.run(${JSON.stringify(text)}, "#answer", { timeoutMs: ${timeoutMs} }).then(` +
+        `  function () { window.${name} = "done"; },` +
+        `  function (e) { window.${name} = e && e.message; });`
+    );
+  const base = received.length;
+  runs("__waits", "a question that waits", 300);
+  await waitFor(() => received.slice(base).some((f) => f.type === "prompt"));
+  emitUi({ cmd: "notify", level: "info", message: "Another answer is written.", waitsMs: 700 });
+  await delay(550);
+  check(
+    "a turn that waits for another one is not given up after the page's usual time",
+    ad.w.eval("window.__waits") === "pending",
+    String(ad.w.eval("window.__waits"))
+  );
+  await waitFor(() => ad.w.eval("window.__waits") !== "pending");
+  check(
+    "a turn that never starts is given up after the announced wait",
+    ad.w.eval("window.__waits") === "run-stalled",
+    String(ad.w.eval("window.__waits"))
+  );
+
+  // AE: a notice with a button. It leads to a new conversation: the next load has another id.
+  const key = "br.client." + appId;
+  const before = ad.w.localStorage.getItem(key);
+  emitUi({
+    cmd: "notify",
+    level: "warn",
+    message: "This conversation holds private text.",
+    button: "new_conversation",
+    timeoutMs: 0,
+  });
+  const button = () => ad.w.document.querySelector(".br-toast button.br-toast__button");
+  await waitFor(() => button() !== null);
+  check(
+    "a notice can offer a new conversation",
+    button() !== null && button().textContent === "New conversation",
+    ad.w.document.querySelector(".br-toasts, .br-toast")?.outerHTML
+  );
+  button()?.click();
+  check(
+    "the button leaves the conversation of this page",
+    before !== null && ad.w.localStorage.getItem(key) === null,
+    JSON.stringify({ before, after: ad.w.localStorage.getItem(key) })
+  );
+  emitUi({ cmd: "notify", message: "Only text.", button: "something_newer" });
+  await waitFor(() => /Only text/.test(ad.w.document.body.textContent || ""));
+  check(
+    "a button this page does not know is left out",
+    ad.w.document.querySelectorAll(".br-toast button").length <= 1,
+    ad.w.document.body.innerHTML.slice(0, 400)
+  );
+  ad.page.window.close();
 }

@@ -6,7 +6,7 @@ use crate::conversation::message::{
 use crate::conversation::Conversation;
 use crate::logging::Unreadable;
 use crate::model::ModelConfig;
-use crate::privacy::SessionClassification;
+use crate::privacy::{next_turn, SessionClassification};
 use crate::providers::base::{Provider, MSG_COUNT_FOR_SESSION_NAME_GENERATION};
 use crate::providers::pricing::{
     cost_with_tier, long_context_tier, provider_model_pricing, resolved_provider_model_pricing,
@@ -17,6 +17,7 @@ use crate::session::extension_data::ExtensionData;
 use crate::session::message_blobs;
 use crate::workflow::Workflow;
 use anyhow::{Context, Result};
+use biorouter_mcp::agent_drafter::folders;
 use chrono::{DateTime, Utc};
 use rmcp::model::Role;
 use serde::{Deserialize, Serialize};
@@ -886,6 +887,11 @@ pub struct Session {
     /// which is why History shows this one number and never a row per call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_count: Option<u64>,
+    /// The handle [`SessionManager::get_or_create_by_external_key`] bound the row to: the page of
+    /// an application, whose chat keeps it when a title replaces its name. A copy has none. Not
+    /// sent to a client, because the page's own client id is in it.
+    #[serde(skip)]
+    pub external_key: Option<String>,
 }
 
 /// One child of a session, as [`SessionManager::list_subagent_children`] reads it.
@@ -2711,6 +2717,27 @@ impl SessionManager {
             .await
     }
 
+    /// Whether a chat whose external key begins with `prefix` is not classified public.
+    pub async fn has_private_chat_with_key_prefix(&self, prefix: &str) -> Result<bool> {
+        self.storage.has_private_chat_with_key_prefix(prefix).await
+    }
+
+    /// The chats of every type that are not classified public and hold one of `words` in a
+    /// message, or in one with a tool call the id of the application `app` and the name of the
+    /// folder with its files. Also those whose row can say that they are of `app`, and `chat` if it
+    /// is not public either. A word is searched for in the stored JSON, so it is one that JSON does
+    /// not change.
+    pub async fn private_chats_with_words(
+        &self,
+        words: &[&str],
+        app: &str,
+        chat: Option<&str>,
+    ) -> Result<Vec<String>> {
+        self.storage
+            .private_chats_with_words(words, app, chat)
+            .await
+    }
+
     /// Fetch only the session's token counters, without the `COUNT(*)` over the
     /// messages table or deserializing the heavy metadata columns that
     /// `get_session` parses. Used on the per-streamed-event hot path where the
@@ -4167,6 +4194,19 @@ impl SessionManager {
             None => None,
         };
 
+        // The level is read again, after the messages: a chat that has become private in between
+        // is named without a model that may not read it.
+        let provider = match provider {
+            Some(provider)
+                if !provider.tier().is_private()
+                    && crate::privacy::privacy_tiers_enabled()
+                    && self.get_session(id, false).await?.privacy_tier.is_private() =>
+            {
+                None
+            }
+            provider => provider,
+        };
+
         // Without a model only the placeholder is replaced: a title an earlier
         // turn's model wrote is better than one cut from the first message.
         let Some(provider) = provider else {
@@ -4352,6 +4392,7 @@ impl Default for Session {
             privacy_tier: SessionClassification::Public,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         }
     }
 }
@@ -4876,6 +4917,8 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
                 .flatten()
                 .and_then(|n| u64::try_from(n).ok())
                 .filter(|n| *n > 0),
+            // Not tolerant: without it an application's chat would pass for a person's.
+            external_key: row.try_get("external_key")?,
         })
     }
 }
@@ -7633,6 +7676,51 @@ impl SessionStorage {
         Ok(session)
     }
 
+    /// See [`SessionManager::has_private_chat_with_key_prefix`].
+    async fn has_private_chat_with_key_prefix(&self, prefix: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions \
+             WHERE substr(external_key, 1, length(?1)) = ?1 AND privacy_tier <> 'public')",
+        )
+        .bind(prefix)
+        .fetch_one(self.pool().await?)
+        .await?)
+    }
+
+    /// See [`SessionManager::private_chats_with_words`].
+    async fn private_chats_with_words(
+        &self,
+        words: &[&str],
+        app: &str,
+        chat: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let any = vec!["instr(m.content_json, ?) > 0"; words.len()].join(" OR ");
+        // A result is long and holds no call, so it is left out before GLOB, which tells capitals
+        // apart, needs the text in lower case. The id has to end where it stands: `notes-2` is
+        // another application than `notes`.
+        let named = "instr(m.content_json, '\"toolRequest\"') > 0 \
+                     AND lower(m.content_json) GLOB ? AND m.content_json LIKE ?";
+        let sql = format!(
+            "SELECT s.id FROM sessions s WHERE s.privacy_tier <> 'public' AND (s.id = ? \
+             OR instr(s.external_key, ?) = 1 OR instr(s.name, ?) = 1 \
+             OR instr(s.extension_data, ?) > 0 \
+             OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id \
+             AND ({any} OR ({named}))))"
+        );
+        let name = format!("{}{app}", next_turn::OF_AN_APPLICATION);
+        let (key, version) = next_turn::APPLICATION_MARK;
+        let mark = format!("\"{key}.{version}\":\"{app}");
+        let query = sqlx::query_scalar(&sql).bind(chat);
+        let mut query = query.bind(&name).bind(&name).bind(&mark);
+        for word in words {
+            query = query.bind(*word);
+        }
+        let query = query
+            .bind(format!("*{}[^a-z0-9_-]*", app.to_lowercase()))
+            .bind(format!("%{}%", folders::WORKSPACE));
+        Ok(query.fetch_all(self.pool().await?).await?)
+    }
+
     /// Resume the session bound to `external_key`, or create a fresh one and bind
     /// it. Returns `(session, resumed)`. The session's real primary key remains
     /// the allocated `YYYYMMDD_N` id; `external_key` is only a stable lookup
@@ -7654,7 +7742,8 @@ impl SessionStorage {
             return Ok((self.get_session(&id, true).await?, true));
         }
 
-        let session = self.create_session(working_dir, name, session_type).await?;
+        let mut session = self.create_session(working_dir, name, session_type).await?;
+        session.external_key = Some(external_key.to_string());
         match sqlx::query("UPDATE sessions SET external_key = ? WHERE id = ?")
             .bind(external_key)
             .bind(&session.id)
@@ -7700,7 +7789,7 @@ impl SessionStorage {
                accumulated_total_tokens, accumulated_input_tokens, accumulated_output_tokens,
                schedule_id, workflow_json, user_workflow_values_json,
                provider_name, model_config_json, diverged_from, branch_point_msg_uid, parent_session_id,
-               privacy_tier, privacy_reason
+               privacy_tier, privacy_reason, external_key
         FROM sessions
         WHERE id = ?
     "#,
@@ -7747,7 +7836,7 @@ impl SessionStorage {
                s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
                s.schedule_id, s.workflow_json, s.user_workflow_values_json,
                s.provider_name, s.model_config_json, s.diverged_from, s.branch_point_msg_uid,
-               s.parent_session_id, s.privacy_tier, s.privacy_reason,
+               s.parent_session_id, s.privacy_tier, s.privacy_reason, s.external_key,
                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
         FROM sessions s
         WHERE s.session_type = 'sub_agent' AND s.parent_session_id = ?
@@ -9427,7 +9516,7 @@ impl SessionStorage {
                    s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
                    s.schedule_id, s.workflow_json, s.user_workflow_values_json,
                    s.provider_name, s.model_config_json, s.diverged_from, s.parent_session_id,
-                   s.privacy_tier, s.privacy_reason,
+                   s.privacy_tier, s.privacy_reason, s.external_key,
                    CAST(s.updated_at AS TEXT) AS cursor_updated_at,
                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
                    (SELECT COUNT(*) FROM decisions d WHERE d.session_id = s.id) AS decision_count
@@ -13645,6 +13734,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!resumed1, "first call creates, does not resume");
+        // The row says which key it has, a copy of the chat has none, and no client reads it.
+        assert_eq!(s1.external_key.as_deref(), Some(key1));
+        let read = sm.get_session(&s1.id, false).await.unwrap();
+        assert_eq!(read.external_key.as_deref(), Some(key1));
+        assert!(!serde_json::to_string(&read).unwrap().contains("client-1"));
+        let copy = sm.copy_session(&s1.id, "a copy".to_string()).await;
+        assert_eq!(copy.unwrap().external_key, None);
 
         // Simulate a turn of conversation on this session.
         sm.add_message(
@@ -13741,6 +13837,67 @@ mod tests {
             .unwrap();
         assert!(resumed2, "binding persists across manager instances");
         assert_eq!(s2.id, id_first);
+    }
+
+    /// The chats whose calls are read to find who wrote the files of an application. Reading a
+    /// chat is slow, so only a call that names the application and its folder brings one in.
+    #[tokio::test]
+    async fn a_private_chat_is_found_by_a_call_that_names_an_application_and_its_folder() {
+        use rmcp::model::{CallToolRequestParams, CallToolResult, Content};
+        let run = |command: &str| {
+            let call = CallToolRequestParams {
+                name: "developer__shell".into(),
+                arguments: serde_json::json!({ "command": command })
+                    .as_object()
+                    .cloned(),
+                task: None,
+                meta: None,
+            };
+            Message::assistant().with_tool_request("call", Ok(call))
+        };
+        let naming = "cd ~/Apps/Loader && cp a WORKSPACE";
+        let listed = CallToolResult::success(vec![Content::text("loader/workspace")]);
+
+        let temp = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp.path().to_path_buf());
+        let mut found = Vec::new();
+        for (private, messages, is_found) in [
+            (true, vec![run("ls"), run(naming)], true),
+            (false, vec![run(naming)], false),
+            (true, vec![run("cp a b")], false),
+            (true, vec![run("ls ~/apps/loader")], false),
+            (true, vec![run("cp a ~/apps/loader-2/workspace")], false),
+            (true, vec![run("cd workspace")], false),
+            (
+                true,
+                vec![run("cd ~/apps/loader"), run("cd workspace")],
+                false,
+            ),
+            // Nobody wrote a file with these.
+            (true, vec![Message::user().with_text(naming)], false),
+            (
+                true,
+                vec![Message::user().with_tool_response("call", Ok(listed))],
+                false,
+            ),
+        ] {
+            let kind = SessionType::SubAgent;
+            let chat = sm.create_session(temp.path().to_path_buf(), "Beds".to_string(), kind);
+            let chat = chat.await.unwrap().id;
+            for message in &messages {
+                sm.add_message(&chat, message).await.unwrap();
+            }
+            if private {
+                let row = sm.update(&chat);
+                let row = row.raise_privacy(SessionClassification::Private, "fixture");
+                row.apply().await.unwrap();
+            }
+            if is_found {
+                found.push(chat);
+            }
+        }
+        let chats = sm.private_chats_with_words(&["files_write"], "loader", None);
+        assert_eq!(chats.await.unwrap(), found);
     }
 
     #[tokio::test]
@@ -18004,6 +18161,7 @@ mod tests {
             privacy_tier: SessionClassification::Public,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         };
         SessionStorage::import_legacy_session(pool, &legacy)
             .await
@@ -23456,6 +23614,9 @@ mod deleted_chat_side_rows_tests {
             // LANE-594: a deleted chat's install-retry grant is not the next chat's under the
             // id: `install_retry_wiring_tests`
             "biorouter/src/agents/extension_manager_extension.rs",
+            // A deleted conversation of an application, its page and the page tools its agent
+            // holds are not those of the next chat under the id
+            "biorouter-server/tests/app_one_place.rs",
         ];
         let seam = "forget_minted_session_ids_for_test";
         let mut offenders = Vec::new();
@@ -25068,6 +25229,38 @@ mod naming_at_a_limit_tests {
             sm.get_session(roomy, false).await.unwrap().name,
             "Generated title"
         );
+    }
+
+    /// The model that names a chat is the one its last turn ran on. When the chat has become
+    /// private since, a public model is not asked: the title is cut from the first message.
+    #[tokio::test]
+    async fn a_chat_that_became_private_is_not_named_by_a_public_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let sm = SessionManager::new(temp.path().to_path_buf());
+        let asked = Arc::new(AtomicUsize::new(0));
+        for (private, title) in [(false, "Generated title"), (true, "Who is in bed four?")] {
+            let dir = temp.path().to_path_buf();
+            let name = crate::session::DEFAULT_SESSION_NAME.to_string();
+            let chat = sm
+                .create_session(dir, name, SessionType::User)
+                .await
+                .unwrap()
+                .id;
+            let question = Message::user().with_text("Who is in bed four?");
+            sm.add_message(&chat, &question).await.unwrap();
+            if private {
+                sm.update(&chat)
+                    .raise_privacy(SessionClassification::Private, "turn:ollama")
+                    .apply()
+                    .await
+                    .unwrap();
+            }
+            sm.maybe_update_name(&chat, Arc::new(CountingNamer(asked.clone())))
+                .await
+                .unwrap();
+            assert_eq!(sm.get_session(&chat, false).await.unwrap().name, title);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 }
 

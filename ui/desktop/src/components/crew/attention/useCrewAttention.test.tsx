@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ATTENTION_POLL_MS } from './crewAttention';
+import { ATTENTION_IDLE_POLL_MS } from './crewAttention';
 import { ATTENTION_READ_TIMEOUT_MS, useCrewAttention } from './useCrewAttention';
 
 const mocks = vi.hoisted(() => ({
@@ -72,7 +72,8 @@ describe('useCrewAttention (M2)', () => {
   });
 
   const settle = () => act(async () => vi.advanceTimersByTimeAsync(0));
-  const nextRound = () => act(async () => vi.advanceTimersByTimeAsync(ATTENTION_POLL_MS));
+  // Long enough whether or not the window is in front.
+  const nextRound = () => act(async () => vi.advanceTimersByTimeAsync(ATTENTION_IDLE_POLL_MS));
 
   it('counts unread messages for the Crew item and the dock, reading as the person', async () => {
     const { bridge } = installBridge();

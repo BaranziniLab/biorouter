@@ -5,6 +5,7 @@ import fixture from '../daemonSourceLine.cases.json';
 import { isProvenanceLine } from '../timeline/bodyText';
 import { MessageBody } from '../timeline/MessageBody';
 import {
+  ATTENTION_IDLE_POLL_MS,
   ATTENTION_POLL_MS,
   AttentionThrottle,
   CrewAttentionWatcher,
@@ -316,10 +317,10 @@ describe('CrewAttentionWatcher (M2)', () => {
       notify: vi.fn(),
       onTotal: vi.fn(),
       attended: vi.fn(() => false),
+      focused: vi.fn(() => true),
       sleep: vi.fn(
-        (ms: number) =>
+        (_ms: number) =>
           new Promise<void>((resolve) => {
-            expect(ms).toBe(ATTENTION_POLL_MS);
             sleeps.push(resolve);
           })
       ),
@@ -348,6 +349,44 @@ describe('CrewAttentionWatcher (M2)', () => {
     expect(deps.readSnapshot).toHaveBeenCalledWith('conn-1', expect.anything());
     expect(deps.onTotal).toHaveBeenLastCalledWith(1);
     expect(deps.notify).not.toHaveBeenCalled();
+    expect(deps.sleep).toHaveBeenLastCalledWith(ATTENTION_POLL_MS, expect.anything());
+    watcher.stop();
+  });
+
+  it('skips a workspace whose key a person has not used', async () => {
+    let used = false;
+    const { deps, watcher, advance } = harness({
+      listConnections: vi.fn(async () => [
+        { id: 'conn-1', status: 'connected', link: { background_reads: used } },
+        { id: 'conn-2', status: 'connected', link: { background_reads: true } },
+        // A stand-in that says nothing about it is read, as before.
+        { id: 'conn-3', status: 'connected' },
+      ]),
+    });
+    watcher.start();
+    await flush();
+    const read = () => deps.readSnapshot.mock.calls.map((call) => (call as unknown[])[0]);
+    expect(read()).toEqual(['conn-2', 'conn-3']);
+    // The person used Crew there: the next look at the list includes it.
+    used = true;
+    deps.readSnapshot.mockClear();
+    watcher.refresh();
+    await flush();
+    await advance(0);
+    expect(read()).toContain('conn-1');
+    watcher.stop();
+  });
+
+  it('reads less often while the window is not in front', async () => {
+    let focused = false;
+    const { deps, watcher, advance } = harness({ focused: vi.fn(() => focused) });
+    watcher.start();
+    await flush();
+    expect(deps.sleep).toHaveBeenLastCalledWith(ATTENTION_IDLE_POLL_MS, expect.anything());
+    expect(ATTENTION_IDLE_POLL_MS).toBe(30_000);
+    focused = true;
+    await advance(ATTENTION_IDLE_POLL_MS);
+    expect(deps.sleep).toHaveBeenLastCalledWith(ATTENTION_POLL_MS, expect.anything());
     watcher.stop();
   });
 

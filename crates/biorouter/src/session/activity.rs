@@ -250,8 +250,9 @@ mod tests {
             ("biorouter-cli/src/session/builder.rs", [2, 0, 0]),
             // `POST /agent/resume`.
             ("biorouter-server/src/routes/agent.rs", [1, 0, 0]),
-            // An app page's connect.
+            // An app page's connect, and what it records about the conversation first.
             ("biorouter-server/src/routes/apps.rs", [1, 0, 0]),
+            ("biorouter-server/src/routes/apps/place.rs", [1, 0, 0]),
         ]
         .into_iter()
         .map(|(file, counts)| (file.to_owned(), counts))

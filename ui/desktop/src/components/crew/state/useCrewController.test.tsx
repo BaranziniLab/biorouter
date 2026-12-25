@@ -15,7 +15,7 @@ import {
   CHAT_ACCESS_INTENT_ROUTE_KEY,
   CREW_CONNECT_ROUTE_KEY,
   forgetConnectionMemory,
-  OFFLINE_FOLLOW_WINDOW_MS,
+  CONNECTIONS_SAFETY_READ_MS,
   QUIET_REOBSERVE_GAPS_MS,
   QUIET_REOBSERVE_WINDOW_MS,
   takeQuietReobserve,
@@ -1892,7 +1892,7 @@ describe('a membership the workspace ended (Q3-12, Q3-50)', () => {
     expect(crew.refreshErrorRetryable).toBe(false);
   });
 
-  it('never observes it again quietly, nor follows it, after a loss', async () => {
+  it('never observes it again quietly, nor when its record says connected, after a loss', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const sessions = controllableObserver();
@@ -1923,10 +1923,11 @@ describe('a membership the workspace ended (Q3-12, Q3-50)', () => {
       );
       await waitFor(() => expect(crew.refreshError).not.toBeNull());
       const after = reads;
+      list = [{ ...ended, status: 'connected' }];
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(OFFLINE_FOLLOW_WINDOW_MS * 2);
+        await vi.advanceTimersByTimeAsync(CONNECTIONS_SAFETY_READ_MS * 2);
       });
-      expect(reads).toBe(after);
+      expect(reads).toBe(after + 2);
       expect(sessions.length).toBe(observed);
       expect(mocks.crewHttp.mock.calls.some(([path]) => String(path).endsWith('/connect'))).toBe(
         false

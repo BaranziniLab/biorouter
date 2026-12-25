@@ -49,6 +49,7 @@ const OTHER_LISTENERS: Readonly<Record<string, string>> = {
   'components/crew/channel/ChannelHeader.tsx': 'Tab, to know how focus moved',
   'components/crew/onboarding/fields.tsx': 'any key, to stop taking the focus back',
   'components/crew/sidebar/WorkspaceMenu.tsx': 'any key, to know whether the keyboard is in use',
+  'components/crew/state/messageBoxFocus.ts': 'any key, to leave the keyboard where it is then',
   'components/knowledge/graph/EdgePreview.tsx': 'Escape',
   'components/knowledge/graph/NodePreview.tsx': 'Escape',
   'components/settings/SettingsView.tsx': 'Escape',

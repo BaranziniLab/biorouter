@@ -485,12 +485,20 @@ fn not_connected() -> AdmissionRefusal {
     )
 }
 
+/// `id` is not connected: whether to wait for Crew, or to connect it.
+async fn is_down(crew: &CrewManager, id: &str) -> AdmissionRefusal {
+    match crew.coming_back_refusal(id).await {
+        Some(refusal) => typed_refusal(&refusal),
+        None => not_connected(),
+    }
+}
+
 /// The routes that talk to the workspace need a live, verified connection.
-fn require_connected(connection: &Connection) -> Result<(), AdmissionRefusal> {
-    if connection.status == "connected" {
+async fn require_connected(crew: &CrewManager, id: &str) -> Result<(), AdmissionRefusal> {
+    if saved_connection(crew, id).await?.status == "connected" {
         Ok(())
     } else {
-        Err(not_connected())
+        Err(is_down(crew, id).await)
     }
 }
 
@@ -503,8 +511,9 @@ fn require_connected(connection: &Connection) -> Result<(), AdmissionRefusal> {
 /// - [`HandoffFailed`], [`SshFailure`], [`WorkspaceIdentityError`]: the codes the connect route
 ///   and the sign-in handoff answer for the same causes.
 ///
-/// Anything else is `crew_not_connected` when the connection has dropped since the request
-/// started (the transport retires a dead bridge), and otherwise `crew_request_refused` with
+/// Anything else is `crew_not_connected`, or `crew_reconnecting` while Crew connects it again by
+/// itself, when the connection has dropped since the request started (the transport retires a
+/// dead bridge), and otherwise `crew_request_refused` with
 /// `fallback`, the route's fixed sentence, and nothing else. An untyped error's text cannot be
 /// trusted to be the core's: it can be a workspace refusal passed through unchanged
 /// (`enrollment.pending` or `profile.suggest` refused with a code the core does not know,
@@ -589,7 +598,7 @@ pub(crate) async fn core_refusal(
             .await
             .is_ok_and(|connection| connection.status != "connected")
         {
-            return not_connected();
+            return is_down(crew, id).await;
         }
     }
     tracing::warn!(
@@ -832,7 +841,7 @@ pub async fn invitation(
         query.map_err(|rejection| unreadable_request(rejection.status(), rejection.body_text()))?;
     let invitee = invitee(query.invitee.as_deref())?;
     let crew = crew()?;
-    require_connected(&saved_connection(&crew, &id).await?)?;
+    require_connected(&crew, &id).await?;
     match crew.invitation_for(&id, invitee.as_deref()).await {
         Ok(text) => Ok(Json(text)),
         Err(error) => Err(core_refusal(&crew, Some(&id), error, INVITATION_FAILED).await),
@@ -860,7 +869,7 @@ pub async fn join_status(
 ) -> Result<Json<JoinStatus>, AdmissionRefusal> {
     require_person(&headers)?;
     let crew = crew()?;
-    require_connected(&saved_connection(&crew, &id).await?)?;
+    require_connected(&crew, &id).await?;
     match crew.join_status(&id).await {
         Ok(status) => Ok(Json(status)),
         Err(error) => Err(core_refusal(&crew, Some(&id), error, JOIN_STATUS_FAILED).await),
@@ -915,7 +924,7 @@ pub async fn join(
 ) -> Result<Json<JoinClaimed>, AdmissionRefusal> {
     require_person(&headers)?;
     let crew = crew()?;
-    require_connected(&saved_connection(&crew, &id).await?)?;
+    require_connected(&crew, &id).await?;
     match crew.join(&id).await {
         Ok(status) => Ok(Json(JoinClaimed::new(status))),
         Err(error) => Err(core_refusal(&crew, Some(&id), error, JOIN_FAILED).await),
@@ -951,7 +960,7 @@ pub async fn rejoin(
 ) -> Result<Json<AccountJoined>, AdmissionRefusal> {
     require_person(&headers)?;
     let crew = crew()?;
-    require_connected(&saved_connection(&crew, &id).await?)?;
+    require_connected(&crew, &id).await?;
     match crew.rejoin(&id).await {
         Ok(joined) => Ok(Json(joined)),
         Err(error) => Err(core_refusal(&crew, Some(&id), error, REJOIN_FAILED).await),
@@ -983,7 +992,7 @@ pub async fn account_status(
 ) -> Result<Json<AccountStatus>, AdmissionRefusal> {
     require_person(&headers)?;
     let crew = crew()?;
-    require_connected(&saved_connection(&crew, &id).await?)?;
+    require_connected(&crew, &id).await?;
     match crew.account_status(&id).await {
         Ok(status) => Ok(Json(status)),
         Err(error) => Err(core_refusal(&crew, Some(&id), error, ACCOUNT_STATUS_FAILED).await),

@@ -112,7 +112,13 @@ and last loaded message. Tab on a message reaches its buttons and file cards.
 
 A channel with unread messages shows its name in bold, with a count, in the Crew sidebar. The
 **Crew** item in the app sidebar shows how many unread messages all your connected workspaces hold,
-and on a Mac the Dock icon shows the same number. Crew checks every 10 seconds.
+and on a Mac the Dock icon shows the same number. Crew checks every 10 seconds while a Biorouter
+window is in front, and every 30 seconds otherwise.
+
+On a Mac, and on a Linux computer that keeps Crew's key in its keyring, the count and the
+notifications for a workspace start only once you open it in Crew. Open it once more after your
+computer restarts and after you update Biorouter, because both start the background service anew.
+Until then, reading the key could ask you for a password while you do something else.
 
 While you are not looking at Crew, new messages also raise a system notification, such as "3 new
 messages in chen-lab", or "Alice Chen mentioned you in #general" when one of them mentions you.

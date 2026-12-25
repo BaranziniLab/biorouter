@@ -2095,7 +2095,7 @@ pub async fn prepare_setup_sign_in(
             "This setup isn't waiting for you to sign in.",
         ));
     }
-    let plan = job.sign_in_plan().await?;
+    let (plan, stops) = job.sign_in_plan().await?;
     authentication::prepare_setup(
         &job.manager,
         &job.key,
@@ -2103,6 +2103,7 @@ pub async fn prepare_setup_sign_in(
         job.route.digest(),
         &job.route.ssh_target,
         plan,
+        stops,
         request_id,
         controller_id,
         cols,
@@ -2138,7 +2139,7 @@ pub(super) fn sign_in_manager(job_id: &str) -> Option<Arc<CrewManager>> {
 
 /// The sign-in a setup job's server is signed in to with, as it would be prepared now.
 pub(super) async fn sign_in_plan(job_id: &str) -> Result<AuthenticationPlan> {
-    job(job_id).ok_or_else(not_found)?.sign_in_plan().await
+    Ok(job(job_id).ok_or_else(not_found)?.sign_in_plan().await?.0)
 }
 
 /// The person signed in for `job_id`: its master is up, adopted, at the job's control path.
@@ -2455,8 +2456,8 @@ impl Job {
         args
     }
     /// The sign-in for this job's server: a master at its control path, as a connection's own
-    /// sign-in is (`sign_in_args`), checked by the same preflight.
-    async fn sign_in_plan(&self) -> Result<AuthenticationPlan> {
+    /// sign-in is (`sign_in_args`), checked by the same preflight. With the hosts it signs in to.
+    async fn sign_in_plan(&self) -> Result<(AuthenticationPlan, Vec<super::keeper::Stop>)> {
         let mut args = transport::login_args(
             self.route.port,
             self.route.identity_file.as_deref(),
@@ -2472,13 +2473,14 @@ impl Job {
             "BatchMode=no".into(),
             self.route.ssh_target.clone(),
         ]);
-        ssh_policy::preflight(&args, &self.route.ssh_target).await?;
-        Ok(AuthenticationPlan {
+        let hops = ssh_policy::checked_route(&args, &self.route.ssh_target).await?;
+        let plan = AuthenticationPlan {
             program: "ssh".into(),
             args,
             connection_id: self.key.clone(),
             authentication_id: uuid::Uuid::new_v4().to_string(),
-        })
+        };
+        Ok((plan, super::dial::stops_of(&hops)))
     }
     async fn run(
         &self,
@@ -4515,9 +4517,9 @@ impl CrewManager {
         tokio::spawn(async move {
             let result = running.drive().await;
             running.end(result);
-            // A sign-in the job opened and nobody finished holds the server's key for nothing
-            // now; a master it adopted stays, for the start, Create and the connect.
-            authentication::end_setup_sign_ins(&ended);
+            // A sign-in the job opened and nobody finished holds the server's key and logins
+            // for nothing now; a master it adopted stays, for the start, Create and the connect.
+            authentication::end_setup_sign_ins(&running.manager, &ended);
         });
         Ok(job.status(&job_id))
     }
@@ -4659,7 +4661,12 @@ impl CrewManager {
     /// (C11): the route is the same, so they are still this connection's, and the dial rides
     /// them. A password-only account would otherwise end setup disconnected, asked for its
     /// password again.
-    async fn save_keeping_master(&self, id: &str, input: SaveConnection) -> Result<Connection> {
+    pub(super) async fn save_keeping_master(
+        &self,
+        id: &str,
+        input: SaveConnection,
+    ) -> Result<Connection> {
+        let turn = self.take_over(id);
         let _lifecycle = self.connection_guard(id).await?;
         Self::validate_connection(&input)?;
         let saved = self.connection(id).await?;
@@ -4672,12 +4679,12 @@ impl CrewManager {
         }
         // P-1: a save that would be refused is refused while the bridge is still up.
         self.refusal_before_saving(id, &input).await?;
-        self.disarm_idle_redial(id);
         let removed = self.transports.lock().await.remove(id);
-        let reconnect = removed.is_some();
+        let connected = removed.is_some();
         if let Some(transport) = removed {
             transport.lock().await.close().await;
         }
+        self.tell_keeper_dropped(id);
         self.forget_broker(id);
         {
             let mut registry = self.registry.lock().await;
@@ -4686,25 +4693,7 @@ impl CrewManager {
             }
         }
         let saved = self.save_inner(Some(id), input).await?;
-        if !reconnect || authentication::ensure_connect_available(id).is_err() {
-            return Ok(saved);
-        }
-        match self.connect_locked(id).await {
-            Ok(connected) => Ok(connected),
-            Err(error) => {
-                let message = error.to_string();
-                tracing::info!(connection = id, %error, "Crew couldn't reconnect after setup saved the connection");
-                {
-                    let mut registry = self.registry.lock().await;
-                    if let Some(c) = registry.connections.iter_mut().find(|c| c.id == id) {
-                        c.status = "disconnected".into();
-                        c.last_error = Some(message.clone());
-                    }
-                }
-                self.note_error_code(id, &error, &message);
-                self.connection(id).await
-            }
-        }
+        self.finish_save(turn, saved, connected).await
     }
 
     /// The server's facts over `id`'s own control path, and the context document drafted from

@@ -698,6 +698,12 @@ body.br-has-dock-bottom { padding-bottom: var(--br-dock-h); }
 .br-toast--warn { border-left-color: var(--br-coral); }
 .br-toast--error { border-left-color: var(--br-danger); }
 .br-toast--sticky { cursor: pointer; }
+.br-toast__button {
+  display: block; margin-top: 8px; padding: 4px 10px; font: inherit; font-size: 0.8rem;
+  background: transparent; color: var(--br-text);
+  border: 1px solid var(--br-border, currentColor); border-radius: 6px; cursor: pointer;
+}
+.br-toast__button:hover { background: color-mix(in srgb, var(--br-text) 8%, transparent); }
 
 /* ── Modal (ui_ask, and place:"modal" panels) ──────────────────────────── */
 .br-modal-host { position: fixed; inset: 0; z-index: 70; pointer-events: none; }

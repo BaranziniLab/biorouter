@@ -103,6 +103,11 @@ pub trait WorkspaceServices: Send + Sync {
     fn layout_snapshot(&self) -> Option<serde_json::Value>;
     /// True while an interactive turn is in flight for the session (BR-33 lock).
     fn is_turn_active(&self, session_id: &str) -> bool;
+    /// Whether the session answers the page of an application right now. That turn keeps the
+    /// model it was judged on and takes no steer.
+    fn answers_a_page(&self, _session_id: &str) -> bool {
+        false
+    }
     /// Trip the running turn's cancellation token; `None` when idle (BR-62).
     fn cancel_turn(&self, session_id: &str) -> Option<String>;
     /// Abandon daemon and in-process continuation admissions for a session

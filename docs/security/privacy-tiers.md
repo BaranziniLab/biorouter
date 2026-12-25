@@ -612,6 +612,143 @@ this section is the ledger.
     row in `privacy_capability.rs`, and `the_extracted_bind_measures_the_raise_before_the_standing`
     in `routes/agent.rs`. `privacy_ar15_is_retired.rs` follows the gate into the extracted body.
 
+### Applications: one conversation is one place
+
+Built 2026-12-24, after this ledger was written. The code is `place.rs` in
+`crates/biorouter-server/src/routes/apps/`, `next_turn.rs` and `application_files.rs` in
+`crates/biorouter/src/privacy/`, and `folders.rs` in `crates/biorouter-mcp/src/agent_drafter/`. It
+decides by level, private or public. It does not ask which institution a text belongs to; DR-26's
+questions are where they were.
+
+A person reads an answer in the page of an application, and the page's own code can put it into the
+next prompt for any agent of the application. So one conversation of an application is one
+**place** with one level: its main chat, the chats of its worker profiles, its open pages and its
+shared state.
+
+- **The level is stored.** A place is private when its own private mark says so, or the row of one
+  of its chats does. The mark is written before private text is shown to a page or an agent, and
+  nothing takes it off. Making a chat public frees that chat's words, not the page.
+- **One turn at a time.** Every turn of the main agent, a route or a profile takes the turn lock of
+  the main chat, the one `/reply` takes, over all windows. A second turn of a page waits up to two
+  minutes. A message from the desktop is refused with a sentence and stays in its box, and so are
+  words for the answer that runs: it takes no steer.
+- **A turn keeps the model it was judged on** (`next_turn::on_model`). A bind from elsewhere that
+  arrives while a turn of such a chat runs writes the row and is used from the next turn. The model
+  of a route belongs to its one turn. The main agent's own model is the one its row names. A copy
+  or a branch of such a chat has no page, so it takes another model at once. One of a chat that has
+  no record of its place cannot be told from the original and takes it from the next turn too: the
+  page of that chat was not opened since Biorouter 1.96.0, or only with the master switch off.
+- **A turn on a public model starts only in a public place**, and until it ends private text is
+  refused to the place: a private base through `br.kb`, and a `ui_*` tool called on a private
+  model. The text is refused and the turn goes on.
+- **A profile is consulted only on the level of the turn that asks**, both ways, inside that turn.
+- **Routes and `modelselect`.** In a private place a public route is not used, and a private route
+  is not used where the main agent's own model is public: that model answers, and the page says so.
+  `modelselect` is refused in the same two cases.
+- **Which model a profile runs on**: its own, or the one the main agent's row names now, or the
+  person's default, the first that the application admits. An application with a clinical source or
+  a base it may write to admits only private models and leaves a profile out that names a public
+  provider. Beside a public main agent a profile without a model answers there on the person's
+  private default model and the conversation turns private. The page says so when it opens.
+- **A save from a private place makes the base private**, also when the main agent is public.
+- **One load of a page has one conversation.** The socket token of a page carries a value for that
+  load. A later connection of the load gets the same chat, whatever client id it sends.
+- **A deleted conversation is over for its profiles too.** The next one in the same browser begins
+  with new profile chats. The old ones stay in the store with their words and their level. A page
+  that is still open says that the conversation was deleted, or the chat of a profile, and asks for
+  a reload. Until then nothing more is sent. When it happens while the page is being answered, the
+  answer ends with that sentence.
+- **Files.** All conversations of an application work in `workspace` until the first private call
+  that can write there: `files_write`, `compute`, or a file that a private chat adds with
+  `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without
+  `.vault`. From then on `workspace` belongs to private calls, and public calls of the file, data
+  and compute tools and of `read_app` and `update_app` use the copy. When the copy cannot be made,
+  because the disk is full or a file cannot be read, the private call is refused, everything stays
+  as it was, and the next one tries again. A call that states no level is refused, and an export
+  leaves the copy out.
+- **The files of an application from Biorouter 1.96.0 or earlier.** The store is asked once whether
+  a private chat can have written them, when a page opens on a public main agent or at the first
+  call, and the copy begins empty if one can. The page then says at its opening that private
+  conversations have files of their own. Every private chat counts, a sub-agent, a scheduled run or
+  a terminal chat too, because any chat can change any application:
+  - A chat of the application counts by a call of `files_write` or `compute`. When its row says that
+    it is one, it also counts by any call of a shell or of `text_editor`, and by a call of any other
+    tool that names `workspace/`. An application can have such tools. A shell and `text_editor` work
+    in the folder that Biorouter was started in, which can be `workspace` itself, so their calls
+    count whatever they name.
+  - The chat that built the application counts by a call that names `workspace/`. A call of a shell
+    or of `text_editor` counts there when its text contains the word `workspace` at all, with or
+    without a slash, in capitals or not: `cd workspace && cp a b`. Its other calls of these two do
+    not count.
+  - Any private chat counts by a call that names the application and its folder, also a chat that
+    has nothing else to do with the application. In a call of a shell or of `text_editor` the id of
+    the application and the word `workspace` can stand anywhere:
+    `cd ~/apps/loader && cp a workspace/`. In a call of any other tool but `read_app` they have to
+    be one path, `loader/workspace` or `loader\workspace`. Capitals do not matter. The id has to
+    end there, so a call that names `loader-2` does not count for `loader`. What stands before it is
+    not asked, because it can be an option: `-Cloader/workspace`. So `bed-loader` counts for `loader`
+    too, and `metadata` for an application called `data`. One with a short, common id is likely to
+    be counted.
+  - Any private chat counts by an `update_app` or `create_app` of this application with a file of
+    `workspace`. A script with one of the two and the word `workspace` counts for every application.
+  - A script that names one of the other tools counts like a call of it.
+  - A call whose tool the chat did not have does not count, and neither does a call of
+    `files_write`, `update_app` or `create_app` that was refused.
+- **Whose chat it is, when its row has no mark.** Biorouter 1.96.0 and earlier did not write the
+  mark `brsdk_app`, and the title of a chat replaces the name `app:<id>` that the daemon gave it.
+  The column `external_key` says it on every version and never changes: `app:<id>:<client>`, since
+  Biorouter 1.93 `app:<id>:<app_uid>:<client>`, and `:<profile>` after it for a profile. So the mark
+  is asked first, then the key, then the name (`next_turn.rs`). For the files a wrong no is the
+  worse answer: a chat of a deleted application with the same id counts, and so does a chat that
+  used `files_write` or `compute` and says nothing about its application, because its page sent no
+  client id or because it is a copy. Such a chat counts for every application, and a script in it
+  that only names `files_write` or a tool of `compute` is enough. A shell, `text_editor` and the
+  word `workspace` count there only with the id of the application. Many private chats of a person
+  have them, and each would count for every application.
+- **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
+  saved state is sent to the page: it is private when one of its rows is, or when it has a saved
+  state and the main agent's own model is private. Its main chat is then classified private with
+  the page (reason `app:<id>`), because it can hold what a private profile said and is also read
+  and answered in the desktop. A model that cannot be built at that moment, for a missing key say,
+  counts by its provider and its settings. When Biorouter does not know the provider any more, the
+  page does not open and nothing is stored: it asks for a model or a new conversation. The model a
+  person chooses then decides, so the page advises a private one for a
+  conversation that may hold private text.
+- **With the master switch off** only the turn lock and the rule that a turn keeps its model remain.
+  Every call then works in `workspace`. Files that public conversations made in `.workspace-public`
+  are not shown until the switch is on again, and what they write meanwhile stays with the private
+  ones.
+
+What this does not cover:
+
+- A build chat on a private model writes the application's prompt, manifest and page, and the
+  public models of the application read them. A build can also put a file of `workspace` that the
+  page's source imports into the page.
+- What the page's code keeps in the browser or hands to another open page, and what a person types.
+- A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
+- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted or
+  cleared since, or when the message with the call was removed from it.
+- Some files a private chat wrote in those versions with a call that does not name the application
+  and `workspace` as described above, for example a command with a relative path, a variable or a
+  computed name. Those versions did not record where a command ran. Such a command counts only in a
+  chat that says it is one of the application and, with the word `workspace`, in the chat that built
+  it. In any other chat it does not count, a sub-agent or a copied chat included.
+- Bases that were recorded as public although they hold private text.
+- Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
+  the application, when a person goes back to the older version and updates again.
+- What a public conversation read from a private file in Biorouter 1.96.0 or earlier. Its model was
+  sent the text then, and the conversation stays public. An older conversation that nobody opens in
+  its page stays as that version left it too.
+- Two Biorouter services on one store. The turn lock is held in memory.
+
+Two waits stay as they are. Turns that wait for the lock look at it ten times a second, so the one
+that waited longest is not always the next. And the first private call that can write a file waits
+until the public calls that run have ended, a public compute call with its whole time limit too.
+
+Tests: `cargo test -p biorouter-server --test app_one_place` drives applications over the real
+socket and reads what each model was sent. `a_turn_and_a_read_go_through_the_place` (a
+unit test) keeps `agent.reply(` and `run_kb_read(` in `apps.rs` behind the place.
+
 ### Did not ship
 
 - **§9.5's general filesystem read-deny — both of DR-14's layers.** Descoped by
@@ -1365,6 +1502,7 @@ privacy_reason TEXT
 
 `privacy_reason` is audit and UX only, never read by a gate: `turn:versa_azure`,
 `mcp:ucsfomopagent`, `inherited:<parent_id>`, `diverged:<parent_id>`, `backfill:<provider>`,
+`app:<application id>` (the page of an older conversation was judged private),
 `declassified_by_user`.
 
 **The read fails closed, loudly.** The tree's convention for optional columns is
@@ -1574,9 +1712,11 @@ deliberately no builder setter that accepts `Public`.
 - A private MCP call from a public-capability session — Gate C refuses, so there is no "it
   happened, now ratchet" path.
 - Reading a public session into a private one. Upward flow is safe.
-- Application Drafter's transient per-turn switch-and-restore in `apply_route_for_turn`: it writes
-  `provider_name` twice per turn, but the ratchet keys on the tier of the provider a turn *runs
-  under*, not on the column changing.
+- An application's public model route (`br.call({route})`). Its model is lent to one turn
+  (`privacy::next_turn::on_model`) and never written to the row, and the ratchet keys on the tier of
+  the provider the turn *runs under*. A private route raises the conversation as any private turn
+  does, and it is not used where the main agent's own model is public
+  ([Applications](#applications-one-conversation-is-one-place)).
 
 ---
 
@@ -1841,7 +1981,7 @@ Every path terminates here, because `update_provider` is the sole writer:
 | Scheduler | `crates/biorouter/src/scheduler.rs:866` |
 | Subagent spawn (inherit and override) | `subagent_handler.rs` |
 | **Application Drafter browser `ClientFrame::ModelSelect`** | `routes/apps.rs:3409-3428` — fixed with zero new code |
-| Application Drafter per-turn route + restore, worker profiles | `apps.rs` |
+| Application Drafter worker profiles (a route is lent to one turn and binds nothing) | `apps.rs` |
 | ACP | `biorouter-acp/src/server.rs` |
 | **BR-71 `workspace_set_tools { provider, model }`** | required to call `Agent::update_provider`, not reimplement the persist |
 
@@ -1940,7 +2080,7 @@ three §1 names — and each row is exact:
 |---|---|
 | Swap the model from GUI / CLI / HTTP / ACP / scheduler / app page / BR-71 tool | Gate A (the 11-row table above) |
 | Reach a turn with a mismatched provider — LRU rehydrate, global fallback, diverge, legacy row | Gate B |
-| Summarise or auto-name a private transcript on a public model | Gate B's assertion in `Agent::provider()` |
+| Summarise or auto-name a private transcript on a public model | Gate B's assertion in `Agent::provider()`. A name and a background summary are asked for after the turn, so the level is read again after the messages (`update_name_with`, `run_eager_compaction`) |
 | Call a private tool from the agent loop | Gate C |
 | Call a private tool from `POST /agent/call_tool`, skipping every inspector | Gate C |
 | Call a private tool from inside `execute_code`'s sandbox | Gate C |

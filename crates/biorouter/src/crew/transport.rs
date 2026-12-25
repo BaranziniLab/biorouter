@@ -1,8 +1,13 @@
-use super::Connection;
+use super::{
+    ssh_policy::{Hop, Unattended},
+    Connection,
+};
 use anyhow::{bail, ensure, Result};
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     fmt,
+    net::IpAddr,
     path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
@@ -16,9 +21,10 @@ use tokio::{
 };
 
 pub const MAX_FRAME: usize = 1_048_576;
-/// Bytes of SSH stderr kept for classification. Everything after this is still
-/// read, and discarded, so a chatty ssh can never fill the pipe and block.
-const STDERR_CAPTURE_LIMIT: usize = 8 * 1024;
+/// Bytes of SSH stderr kept for classification: the first half and the last half of it. The
+/// rest is still read, and discarded, so a chatty ssh can never fill the pipe and block. Both
+/// ends count: a server's banner comes first, and what ended the connection comes last.
+const STDERR_CAPTURE_LIMIT: usize = 16 * 1024;
 /// Upper bound, in bytes, on [`SshFailure::detail`].
 pub const SSH_FAILURE_DETAIL_LIMIT: usize = 2 * 1024;
 /// A closed pipe almost always means ssh is exiting. Waiting this long for it
@@ -152,7 +158,16 @@ impl SshFailure {
     pub fn api_code(&self) -> &'static str {
         self.kind.api_code()
     }
+
+    /// Nothing failed: `ssh` still ran when the time for an answer was over. From here a login
+    /// that waits for a person's approval looks no different.
+    pub(super) fn stalled(&self) -> bool {
+        self.code == STALLED && self.status == ChildState::Running.label()
+    }
 }
+
+/// [`SshFailure::code`] for a request that got no answer in time.
+const STALLED: &str = "ssh_timeout";
 
 impl fmt::Display for SshFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -210,17 +225,48 @@ impl ChildState {
     }
 }
 
-/// Continuously drains a child's stderr, keeping only the first
-/// [`STDERR_CAPTURE_LIMIT`] bytes.
+/// The two ends of what a child wrote, [`STDERR_CAPTURE_LIMIT`] bytes at most.
+#[derive(Default)]
+struct BothEnds {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    /// Bytes between the two were dropped.
+    cut: bool,
+}
+
+impl BothEnds {
+    const HALF: usize = STDERR_CAPTURE_LIMIT / 2;
+
+    fn push(&mut self, bytes: &[u8]) {
+        let (head, rest) = bytes.split_at(bytes.len().min(Self::HALF - self.head.len()));
+        self.head.extend_from_slice(head);
+        self.tail.extend(rest);
+        let excess = self.tail.len().saturating_sub(Self::HALF);
+        self.cut |= excess > 0;
+        self.tail.drain(..excess);
+    }
+
+    fn joined(&self) -> Vec<u8> {
+        let mut all = self.head.clone();
+        all.extend(&self.tail);
+        // A line that was cut never runs into the one it was cut from.
+        if self.cut {
+            all[Self::HALF] = b'\n';
+        }
+        all
+    }
+}
+
+/// Continuously drains a child's stderr, keeping only its two ends ([`BothEnds`]).
 struct StderrCapture {
-    kept: Arc<Mutex<Vec<u8>>>,
+    kept: Arc<Mutex<BothEnds>>,
     finished: watch::Receiver<bool>,
     task: JoinHandle<()>,
 }
 
 impl StderrCapture {
     fn spawn<R: AsyncRead + Unpin + Send + 'static>(reader: R) -> Self {
-        let kept = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::new(Mutex::new(BothEnds::default()));
         let (done, finished) = watch::channel(false);
         let sink = kept.clone();
         let task = tokio::spawn(async move {
@@ -242,7 +288,7 @@ impl StderrCapture {
     fn snapshot(&self) -> Vec<u8> {
         self.kept
             .lock()
-            .map(|kept| kept.clone())
+            .map(|kept| kept.joined())
             .unwrap_or_default()
     }
 }
@@ -253,7 +299,7 @@ impl Drop for StderrCapture {
     }
 }
 
-async fn drain_stderr<R: AsyncRead + Unpin>(mut reader: R, sink: &Mutex<Vec<u8>>) {
+async fn drain_stderr<R: AsyncRead + Unpin>(mut reader: R, sink: &Mutex<BothEnds>) {
     let mut chunk = [0u8; 4096];
     loop {
         let read = match reader.read(&mut chunk).await {
@@ -265,8 +311,7 @@ async fn drain_stderr<R: AsyncRead + Unpin>(mut reader: R, sink: &Mutex<Vec<u8>>
             Err(_) => return,
         };
         if let Ok(mut kept) = sink.lock() {
-            let room = STDERR_CAPTURE_LIMIT.saturating_sub(kept.len());
-            kept.extend_from_slice(&chunk[..read.min(room)]);
+            kept.push(&chunk[..read]);
         }
     }
 }
@@ -367,6 +412,33 @@ impl SignInTarget {
 /// outcome to warn about.
 const SIGN_IN_REFUSED: &str = "ssh_sign_in_refused";
 
+/// A host that accepted this `ssh`, from the line `ssh` prints about it at `LogLevel VERBOSE`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SignedIn {
+    /// The resolved name, as in [`Hop::hostname`](super::ssh_policy::Hop).
+    pub(super) host: String,
+    /// Where it was reached. `None` for a host behind a jump host.
+    pub(super) address: Option<IpAddr>,
+}
+
+impl SignedIn {
+    /// `Authenticated to H ([192.0.2.7]:22) using "publickey".`, or `… (via proxy) using …`.
+    fn from_line(line: &str) -> Option<Self> {
+        let mut words = line.strip_prefix("Authenticated to ")?.split_whitespace();
+        let host = words.next()?.to_owned();
+        let address = words
+            .next()
+            .and_then(|at| at.strip_prefix("([")?.split_once(']')?.0.parse().ok());
+        Some(Self { host, address })
+    }
+}
+
+/// Whether `line` reports a sign-in that worked. It can name `keyboard-interactive` and
+/// `password`, so no rule that looks for a refusal may read it.
+fn reports_a_sign_in(line: &str) -> bool {
+    line.starts_with("Authenticated ")
+}
+
 pub fn ssh_args(c: &Connection, control: &Path) -> Vec<String> {
     login_args(
         c.port,
@@ -444,28 +516,97 @@ pub(super) fn classify_exit(code: Option<i32>, stderr: &str) -> SshFailureKind {
 /// tool bridge waits on (coding-agent parity, CP-6: `every_crew_wait_fits_inside_a_bridged_call`).
 pub(super) const REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 
+/// The options of a bridge's `ssh`, before the destination.
+fn bridge_args(c: &Connection, control: &Path) -> Result<Vec<String>> {
+    ensure!(
+        super::safe_atom(&c.ssh_target)
+            && super::safe_atom(&c.socket_path)
+            && c.socket_path.starts_with('/'),
+        "Saved SSH connection contains invalid command arguments"
+    );
+    uuid::Uuid::parse_str(&c.workspace_id)?;
+    let mut args = ssh_args(c, control);
+    for option in ["BatchMode=yes", "ControlMaster=no", "ControlPersist=no"] {
+        args.extend(["-o".into(), option.into()]);
+    }
+    Ok(args)
+}
+
+/// The destination and what runs there.
+fn bridge_destination(c: &Connection) -> [String; 2] {
+    // Every remote argument has a restricted grammar; no content or credential enters this shell command.
+    [c.ssh_target.clone(), format!("~/.local/bin/biorouter-crew bridge --stdio --socket {} --owner-uid {} --workspace-id {}", c.socket_path, c.owner_uid, c.workspace_id)]
+}
+
+fn bridge_command(args: &[String]) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("ssh");
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    crate::subprocess::prepare_agent_child_command(&mut command);
+    command
+}
+
+/// The `ssh` of a dial that nobody is there to answer.
+fn unattended_command(c: &Connection, route: &Unattended) -> tokio::process::Command {
+    let mut args = route.args.clone();
+    args.extend(bridge_destination(c));
+    let mut command = bridge_command(&args);
+    // `BatchMode` covers OpenSSH's own questions. An approval window that an agent or a key
+    // helper opens is started from here, and by each jump host's `ssh`, which inherits this.
+    command
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never");
+    if let Some(dir) = &route.run_in {
+        command.current_dir(dir);
+    }
+    command
+}
+
 impl Transport {
+    #[cfg(test)]
     pub async fn connect(c: &Connection, control: &Path) -> Result<Self> {
-        ensure!(
-            super::safe_atom(&c.ssh_target)
-                && super::safe_atom(&c.socket_path)
-                && c.socket_path.starts_with('/'),
-            "Saved SSH connection contains invalid command arguments"
-        );
-        uuid::Uuid::parse_str(&c.workspace_id)?;
-        let mut args = ssh_args(c, control);
-        args.extend(["-o".into(), "BatchMode=yes".into(), "-o".into(), "ControlMaster=no".into(), "-o".into(), "ControlPersist=no".into(), c.ssh_target.clone(),
-            // Every remote argument has a restricted grammar; no content or credential enters this shell command.
-            format!("~/.local/bin/biorouter-crew bridge --stdio --socket {} --owner-uid {} --workspace-id {}", c.socket_path, c.owner_uid, c.workspace_id)]);
-        super::ssh_policy::preflight(&args, &c.ssh_target).await?;
-        let mut command = tokio::process::Command::new("ssh");
-        command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        crate::subprocess::prepare_agent_child_command(&mut command);
+        Self::route(c, control).await?;
+        Self::connect_over(c, control)
+    }
+    /// Read the route a person's dial would take now, and check it.
+    pub(super) async fn route(c: &Connection, control: &Path) -> Result<Vec<Hop>> {
+        let mut args = bridge_args(c, control)?;
+        args.extend(bridge_destination(c));
+        super::ssh_policy::checked_route(&args, &c.ssh_target).await
+    }
+    /// [`connect`](Self::connect) over a [`route`](Self::route) just checked, and over the
+    /// sign-in behind `control` when there is one.
+    pub(super) fn connect_over(c: &Connection, control: &Path) -> Result<Self> {
+        let mut args = bridge_args(c, control)?;
+        args.extend(bridge_destination(c));
+        Self::spawn(c, bridge_command(&args))
+    }
+    /// Read the route a dial with nobody at the computer would take now, and check it. `dir` is
+    /// Crew's settings folder.
+    pub(super) async fn unattended_route(
+        c: &Connection,
+        control: &Path,
+        dir: &Path,
+    ) -> Result<Unattended> {
+        super::ssh_policy::unattended(&bridge_args(c, control)?, &c.ssh_target, dir).await
+    }
+    /// [`connect`](Self::connect) over a `route` just read, where no host may ask for anything.
+    pub(super) fn connect_unattended(c: &Connection, route: &Unattended) -> Result<Self> {
+        Self::spawn(c, unattended_command(c, route))
+    }
+    /// The hosts that accepted this `ssh` so far, in the order it reached them. Empty over a
+    /// sign-in made earlier, where `ssh` prints no such line.
+    pub(super) fn signed_in(&self) -> Vec<SignedIn> {
+        String::from_utf8_lossy(&self.stderr.snapshot())
+            .lines()
+            .filter_map(SignedIn::from_line)
+            .collect()
+    }
+    fn spawn(c: &Connection, mut command: tokio::process::Command) -> Result<Self> {
         let mut transport = Self::from_child(command.spawn()?)?;
         transport.sign_in = Some(SignInTarget::from_login(&c.ssh_target));
         Ok(transport)
@@ -543,7 +684,7 @@ impl Transport {
             Ok(Err(failure)) => Err(self.fatal_failure(failure, carried_a_change).await),
             Err(_) => Err(self
                 .fatal_failure(
-                    WireFailure::new("ssh_timeout", "Crew request timed out"),
+                    WireFailure::new(STALLED, "Crew request timed out"),
                     carried_a_change,
                 )
                 .await),
@@ -665,6 +806,13 @@ impl Transport {
         }
         anyhow::Error::new(classified)
     }
+    /// Give up on a bridge that did not answer within a limit of the caller's, and say why as
+    /// a request that ran out of time does. Nothing it carried could change anything.
+    pub(super) async fn give_up(&mut self) -> anyhow::Error {
+        self.unusable = true;
+        self.fatal_failure(WireFailure::new(STALLED, "Crew request timed out"), false)
+            .await
+    }
     pub fn is_usable(&self) -> bool {
         !self.unusable
     }
@@ -693,7 +841,11 @@ fn classify_failure(
     state: ChildState,
     stderr: &[u8],
 ) -> SshFailure {
-    let text = sanitize_stderr(&String::from_utf8_lossy(stderr));
+    let text = sanitize_stderr(&String::from_utf8_lossy(stderr))
+        .lines()
+        .filter(|line| !reports_a_sign_in(line))
+        .collect::<Vec<_>>()
+        .join("\n");
     let kind = classify(state, &text);
     SshFailure {
         kind,

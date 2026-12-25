@@ -7,10 +7,16 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import { crewHttp, type CrewConnection, type CrewWorkspaceDeleted } from '../crewApi';
+import {
+  crewHttp,
+  type CrewConnection,
+  type CrewErrorCode,
+  type CrewWorkspaceDeleted,
+} from '../crewApi';
 import { classifyConnectFailure } from './connectFailure';
 import { forgetConnectionFailedTasks } from './crewRunStart';
 import { forgetConnectionDrafts, forgetLastChannel, resetBetweenTests } from './draftStash';
+import { failureCode } from './observationFailure';
 import { changedConnections, useCrewChanged, type CrewChangesDelta } from './useCrewChanges';
 import { forgetViewMemory } from './viewMemory';
 import type {
@@ -78,15 +84,22 @@ export interface CrewConnections {
 export const CONNECTIONS_RELOAD_DEBOUNCE_MS = 250;
 
 /**
+ * How often the list is read anyway while the window is visible. The daemon connects and loses
+ * workspaces by itself and says so in the change feed; this is for a change the feed missed.
+ */
+export const CONNECTIONS_SAFETY_READ_MS = 60_000;
+
+/**
  * The saved connections and the selected one. Every call here throws on failure.
  *
  * The list is read on mount and after every change made here, and again whenever the window comes
- * back into view (focus, or the page becoming visible): a connection saved or connected from the
- * terminal (`biorouter crew …`) shares the daemon but not this page, and used to stay invisible
- * until a reload (T-51). A failed background read keeps the list it has.
+ * back into view (focus, or the page becoming visible) or the network comes back: a connection
+ * saved or connected from the terminal (`biorouter crew …`) shares the daemon but not this page,
+ * and used to stay invisible until a reload (T-51). A failed background read keeps the list it has.
  *
- * It is read again, too, when Crew's change feed says something changed (WI-15): a chat's
- * `crew__change`, a setup job, another window or the terminal. A connection the change names that
+ * It is read again, too, when Crew's change feed says something changed (WI-15): a workspace the
+ * daemon connected or lost by itself (`link`), a chat's `crew__change`, a setup job, another window
+ * or the terminal; and once a minute in case a change was missed. A connection the change names that
  * this window had not listed is selected, so a workspace a chat set up shows where it went. A
  * connection that leaves the list, however it was removed, has what this window remembers about it
  * forgotten (`forgetConnectionMemory`).
@@ -125,19 +138,27 @@ export function useCrewConnections(generation: MutableRefObject<number>): CrewCo
   );
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const hidden = () => document.visibilityState === 'hidden';
+    const read = () => void loadConnections().catch(() => undefined);
     const reload = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (hidden()) return;
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = undefined;
-        void loadConnections().catch(() => undefined);
+        read();
       }, CONNECTIONS_RELOAD_DEBOUNCE_MS);
     };
+    const safety = setInterval(() => {
+      if (!hidden()) read();
+    }, CONNECTIONS_SAFETY_READ_MS);
     window.addEventListener('focus', reload);
+    window.addEventListener('online', reload);
     document.addEventListener('visibilitychange', reload);
     return () => {
+      clearInterval(safety);
       if (timer !== undefined) clearTimeout(timer);
       window.removeEventListener('focus', reload);
+      window.removeEventListener('online', reload);
       document.removeEventListener('visibilitychange', reload);
     };
   }, [loadConnections]);
@@ -232,23 +253,15 @@ export function useCrewConnections(generation: MutableRefObject<number>): CrewCo
 // crew disconnect` in a terminal on the same daemon, the Disconnect button in a second window, an
 // edit (which disconnects) — and the daemon ends observation with the same `observation_refused`
 // for all of them and for a dropped bridge. So a renderer that connected "a dropped connection"
-// would undo exactly the Disconnects the daemon's own re-dial deliberately honours
-// (`disarm_idle_redial`). Re-dialling a dropped bridge is the daemon's alone (D-KEEPALIVE,
-// `crew/keepalive.rs`); the renderer only reads the saved record again, observes again when the
-// daemon holds a bridge, and leaves every connect to the person.
+// would undo exactly the Disconnects the daemon's own keeper deliberately honours. Connecting a
+// dropped workspace again is the daemon's alone (`crew/keeper.rs`); the renderer only reads the
+// saved record again, observes again when the daemon holds a bridge, and leaves every connect to
+// the person.
 
 /** When each connection was last observed again quietly after a loss, in this window. */
 const quietReobserves = new Map<string, number[]>();
 /** Connections a verified view (or a `joined` answer) showed this app session. */
 const verifiedConnections = new Set<string>();
-/**
- * Connections the person disconnected in this window, until this window sees them connected
- * again. The daemon never re-dials a Disconnect (`disarm_idle_redial`), so Crew does not follow
- * the saved record of one (`followOffline`): there is no re-dial to follow. A Disconnect made
- * anywhere else is not known here, and is followed like a drop — reading is all a follow does.
- */
-const disconnectedHere = new Set<string>();
-
 /**
  * The least time since the previous quiet re-observation of a connection before the next one:
  * none for the first, then 20 s, then 60 s — a growing back-off, as the daemon's own re-dial
@@ -261,22 +274,6 @@ export const QUIET_REOBSERVE_GAPS_MS: readonly number[] = [0, 20_000, 60_000];
  */
 export const QUIET_REOBSERVE_WINDOW_MS = 10 * 60_000;
 
-/**
- * While Crew shows a connection offline or "Can't connect" — after a loss the daemon reports as
- * disconnected, after the person's own Connect failed, or whenever Crew opens on (or selects) a
- * connection the daemon already calls disconnected, wherever the person was when it dropped
- * (final polish NEW-2) — the saved record is read again this often while the window is visible
- * (live QA round 4, Q4-02). A read is only `GET /connections`;
- * it connects nothing. It catches the daemon's own re-dial of a network failure without a click:
- * when the record says connected again, Crew observes it again.
- */
-export const OFFLINE_FOLLOW_INTERVAL_MS = 15_000;
-/**
- * How long those reads go on: the daemon's late-retry window (D-KEEPALIVE re-dials a dropped
- * bridge, and a Connect that failed on the network, every 5 min for an hour). Past it the daemon
- * has stopped trying, and so does this window.
- */
-export const OFFLINE_FOLLOW_WINDOW_MS = 60 * 60_000;
 /**
  * How long a loss may take to be decided before the status says "Reconnecting…" (Q4-07). A loss
  * the saved record settles sooner goes straight to what it is — Offline, say — with no word
@@ -315,21 +312,6 @@ export function connectionVerifiedThisSession(connectionId: string): boolean {
   return verifiedConnections.has(connectionId);
 }
 
-/** The person disconnected `connectionId` in this window: the daemon will not re-dial it. */
-export function noteDisconnectedHere(connectionId: string): void {
-  if (connectionId) disconnectedHere.add(connectionId);
-}
-
-/** `connectionId` is connected again, whoever connected it: a later drop may be re-dialled. */
-export function forgetDisconnectedHere(connectionId: string): void {
-  disconnectedHere.delete(connectionId);
-}
-
-/** Whether the person disconnected `connectionId` in this window and it has not connected since. */
-export function wasDisconnectedHere(connectionId: string): boolean {
-  return disconnectedHere.has(connectionId);
-}
-
 /**
  * Forget everything kept for a removed connection: drafts, failed tasks, last channel, and the
  * remembered view and pane (`viewMemory`).
@@ -337,7 +319,6 @@ export function wasDisconnectedHere(connectionId: string): boolean {
 export function forgetConnectionMemory(connectionId: string): void {
   quietReobserves.delete(connectionId);
   verifiedConnections.delete(connectionId);
-  disconnectedHere.delete(connectionId);
   forgetConnectionDrafts(connectionId);
   forgetConnectionFailedTasks(connectionId);
   forgetLastChannel(connectionId);
@@ -550,7 +531,6 @@ export function takeCrewSelectHighlight(intentId: string): boolean {
 export function resetConnectionMemoryForTests(): void {
   quietReobserves.clear();
   verifiedConnections.clear();
-  disconnectedHere.clear();
   consumedArrivalConnects.clear();
   consumedSelects.clear();
   movedSelects.clear();
@@ -605,6 +585,9 @@ export interface CrewConnectionLifecycleContext {
   ): Promise<T | undefined>;
 }
 
+/** Disconnected, but the daemon could not save that it is to stay so. */
+const DISCONNECT_NOT_SAVED = 'crew_disconnect_not_saved' satisfies CrewErrorCode;
+
 /**
  * Connect and disconnect the selected connection.
  *
@@ -614,9 +597,8 @@ export interface CrewConnectionLifecycleContext {
  * with a password or code prompt opens Sign in by itself, once per attempt. Connect resolves true
  * once the daemon accepted it, and never throws.
  *
- * The loss of live updates never calls `connect` (`useCrewController`'s loss handler):
- * re-dialling a dropped bridge is the daemon's (D-KEEPALIVE), which never follows a Disconnect,
- * wherever it was made.
+ * The loss of live updates never calls `connect` (`useCrewController`'s loss handler): connecting
+ * a dropped workspace again is the daemon's, which never follows a Disconnect, wherever it was made.
  */
 export function createConnectionLifecycle(context: CrewConnectionLifecycleContext) {
   const {
@@ -635,13 +617,14 @@ export function createConnectionLifecycle(context: CrewConnectionLifecycleContex
       try {
         await crewHttp(`/connections/${encodeURIComponent(target)}/connect`, 'POST', {});
       } catch (failure) {
+        // The daemon's own record first: what it said before this attempt must not answer for it.
+        await loadConnections().catch(() => undefined);
         const classified = failures.record(target, failure);
         if (autoOpenSignIn && opts?.userInitiated && classified.kind === 'auth_required')
           openSignIn('auto');
         throw failure;
       }
       failures.clear(target);
-      forgetDisconnectedHere(target);
       await loadConnections();
       await refresh();
       return true;
@@ -651,12 +634,20 @@ export function createConnectionLifecycle(context: CrewConnectionLifecycleContex
   const disconnect = async () => {
     const target = connectionId;
     await act('global', 'disconnect', async () => {
-      await crewHttp(`/connections/${encodeURIComponent(target)}/disconnect`, 'POST', {});
-      // Before the list is read again, so the record's `disconnected` is never taken for a drop.
-      noteDisconnectedHere(target);
-      stopObserving();
-      failures.clear(target);
-      await loadConnections();
+      const disconnected = async () => {
+        stopObserving();
+        failures.clear(target);
+        await loadConnections();
+      };
+      try {
+        await crewHttp(`/connections/${encodeURIComponent(target)}/disconnect`, 'POST', {});
+      } catch (failure) {
+        // It is disconnected all the same; the daemon's sentence says it may not stay so.
+        if (failureCode(failure) === DISCONNECT_NOT_SAVED)
+          await disconnected().catch(() => undefined);
+        throw failure;
+      }
+      await disconnected();
     });
   };
   return { connect, disconnect };

@@ -39,6 +39,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 
+use super::folders::is_of_the_conversations;
 use super::store::{validate_artifact_id, ArtifactKind, ArtifactStore, Manifest};
 use super::{bundle, render};
 use crate::knowledge::caller::KbCaller;
@@ -940,10 +941,10 @@ fn walk_app(
             continue;
         }
         if kind.is_dir() {
-            if depth == 0 && name == "workspace" {
-                report.skipped.push(
-                    "workspace/: the application's runtime data stays on this machine".to_string(),
-                );
+            if depth == 0 && is_of_the_conversations(&name) {
+                report.skipped.push(format!(
+                    "{name}/: the application's runtime data stays on this machine"
+                ));
                 continue;
             }
             // The bundle travels on its own (`built_bundle`): only what the
@@ -961,8 +962,9 @@ fn walk_app(
             }
             walk_app(base, &path, depth + 1, out, report)?;
         } else if kind.is_file() {
-            // Re-emitted from the parsed manifest, without the author's chat id.
-            if depth == 0 && name == "manifest.json" {
+            // Re-emitted from the parsed manifest, without the author's chat id. A file in the
+            // place of a folder of the conversations says how they are kept here.
+            if depth == 0 && (name == "manifest.json" || is_of_the_conversations(&name)) {
                 continue;
             }
             if looks_like_credential(&rel) {
@@ -1357,7 +1359,10 @@ fn foreign_entries(earlier: &Path, app_dir: &Path) -> Vec<String> {
             entries
                 .flatten()
                 .map(|entry| entry.file_name().to_string_lossy().to_string())
-                .filter(|name| !matches!(name.as_str(), "workspace" | ".git" | "node_modules")),
+                .filter(|name| {
+                    !is_of_the_conversations(name)
+                        && !matches!(name.as_str(), ".git" | "node_modules")
+                }),
         );
     }
     let mut foreign: Vec<String> = std::fs::read_dir(earlier)
@@ -2522,6 +2527,7 @@ mod tests {
             // UTF-8 on purpose: binary bytes stayed out only by accident before.
             write("workspace/.vault/API_KEY.enc", b"sealed-as-text");
             write("workspace/notes.csv", b"a,b\n1,2\n");
+            write(".workspace-public/notes.csv", b"a,b\n1,2\n");
             write("assets/.vault/X.enc", b"sealed");
             write("assets/.git/config", b"[remote] url=https://token@host");
             write(".env", b"SECRET=1");
@@ -2707,6 +2713,7 @@ mod tests {
         assert!(!dir.join("dist/stale-chunk.js").exists());
         for gone in [
             "workspace",
+            ".workspace-public",
             "assets/.vault",
             "assets/.git",
             "src/node_modules",

@@ -490,7 +490,7 @@ already made." All of it uses the spelling "Biorouter"; the old "BioRouter" stri
 - `ComputerUseStatus` gains `grant` (`observe`, `act` or none) beside `state`.
 - `POST /agent/computer_use/consent` gains `grant`, defaulting to `act` so an older CLI keeps its
   meaning. `just generate-openapi` and `npm run generate-api` regenerate the client.
-- The CLI and TUI prompt becomes "Allow, look only, or cancel" (`session/mod.rs`,
+- The CLI and TUI prompt becomes "Deny, look only, or allow" (`session/mod.rs`,
   `session/tui/mod.rs`).
 - `serve` keeps `--computer-use-approval` with its separate digest and lockout.
 - The grant classifier is a pure function in `security/computer_use.rs`
@@ -1038,7 +1038,9 @@ Phases 3 and 5 and the first part of phase 6 landed on this branch on 2026-11-20
   `act`, so a client that predates the choice keeps its meaning. The card offers Allow, Only let it
   look and Cancel with what each allows in an InfoTip, and while active says what holds, as the
   browser's card does. Under Allow, what Stop cannot undo stays in view even when the card is
-  folded. The CLI and the TUI ask Allow, Only let it look or Deny (the TUI also offers Cancel, which cancels the response), starting on Deny.
+  folded. The CLI and the TUI ask Deny, Only let it look or Allow, starting on Deny (the TUI also
+  offers Cancel). Esc denies in the classic prompt and the reply goes on; in the TUI it cancels the
+  response.
 - **Asking macOS for access needs the engine's own request, and it asks one thing too many.**
   macOS lists the Copilot bundle in Accessibility only after it has asked, and with responsibility
   disclaimed only the bundle can ask. Setup's **Request access**

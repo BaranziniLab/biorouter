@@ -1,5 +1,11 @@
 import { crewStatusCopy } from './copy';
-import { isNotSetUpFailure, isTrustFailure, type ConnectFailureKind } from './connectFailure';
+import {
+  isNotSetUpFailure,
+  isTrustFailure,
+  isWorkspaceDeleted,
+  type ConnectFailureKind,
+} from './connectFailure';
+import { failureOnShow, type LinkedConnection } from './crewLink';
 
 // ---------------------------------------------------------------------------------------------
 // Connection status (the status row's dot and word)
@@ -60,8 +66,8 @@ export const CONNECTION_STATUS: Readonly<
 };
 
 export interface ConnectionStatusInput {
-  /** The selected saved connection; null when none is selected. */
-  connection: { status: string } | null;
+  /** The selected saved connection, with the daemon's `link`; null when none is selected. */
+  connection: ({ status: string } & LinkedConnection) | null;
   /** The classified failure of the most recent connect or sign-in for this connection. */
   lastConnectFailure: { kind: ConnectFailureKind } | null;
   /** A connect or sign-in is in flight. */
@@ -107,15 +113,19 @@ export interface ConnectionStatusInput {
  * "Updates unavailable" is said only for a connection the daemon calls connected, and never while
  * a reconnect runs: the precedence is Reconnecting… > Offline > Updates unavailable (Q2-17). A
  * workspace its host deleted reads "Deleted by host" before anything else.
+ *
+ * What the daemon does by itself comes last (`link`): "Reconnecting…" for the first tries, "Can't
+ * connect" once they failed, and a reason only the person can settle in the words it has had all
+ * along (`failureOnShow`).
  */
 export function deriveConnectionStatus(input: ConnectionStatusInput): ConnectionStatusKey | null {
-  const { connection, lastConnectFailure, inFlight, verified, observationError, notJoined } = input;
+  const { connection, inFlight, verified, observationError, notJoined } = input;
   const reverifying = input.reverifying === true;
   if (!connection) return null;
   // Final: no connect, sign-in or retry can bring a deleted workspace back, so no word that
   // invites one (it read "Updates unavailable" beside "The host deleted …", G8).
   if (input.workspaceDeleted === true) return 'workspace-deleted';
-  const failure = lastConnectFailure?.kind;
+  const failure = failureOnShow(connection, input.lastConnectFailure)?.kind;
   if (isTrustFailure(failure)) return 'cant-verify';
   if (verified) return inFlight ? 'connecting' : 'connected';
   if (input.reconnecting === true) return 'reconnecting';
@@ -128,8 +138,29 @@ export function deriveConnectionStatus(input: ConnectionStatusInput): Connection
   if (failure === 'auth_required' || connection.status === 'authentication_required')
     return 'sign-in-needed';
   if (isNotSetUpFailure(failure)) return 'not-set-up';
-  if (connection.status === 'disconnected' && !failure) return 'offline';
-  return 'cant-connect';
+  if (failure) return 'cant-connect';
+  if (connection.link?.state === 'reconnecting') return 'reconnecting';
+  if (connection.link?.state === 'retrying') return 'cant-connect';
+  return connection.status === 'disconnected' ? 'offline' : 'cant-connect';
+}
+
+/**
+ * How a workspace that is not open stands, from its saved record alone, in the words it will have
+ * once it is open. A workspace its host deleted says so here too (G8).
+ */
+export function savedConnectionStatus(
+  connection: { status: string; workspace_deleted?: boolean } & LinkedConnection
+): ConnectionStatusPresentation {
+  const status = deriveConnectionStatus({
+    connection,
+    lastConnectFailure: null,
+    inFlight: false,
+    verified: connection.status === 'connected',
+    observationError: false,
+    notJoined: false,
+    workspaceDeleted: isWorkspaceDeleted(connection),
+  });
+  return CONNECTION_STATUS[status ?? 'offline'];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -165,8 +196,8 @@ export type CrewScreen =
 export interface CrewScreenInput {
   connectionsState: 'loading' | 'loaded' | 'failed';
   connectionCount: number;
-  connection: { status: string } | null;
-  lastConnectFailure: { kind: ConnectFailureKind } | null;
+  connection: ({ status: string } & LinkedConnection) | null;
+  lastConnectFailure: { kind: ConnectFailureKind; background?: true } | null;
   /** A connect is in flight or the sign-in dialog is open. */
   inFlight: boolean;
   signInOpen: boolean;
@@ -211,17 +242,23 @@ export function deriveCrewScreen(input: CrewScreenInput): CrewScreen {
   // deleted workspace's server stops answering at all), only removal is left. A verified view
   // still on screen stays, with the connection bar saying it.
   if (input.workspaceDeleted === true && !view) return 'workspace-deleted';
-  const failure = input.lastConnectFailure?.kind;
-  if (isTrustFailure(failure)) return 'trust';
+  const onShow = failureOnShow(connection, input.lastConnectFailure);
+  const failure = onShow?.kind;
+  const unverified = isTrustFailure(failure);
+  // Found by itself, a refusal has no fingerprint and may be a jump host's: only the person's own
+  // Connect says enough for the trust screen, so until then the screen offers that.
+  const byItself = unverified && onShow?.background === true;
+  if (unverified && !byItself) return 'trust';
   // A workspace that was verified is shown until it is replaced or a failure clears it; the
   // re-verification view never falls back to a setup or join screen.
-  if (view) {
+  if (view && !byItself) {
     if (view.teams.length === 0) return 'no-team';
     return view.channels.some((channel) => channel.id === input.channelId)
       ? 'channel'
       : 'no-channel';
   }
   if (input.inFlight || input.reconnecting === true) return 'connecting';
+  if (byItself) return 'offline';
   if (failure === 'auth_required' && !input.signInOpen) return 'sign-in';
   if (isNotSetUpFailure(failure)) return 'not-set-up';
   if (input.notJoined) return 'join';

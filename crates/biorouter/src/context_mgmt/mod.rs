@@ -1263,7 +1263,8 @@ async fn measure_context(
 /// tracing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EagerCompactionOutcome {
-    /// Post-turn usage was under the threshold, so nothing was compacted.
+    /// Post-turn usage was under the threshold, so nothing was compacted, or the
+    /// chat has become private and its model may not read it any more.
     NotNeeded,
     /// The older prefix was summarized and the compacted history swapped in.
     Swapped,
@@ -1341,6 +1342,19 @@ pub async fn run_eager_compaction(
     let Some(stored_conversation) = session.conversation.clone() else {
         return Ok(EagerCompactionOutcome::NotNeeded);
     };
+    // The level is read again, after the messages: a chat that has become private since its
+    // model was chosen is not summarized by one that may not read it.
+    if crate::privacy::privacy_tiers_enabled()
+        && !crate::privacy::bind_allowed(
+            provider.tier(),
+            session_manager
+                .get_session(&session_config.id, false)
+                .await?
+                .privacy_tier,
+        )
+    {
+        return Ok(EagerCompactionOutcome::NotNeeded);
+    }
     let conversation = crate::conversation::without_bedrock_reasoning(&stored_conversation);
 
     // Re-check the threshold against fresh, provider-reported usage. On the happy
@@ -3699,6 +3713,93 @@ mod tests {
             )),
             "the compacted history should carry the summary"
         );
+    }
+
+    /// A public model. When it is asked for its level, the chat `becomes_private`: the messages
+    /// have been read by then, and the request is not made yet.
+    struct PublicModel {
+        inner: MockProvider,
+        manager: Arc<crate::session::SessionManager>,
+        becomes_private: Option<String>,
+    }
+
+    async fn turn_private(manager: &crate::session::SessionManager, id: &str) {
+        let private = crate::privacy::SessionClassification::Private;
+        let mark = manager.update(id).raise_privacy(private, "turn:ollama");
+        mark.apply().await.unwrap();
+    }
+
+    #[async_trait]
+    impl Provider for PublicModel {
+        fn metadata() -> ProviderMetadata {
+            ProviderMetadata::empty()
+        }
+        fn get_name(&self) -> &str {
+            "mock"
+        }
+        fn tier(&self) -> crate::privacy::ProviderTier {
+            if let Some(id) = &self.becomes_private {
+                let mark = turn_private(&self.manager, id);
+                tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(mark));
+            }
+            crate::privacy::ProviderTier::Public
+        }
+        async fn complete_with_model(
+            &self,
+            model_config: &ModelConfig,
+            system: &str,
+            messages: &[Message],
+            tools: &[Tool],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            self.inner
+                .complete_with_model(model_config, system, messages, tools)
+                .await
+        }
+        fn get_model_config(&self) -> ModelConfig {
+            self.inner.get_model_config()
+        }
+    }
+
+    /// The model of a background summary was chosen when the last turn ended. When the chat has
+    /// become private since, a public one is not asked: no request, no PreCompact hook, and the
+    /// history as it was.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chat_that_became_private_is_not_summarized_by_a_public_model() {
+        for (before, meanwhile) in [(false, false), (true, false), (false, true)] {
+            let mut messages = Vec::new();
+            for i in 0..6 {
+                messages.push(Message::user().with_text(format!("question {i}")));
+                messages.push(Message::assistant().with_text(format!("answer {i}")));
+            }
+            let (_temp, manager, id) = eager_test_session(messages, 90).await;
+            if before {
+                turn_private(&manager, &id).await;
+            }
+            let stored = || async { manager.get_session(&id, true).await.unwrap().conversation };
+            let history = stored().await;
+            let provider = Arc::new(PublicModel {
+                inner: MockProvider::new(mock_summary(), 100),
+                manager: Arc::clone(&manager),
+                becomes_private: meanwhile.then(|| id.clone()),
+            });
+            let mut hook_fired = false;
+            let outcome = run_eager_compaction(
+                Arc::clone(&provider) as Arc<dyn Provider>,
+                Arc::clone(&manager),
+                eager_session_config(&id),
+                Some(0.8),
+                None,
+                false,
+                || hook_fired = true,
+            )
+            .await
+            .unwrap();
+            let public = !before && !meanwhile;
+            assert_eq!(outcome == EagerCompactionOutcome::Swapped, public);
+            assert_eq!(provider.inner.calls(), usize::from(public));
+            assert_eq!(hook_fired, public);
+            assert_eq!(stored().await != history, public);
+        }
     }
 
     /// The end-of-turn compaction is billed under a compaction key, like every

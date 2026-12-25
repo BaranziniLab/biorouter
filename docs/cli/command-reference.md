@@ -2339,7 +2339,9 @@ are **classic CLI only**; start it with `BIOROUTER_CLI_CLASSIC=1 biorouter sessi
 - `/builtin <names>` — add built-in extensions by name, comma-separated.
 - `/extension <command>` — add a stdio extension, with optional `ENV=value` prefixes.
 - `/mode <name>` — select `auto`, `approve`, `chat`, or `smart_approve` mode.
-- `/plan [message]` and `/endplan` — enter or leave plan mode.
+- `/plan [message]` and `/endplan` — enter or leave plan mode. Biorouter asks before it acts on a
+  plan, because that clears the message history. The question is a list that opens on **No**. No
+  keeps the chat in plan mode: reply to change the plan, or type `/endplan` to leave.
 - `/workflow [file.yaml]` — export the current conversation as a workflow.
 - `/t [light|dark|ansi]` — cycle or set the terminal theme.
 - `/r` — toggle full, untruncated tool output.
@@ -2424,6 +2426,19 @@ These are the keys of a chat in the terminal. The desktop app's are in [Keyboard
 **In the classic prompt** (`BIOROUTER_CLI_CLASSIC=1 biorouter session`): `Enter`, `Ctrl+J`, `Ctrl+C` and `Ctrl+T` do the same, `Up` and `Down` go through earlier messages, and `Ctrl+R` searches them.
 
 `BIOROUTER_CLI_NEWLINE_KEY` changes the letter of `Ctrl+J`, and `BIOROUTER_CLI_DICTATION_KEY` the letter of `Ctrl+T`.
+
+When a tool call or Biorouter Copilot needs your approval, the question opens on **Deny**, its first answer, so `Enter` alone denies it. The answers stand in this order:
+
+- **A tool call:** Deny, Allow, Always Allow, Cancel. A call that shows a warning has no Always Allow.
+- **A folder outside the working folder:** Deny, Allow, Allow for this session, Cancel.
+- **A change to a setting:** Deny, Allow.
+- **Biorouter Copilot:** Deny, Only let it look, Allow. The full screen chat adds Cancel.
+
+`Up` and `Down` move to another answer. `Up` stops at the first answer and `Down` at the last one, so `Up` from Deny stays on Deny. In the classic prompt `h` and `k` also move up, `j` and `l` down. `Esc` cancels the response. It only denies, and the reply goes on, at a change to a setting in the full screen chat and at the Biorouter Copilot question in the classic prompt.
+
+What you typed before the question opened does not answer it. In the classic prompt, a question that would open while a large paste is still arriving is not asked: the answer is Deny, one line says why, and the chat goes on. Part of the paste is dropped, and the rest goes to the chat as your next messages.
+
+A chat that runs on the shared daemon asks you to type `allow_once` or `deny` instead, and `Enter` alone approves nothing there.
 
 When you stop a turn, the chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
 

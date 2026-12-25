@@ -1614,7 +1614,10 @@ fn with_artefact(prompt: Option<String>, artefact: Option<String>) -> Option<Str
 }
 
 /// Show the permission modal and block (within the response loop) until the
-/// user chooses an option.
+/// user chooses an option. It opens on Deny, and only a key pressed after it is
+/// drawn answers it, so an Enter meant for something else never approves. Up stops
+/// at Deny, because Up, Up and Enter are also the keys that bring back an earlier
+/// message.
 async fn run_permission_modal(
     app: &mut App,
     tui: &mut Tui,
@@ -1622,18 +1625,35 @@ async fn run_permission_modal(
     prompt: Option<String>,
     settings_card: bool,
 ) -> Result<Permission> {
+    answer_permission_modal(app, rx, prompt, settings_card, |app| tui.draw(app)).await
+}
+
+/// [`run_permission_modal`] with the screen as `draw`, so a test answers it without a terminal.
+async fn answer_permission_modal(
+    app: &mut App,
+    rx: &mut Events,
+    prompt: Option<String>,
+    settings_card: bool,
+    mut draw: impl FnMut(&mut App) -> Result<()>,
+) -> Result<Permission> {
     let options = permission_options(prompt.as_deref(), settings_card);
-    let len = options.len();
+    let last = options.len().saturating_sub(1);
     app.modal = Some(PermissionModal {
         title: TOOL_APPROVAL_TITLE,
         prompt,
         options: fixed_options(&options),
+        // Deny, the first answer of every card.
         selected: 0,
         scroll: 0,
     });
+    draw(app)?;
+    if discard_typed_ahead(rx) {
+        app.modal = None;
+        return Ok(Permission::Cancel);
+    }
 
     let result = loop {
-        tui.draw(app)?;
+        draw(app)?;
         let k = match rx.recv().await {
             Some(Event::Key(k)) => k,
             Some(_) => continue,
@@ -1646,8 +1666,8 @@ async fn run_permission_modal(
         match k.code {
             KeyCode::PageDown => modal.scroll = modal.scroll.saturating_add(5),
             KeyCode::PageUp => modal.scroll = modal.scroll.saturating_sub(5),
-            KeyCode::Up => modal.selected = (modal.selected + len - 1) % len,
-            KeyCode::Down => modal.selected = (modal.selected + 1) % len,
+            KeyCode::Up => modal.selected = modal.selected.saturating_sub(1),
+            KeyCode::Down => modal.selected = (modal.selected + 1).min(last),
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 break Permission::Cancel
             }
@@ -1662,8 +1682,22 @@ async fn run_permission_modal(
     Ok(result)
 }
 
-/// The answers the permission modal offers. A settings card offers Allow and Deny only, the
-/// classic prompt's [`super::SETTINGS_CARD_CHOICES`].
+/// Drop the events that already wait in `rx`. True when Ctrl+C is among them: it still stops
+/// the turn.
+fn discard_typed_ahead(rx: &mut Events) -> bool {
+    let mut stop = false;
+    while let Ok(event) = rx.try_recv() {
+        if let Event::Key(k) = event {
+            stop |= k.kind == KeyEventKind::Press
+                && k.code == KeyCode::Char('c')
+                && k.modifiers.contains(KeyModifiers::CONTROL);
+        }
+    }
+    stop
+}
+
+/// The answers the permission modal offers, Deny first. A settings card offers Deny and Allow
+/// only, the classic prompt's [`super::SETTINGS_CARD_CHOICES`].
 fn permission_options(
     prompt: Option<&str>,
     settings_card: bool,
@@ -1685,32 +1719,50 @@ fn permission_options(
         ]
     } else if prompt.is_some() {
         vec![
-            ("Allow", "allow once"),
             ("Deny", "deny"),
+            ("Allow", "allow once"),
             ("Cancel", "cancel response"),
         ]
     } else {
         vec![
+            ("Deny", "deny"),
             ("Allow", "allow once"),
             ("Always allow", "always allow"),
-            ("Deny", "deny"),
             ("Cancel", "cancel response"),
         ]
     }
 }
 
 /// Show `modal` until the person chooses: the chosen option's index, or None
-/// for Esc or Ctrl+C. Up and Down move, PgUp and PgDn read a long prompt.
+/// for Esc or Ctrl+C. Up and Down move and stop at the first and the last option,
+/// PgUp and PgDn read a long prompt.
 async fn run_choice_modal(
     app: &mut App,
     tui: &mut Tui,
     rx: &mut Events,
     modal: PermissionModal,
 ) -> Result<Option<usize>> {
-    let len = modal.options.len().max(1);
+    answer_choice_modal(app, rx, modal, |app| tui.draw(app)).await
+}
+
+/// [`run_choice_modal`] with the screen as `draw`, so a test answers it without a terminal.
+async fn answer_choice_modal(
+    app: &mut App,
+    rx: &mut Events,
+    modal: PermissionModal,
+    mut draw: impl FnMut(&mut App) -> Result<()>,
+) -> Result<Option<usize>> {
+    let last = modal.options.len().saturating_sub(1);
     app.modal = Some(modal);
+    // What was typed before the modal was drawn neither answers it nor moves its choice. Ctrl+C
+    // still cancels.
+    draw(app)?;
+    if discard_typed_ahead(rx) {
+        app.modal = None;
+        return Ok(None);
+    }
     let chosen = loop {
-        tui.draw(app)?;
+        draw(app)?;
         let key = match rx.recv().await {
             Some(Event::Key(key)) => key,
             Some(_) => continue,
@@ -1725,8 +1777,8 @@ async fn run_choice_modal(
         match key.code {
             KeyCode::PageDown => modal.scroll = modal.scroll.saturating_add(5),
             KeyCode::PageUp => modal.scroll = modal.scroll.saturating_sub(5),
-            KeyCode::Up => modal.selected = (modal.selected + len - 1) % len,
-            KeyCode::Down => modal.selected = (modal.selected + 1) % len,
+            KeyCode::Up => modal.selected = modal.selected.saturating_sub(1),
+            KeyCode::Down => modal.selected = (modal.selected + 1).min(last),
             KeyCode::Enter => break Some(modal.selected),
             KeyCode::Esc => break None,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break None,
@@ -1740,20 +1792,19 @@ async fn run_choice_modal(
 /// The option of [`compact_modal`] that compacts.
 const COMPACT_CHOICE: usize = 0;
 
-/// Biorouter Copilot's card in the TUI (AD-10): the disclosure, then Allow, Only let it look and
-/// Deny from [`super::COMPUTER_USE_CHOICES`], with Deny chosen to start, and Cancel, which cancels
+/// Biorouter Copilot's card in the TUI (AD-10): the disclosure, then Deny, Only let it look and
+/// Allow from [`super::COMPUTER_USE_CHOICES`], with Deny chosen to start, and Cancel, which cancels
 /// the response as Esc does.
 fn computer_use_modal(disclosure: &str) -> PermissionModal {
     let mut options: Vec<ModalOption> = super::COMPUTER_USE_CHOICES
         .iter()
         .map(|(_, label, hint)| (Cow::Borrowed(*label), Cow::Borrowed(*hint)))
         .collect();
-    let deny = options.len() - 1;
     options.push(("Cancel".into(), "cancel response".into()));
     PermissionModal {
         title: TOOL_APPROVAL_TITLE,
         prompt: Some(format!("Biorouter Copilot\n{disclosure}")),
-        selected: deny,
+        selected: 0,
         options,
         scroll: 0,
     }
@@ -1902,8 +1953,9 @@ async fn review_dictionary(app: &mut App, tui: &mut Tui, rx: &mut Events) -> Res
             }
             let modal = app.modal.as_mut().expect("dictionary modal");
             match key.code {
-                KeyCode::Up => modal.selected = (modal.selected + 2) % 3,
-                KeyCode::Down => modal.selected = (modal.selected + 1) % 3,
+                KeyCode::Up => modal.selected = modal.selected.saturating_sub(1),
+                // Skip, where it opens, is the last answer: Down does not lead on to Keep.
+                KeyCode::Down => modal.selected = (modal.selected + 1).min(2),
                 KeyCode::Enter => break modal.selected,
                 KeyCode::Esc => break 2,
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break 2,
@@ -3763,9 +3815,9 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     /// The TUI's modal shows a settings card's whole text with every value below it, and
-    /// offers Allow and Deny only; Esc leaves it denied (agent-settings S5).
+    /// offers Deny and Allow only; Esc leaves it denied (agent-settings S5).
     #[test]
-    fn the_tui_modal_shows_a_settings_card_whole_with_allow_and_deny() {
+    fn the_tui_modal_shows_a_settings_card_whole_with_deny_and_allow() {
         let (message, summary) = super::super::tests::settings_card_message();
         let (_, prompt) = super::super::find_tool_confirmation(&message, |_| None).unwrap();
         let shown = with_artefact(prompt, super::super::confirmation_artefact(&message)).unwrap();
@@ -3774,7 +3826,7 @@ mod tests {
         assert!(super::super::is_settings_card(&message));
         let options = permission_options(Some(&shown), true);
         let labels: Vec<&str> = options.iter().map(|(label, _)| *label).collect();
-        assert_eq!(labels, ["Allow", "Deny"]);
+        assert_eq!(labels, ["Deny", "Allow"]);
         assert_eq!(label_to_permission("Allow"), Permission::AllowOnce);
         assert_eq!(label_to_permission("Deny"), Permission::DenyOnce);
         // Any other card with a prompt keeps its three answers.
@@ -3782,7 +3834,7 @@ mod tests {
             .iter()
             .map(|(label, _)| *label)
             .collect();
-        assert_eq!(labels, ["Allow", "Deny", "Cancel"]);
+        assert_eq!(labels, ["Deny", "Allow", "Cancel"]);
     }
 
     #[cfg(feature = "dictation")]
@@ -4180,6 +4232,296 @@ mod tests {
         assert!(text.contains("Allow"));
     }
 
+    /// Every card the approval modal shows, as `run_permission_modal` is given it: a tool call
+    /// without and with a prompt (a call that shows a warning, and `/dictate install`, ask as the
+    /// second), a folder outside the working folder, and a settings card.
+    fn approval_cards() -> [(Option<String>, bool); 4] {
+        [
+            (None, false),
+            (Some("Install the recommended speech model?".into()), false),
+            (Some("External folder access\nAllow?".into()), false),
+            (Some("Change the approval mode".into()), true),
+        ]
+    }
+
+    /// Answers one card: `typed` already waits in the channel when it opens and arrives again
+    /// while it is first drawn, `pressed` arrives once it waits for an answer, and then the
+    /// keyboard goes away, which reads as Cancel.
+    /// Returns the answer and the option chosen when the card was first drawn.
+    async fn answer_card(
+        (prompt, settings_card): (Option<String>, bool),
+        typed: &[KeyEvent],
+        pressed: &[KeyEvent],
+    ) -> (Permission, String) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+        for key in typed {
+            tx.send(Event::Key(*key)).unwrap();
+        }
+        let mut app = App::new(StatusInfo::default());
+        let mut opened_on = None;
+        let mut first_draw = Some(tx.clone());
+        let card = answer_permission_modal(&mut app, &mut rx, prompt, settings_card, |app| {
+            let modal = app.modal.as_ref().expect("the card is open");
+            opened_on.get_or_insert_with(|| modal.options[modal.selected].0.to_string());
+            type_once(&mut first_draw, typed);
+            Ok(())
+        });
+        let keyboard = async move {
+            for key in pressed {
+                // A send fails once the card is answered and gone; the answer says so.
+                let _ = tx.send(Event::Key(*key));
+            }
+        };
+        // The card is polled first, so `pressed` arrives after it took what was waiting.
+        let (answer, ()) = tokio::join!(biased; card, keyboard);
+        assert!(app.modal.is_none(), "an answered card is closed");
+        (answer.unwrap(), opened_on.expect("the card was drawn"))
+    }
+
+    /// Sends `typed` the first time a modal is drawn.
+    fn type_once(first_draw: &mut Option<mpsc::UnboundedSender<Event>>, typed: &[KeyEvent]) {
+        if let Some(tx) = first_draw.take() {
+            for key in typed {
+                tx.send(Event::Key(*key)).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_approval_card_opens_on_deny_so_enter_alone_never_approves() {
+        for card in approval_cards() {
+            let (answer, opened_on) =
+                answer_card(card.clone(), &[], &[press(KeyCode::Enter)]).await;
+            assert_eq!(opened_on, "Deny", "{card:?}");
+            assert_eq!(answer, Permission::DenyOnce, "{card:?}");
+        }
+    }
+
+    /// An Enter held or typed to finish a sentence while the reply ran waits in the channel
+    /// when the card opens. It answers nothing, and no key before it moves the choice.
+    #[tokio::test]
+    async fn keys_typed_before_an_approval_card_opens_never_answer_it_or_move_its_choice() {
+        let (up, down) = (press(KeyCode::Up), press(KeyCode::Down));
+        let (enter, esc) = (press(KeyCode::Enter), press(KeyCode::Esc));
+        let letters: Vec<KeyEvent> = "look"
+            .chars()
+            .map(|c| press(KeyCode::Char(c)))
+            .chain([enter])
+            .collect();
+        let typed: [&[KeyEvent]; 8] = [
+            &[enter],
+            &[enter, enter, enter],
+            &[down, enter],
+            &[up, enter],
+            &[up, up, enter],
+            &[down],
+            &letters,
+            &[esc],
+        ];
+        for card in approval_cards() {
+            for typed in typed {
+                // Nothing pressed since: the card still waited when the keyboard went away.
+                let (answer, _) = answer_card(card.clone(), typed, &[]).await;
+                assert_eq!(answer, Permission::Cancel, "{card:?} after {typed:?}");
+                let (answer, _) = answer_card(card.clone(), typed, &[enter]).await;
+                assert_eq!(answer, Permission::DenyOnce, "{card:?} after {typed:?}");
+            }
+            // Ctrl+C is the one key that still counts: it stops the reply.
+            let typed = [press(KeyCode::Char('x')), ctrl('c'), enter];
+            let (answer, _) = answer_card(card.clone(), &typed, &[enter]).await;
+            assert_eq!(answer, Permission::Cancel, "{card:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_card_is_allowed_with_the_arrows_and_cancelled_with_ctrl_c_and_esc() {
+        for card in approval_cards() {
+            let (down, enter) = (press(KeyCode::Down), press(KeyCode::Enter));
+            let (answer, _) = answer_card(card.clone(), &[], &[down, enter]).await;
+            assert_eq!(answer, Permission::AllowOnce, "{card:?}");
+
+            let (answer, _) = answer_card(card.clone(), &[], &[ctrl('c'), enter]).await;
+            assert_eq!(answer, Permission::Cancel, "{card:?}");
+            // A settings card offers no Cancel: leaving it changes nothing.
+            let left = if card.1 {
+                Permission::DenyOnce
+            } else {
+                Permission::Cancel
+            };
+            let (answer, _) = answer_card(card.clone(), &[], &[press(KeyCode::Esc)]).await;
+            assert_eq!(answer, left, "{card:?}");
+        }
+    }
+
+    /// Deny is the first answer and Up stops there, however often it is pressed. The letters that
+    /// move the classic prompt's choice do nothing.
+    #[tokio::test]
+    async fn up_h_and_k_from_deny_stay_on_deny() {
+        for card in approval_cards() {
+            for key in [KeyCode::Up, KeyCode::Char('h'), KeyCode::Char('k')] {
+                for times in [1, 2, 3, 10] {
+                    let keys = pressed_then_enter(key, times);
+                    let (answer, _) = answer_card(card.clone(), &[], &keys).await;
+                    assert_eq!(
+                        answer,
+                        Permission::DenyOnce,
+                        "{card:?} after {times} {key:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Down reaches every answer in turn and stops at the last one. Up then leads back from
+    /// there, one answer at a time.
+    #[tokio::test]
+    async fn down_reaches_each_answer_and_stops_at_the_last_one() {
+        for card in approval_cards() {
+            let answers: Vec<Permission> = permission_options(card.0.as_deref(), card.1)
+                .iter()
+                .map(|(label, _)| label_to_permission(label))
+                .collect();
+            let last = answers.len() - 1;
+            for times in 0..=3 * answers.len() {
+                let keys = pressed_then_enter(KeyCode::Down, times);
+                let (answer, _) = answer_card(card.clone(), &[], &keys).await;
+                assert_eq!(
+                    answer,
+                    answers[times.min(last)],
+                    "{card:?} after {times} Down"
+                );
+            }
+            let mut keys = vec![press(KeyCode::Down); 10];
+            keys.extend(pressed_then_enter(KeyCode::Up, 1));
+            let (answer, _) = answer_card(card.clone(), &[], &keys).await;
+            assert_eq!(answer, answers[last - 1], "{card:?} after 10 Down and Up");
+        }
+    }
+
+    /// `key` pressed `times` times, then Enter.
+    fn pressed_then_enter(key: KeyCode, times: usize) -> Vec<KeyEvent> {
+        let mut keys = vec![press(key); times];
+        keys.push(press(KeyCode::Enter));
+        keys
+    }
+
+    /// Answers one modal as [`answer_card`] does: `typed` waits when it opens and arrives again
+    /// while it is first drawn, `pressed` comes once it waits for an answer, and then the
+    /// keyboard goes away, which reads as None.
+    async fn answer_choice(
+        modal: PermissionModal,
+        typed: &[KeyEvent],
+        pressed: &[KeyEvent],
+    ) -> Option<usize> {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+        for key in typed {
+            tx.send(Event::Key(*key)).unwrap();
+        }
+        let mut app = App::new(StatusInfo::default());
+        let mut first_draw = Some(tx.clone());
+        let keyboard = async move {
+            for key in pressed {
+                let _ = tx.send(Event::Key(*key));
+            }
+        };
+        let modal = answer_choice_modal(&mut app, &mut rx, modal, |_| {
+            type_once(&mut first_draw, typed);
+            Ok(())
+        });
+        let (answer, ()) = tokio::join!(biased; modal, keyboard);
+        assert!(app.modal.is_none(), "an answered modal is closed");
+        answer.unwrap()
+    }
+
+    /// Biorouter Copilot's card and the question of `/compact`.
+    #[tokio::test]
+    async fn keys_typed_before_a_choice_opens_never_answer_it_or_move_it() {
+        let (up, down) = (press(KeyCode::Up), press(KeyCode::Down));
+        let (enter, esc) = (press(KeyCode::Enter), press(KeyCode::Esc));
+        let typed: [&[KeyEvent]; 6] = [
+            &[down, enter],
+            &[down],
+            &[up, enter],
+            &[enter],
+            &[down, down, enter],
+            &[esc],
+        ];
+        let choices: [fn() -> PermissionModal; 2] = [
+            || computer_use_modal("It can see your apps."),
+            || compact_modal("anthropic").expect("a chat that compacts"),
+        ];
+        for choice in choices {
+            let opens_on = choice().selected;
+            for typed in typed {
+                // Nothing pressed since: it still waited when the keyboard went away.
+                assert_eq!(answer_choice(choice(), typed, &[]).await, None, "{typed:?}");
+                let answer = answer_choice(choice(), typed, &[enter]).await;
+                assert_eq!(answer, Some(opens_on), "after {typed:?}");
+            }
+            // Ctrl+C is the one key that still counts.
+            let typed = [press(KeyCode::Char('x')), ctrl('c'), enter];
+            assert_eq!(answer_choice(choice(), &typed, &[enter]).await, None);
+        }
+    }
+
+    /// Biorouter Copilot's card and the question of `/compact`: Up stops at the first answer,
+    /// which is Deny at Copilot's, and Down at the last one.
+    #[tokio::test]
+    async fn the_arrows_stop_at_the_first_and_the_last_answer_of_a_choice() {
+        let choices: [fn() -> PermissionModal; 2] = [
+            || computer_use_modal("It can see your apps."),
+            || compact_modal("anthropic").expect("a chat that compacts"),
+        ];
+        for choice in choices {
+            let question = choice().prompt;
+            for times in [1, 2, 3, 10] {
+                let keys = pressed_then_enter(KeyCode::Up, times);
+                let answer = answer_choice(choice(), &[], &keys).await;
+                assert_eq!(answer, Some(0), "{question:?} after {times} Up");
+            }
+            let last = choice().options.len() - 1;
+            for times in 0..=3 * choice().options.len() {
+                let keys = pressed_then_enter(KeyCode::Down, times);
+                let answer = answer_choice(choice(), &[], &keys).await;
+                assert_eq!(
+                    answer,
+                    Some(times.min(last)),
+                    "{question:?} after {times} Down"
+                );
+            }
+        }
+    }
+
+    /// Copilot's card as the approval cards: Enter alone, Up, h and k deny, and Down leads to the
+    /// two answers that allow, then to Cancel.
+    #[tokio::test]
+    async fn the_copilot_card_allows_only_after_a_move_down() {
+        use biorouter::security::computer_use::ComputerUseGrant::{Act, Observe};
+        let (up, down) = (press(KeyCode::Up), press(KeyCode::Down));
+        let (enter, h, k) = (
+            press(KeyCode::Enter),
+            press(KeyCode::Char('h')),
+            press(KeyCode::Char('k')),
+        );
+        // `None` is Cancel, which has no row among the grants.
+        let answers: [(&[KeyEvent], Option<Option<_>>); 8] = [
+            (&[enter], Some(None)),
+            (&[h, enter], Some(None)),
+            (&[k, enter], Some(None)),
+            (&[up, enter], Some(None)),
+            (&[up, up, enter], Some(None)),
+            (&[down, enter], Some(Some(Observe))),
+            (&[down, down, enter], Some(Some(Act))),
+            (&[down, down, down, enter], None),
+        ];
+        for (pressed, granted) in answers {
+            let modal = computer_use_modal("It can see your apps.");
+            let chosen = answer_choice(modal, &[], pressed).await.unwrap();
+            let grant = super::super::COMPUTER_USE_CHOICES.get(chosen);
+            assert_eq!(grant.map(|(grant, ..)| *grant), granted, "{pressed:?}");
+        }
+    }
+
     /// `/dictionary review` is not a tool approval, so its frame says what it is.
     #[test]
     fn the_dictionary_review_has_its_own_title() {
@@ -4271,7 +4613,7 @@ mod tests {
             .iter()
             .map(|(label, _)| label.as_ref())
             .collect();
-        assert_eq!(labels, ["Allow", "Only let it look", "Deny", "Cancel"]);
+        assert_eq!(labels, ["Deny", "Only let it look", "Allow", "Cancel"]);
         assert_eq!(modal.options[modal.selected].0, "Deny");
         assert_eq!(super::super::COMPUTER_USE_CHOICES[modal.selected].0, None);
         // Cancel has no grant row, so it reads as Esc: the response is cancelled.

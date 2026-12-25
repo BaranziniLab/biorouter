@@ -249,10 +249,10 @@ These come from `manifest.rs`.
 
 - `capabilities.ui` is **on by default** (all sub-switches default on except `allow_html` and `allow_autorun`, which are off). `max_panels` default 12; `ask_timeout_s` default 300.
 - `allow_signals` lets the agent **listen** to declared `surface.signals`; it does **not** let a signal act. `allow_autorun` (default off, user-granted only — the agent can never self-grant) additionally lets a signal *start a turn*, and only when that signal opts in via `surface.signals[].autorun: true` and the server's autorun budgets hold (6/min, 60/session). Without it every signal is queue-only (context for the next turn).
-- `files.entries` name folders inside the app's workspace (`workspace/<name>`, created on connect). With entries, the files tools read anywhere in the workspace and write only into an entry whose `mode` is `"rw"` or that sets `out_dir`; a `"ro"` entry (the default mode) and every path outside the entries refuse writes, and the refusal names the writable entries. With no entries the whole workspace is writable. `max_file_bytes` caps one read or write (at most 5 MiB). `local_dir` is **not mounted**: a host folder needs a consent step that names it, which is not built, so the entry stays a folder inside the workspace and the capability report lists `files.local_dir` as withheld.
+- `files.entries` name folders inside the app's workspace (`workspace/<name>`, created on connect). Public conversations get [a workspace of their own](#private-and-public-models-in-one-application) once a private one has written files. With entries, the files tools read anywhere in the workspace and write only into an entry whose `mode` is `"rw"` or that sets `out_dir`; a `"ro"` entry (the default mode) and every path outside the entries refuse writes, and the refusal names the writable entries. With no entries the whole workspace is writable. `max_file_bytes` caps one read or write (at most 5 MiB). `local_dir` is **not mounted**: a host folder needs a consent step that names it, which is not built, so the entry stays a folder inside the workspace and the capability report lists `files.local_dir` as withheld.
 - `guardrails.needs_approval` lists full tool names (`developer__shell`, `files__files_write`). Each listed call is put to a person in every permission mode, Auto included, and in the app's worker profiles too (a profile's own list is added to the app's). The page receives an `approval` frame; see [HITL](#brcontext-brwidgets-top-level-turns-and-events). The person's own "never allow" for a tool still denies it, and their "always allow" does not lift the app's ask.
 - `DataSource.ids` scopes a `kind:"knowledge"` source to specific KB id(s). Empty `ids` grants **nothing** by itself — the only exception is a back-compat implicit single grant of the agent's configured `knowledge_base`. A KB id not enumerated here is denied even if it exists (see the [security model](#security-model)). `read_only` defaults `true`; setting it `false` grants write (`br.kb.ingest`).
-- `ModelRoute` (at `orchestration.routes`) has optional `provider` + `model`; an absent field inherits the session's current value. Routes resolve against the *user's* configured providers only (apps never carry keys) and are subject to the provider-class rule in the [security model](#security-model).
+- `ModelRoute` (at `orchestration.routes`) has optional `provider` + `model`; an absent field inherits the value of the conversation's own model. Routes resolve against the *user's* configured providers only (apps never carry keys) and are subject to the provider-class rule in the [security model](#security-model).
 - Skills scoping is advisory — the named skills are surfaced to the agent, but BioRouter's skill enable/disable is global, so true per-app skill isolation is a follow-up.
 - `agent.extensions` holds names only, never a command, path, address or credential, so a manifest reads the same on every machine. A name of one of Biorouter's own servers (`developer`, `autovisualiser`, `webdocuments`, `memory`, `knowledge`, `computercontroller`, `agent_drafter`) arms that server. Any other name is an extension the person installed: the daemon looks it up in that machine's own extension settings (`extensions:` in `config.yaml`, by the extension's name) and arms it with that machine's command and credentials. A recipient therefore installs the same extension under the same name, which is what the registry reference in `export.json` is for. An entry that is turned off is not armed (an app does not override the person's switch), nor is a `platform` or `frontend` entry, nor a name nothing on the machine has; the daemon log says which and why. Until issue #386 every such name was armed as one of Biorouter's own servers and failed with "Unknown builtin extension". The drafter's catalog offers the installed extension bundles under `extensions/` in the Biorouter folder, so an extension added to `config.yaml` by hand is declared in `requires` instead while strict validation is on.
 - `Capabilities.events` (agent→app lifecycle, advertised as `event:<name>`) is distinct from `surface.signals` (app→agent); the two channels never collide.
@@ -374,7 +374,7 @@ br.model.select(provider, model)     // live-switch the session model
 br.model.status(timeoutMs?)          // → { provider, model, ready, detail } (default 10 s)
 ```
 
-`status()` is how you show a "llamacpp is downloading 42%" affordance. Per-turn model routing goes through `br.call({ route: "deep" })` against a manifest `orchestration.routes` entry, subject to the provider-class rule.
+`status()` is how you show a "llamacpp is downloading 42%" affordance. Per-turn model routing goes through `br.call({ route: "deep" })` against a manifest `orchestration.routes` entry, subject to the provider-class rule. The route's model answers that one call. The conversation keeps its own model, which `status()` names also while the call runs. A public route in a [private conversation](#private-and-public-models-in-one-application) is not used, nor is a private route when the main agent's own model is public: the conversation's own model answers the call, a `model` frame says `ok: false`, and the page shows a notice. `select` is refused in the same two cases.
 
 ### `br.context`, `br.widgets`, top-level turns and events
 
@@ -434,7 +434,7 @@ br.agents();                                  // → declared profile names (fro
 Each facade method stamps `agent: name` on its outgoing `prompt`/`call` frame; the server runs that worker's own session and turn loop. The main agent can also delegate to a profile mid-turn with the `consult` tool.
 
 > **Partial — serialized, not parallel.** Cross-profile turns are serialized: only
-> one worker (or the main agent) runs at a time on the app socket. Parallel turns
+> one worker (or the main agent) runs at a time in a conversation, over all its windows. Parallel turns
 > across profiles are a stretch goal, not in this build. `consult` depth is 1 (a
 > consulted profile cannot itself consult), and workers get no `ui_*` control
 > unless the profile opts in. This is an actively-landing feature: treat the code
@@ -512,7 +512,7 @@ The app talks to `biorouterd` over one WebSocket at `GET /apps/<id>/agent`. The 
 | `tool` | `name`, `id`, `status` (`pending`/`completed`/`failed`) | Tool activity. |
 | `output` | `callId?`, `value`, `schema?` | Structured result for a `br.call({outputSchema})` (from `emit_result`). |
 | `done` | — | Turn finished. |
-| `error` | `message`, `code?` | Turn/session error; no `done` follows. `code: "usage_limit"` is a turn a usage limit stopped before its next model request, and `message` is the stop sentence the desktop shows. |
+| `error` | `message`, `code?` | Turn/session error; no `done` follows. Also the answer to a call that was not started, for example because another window was busy for two minutes. `code: "usage_limit"` is a turn a usage limit stopped before its next model request, and `message` is the stop sentence the desktop shows. |
 | `context` | `used`, `limit`, `ratio` | Reply to a `tokens` request. |
 | `history` | `messages:[{role,text}]` | Reply to a `history` request. `role` is `user`, `assistant`, or `notice` for a notice the daemon stored in the chat (a usage limit's stop sentence, for example). |
 | `model` | `ok`, `provider`, `model`, `route?`, `error?` | Reply to `modelselect` / route switch. |
@@ -521,7 +521,7 @@ The app talks to `biorouterd` over one WebSocket at `GET /apps/<id>/agent`. The 
 | `approval` | `requestId`, `tool`, `args`, `prompt` | HITL pause; answer with `approve`/`reject`. |
 | `kb_result` | `reqId`, `result` \| `error` | Reply to a `kb` op (capped ~1 MB). |
 | `kb_progress` | `reqId`, `stage`, `detail?`, `pct?` | `ingest` progress. |
-| `ui` | `v`, `cmd`, … | A UI command: `panel`/`render`/`patch`/`highlight`/`theme`/`layout`/`notify`/`state`/`suggest`/`ask`/`ask_close`; plus `app_call` (dispatched to an action handler). |
+| `ui` | `v`, `cmd`, … | A UI command: `panel`/`render`/`patch`/`highlight`/`theme`/`layout`/`notify`/`state`/`suggest`/`ask`/`ask_close`; plus `app_call` (dispatched to an action handler). A `notify` from the daemon can carry `button: "new_conversation"`, which the SDK draws as a button that starts a new conversation in this browser, and `waitsMs`, the longest time a call waits for another turn, which the SDK adds to the 180 s after which a silent run counts as stalled. |
 
 The SDK also surfaces v2 lifecycle events on `br.on(...)` when advertised: `usage`, `tool_call`, `handoff`, `compaction`, `trace` (these ride the `Capabilities.events` stream).
 
@@ -548,7 +548,7 @@ The SDK also surfaces v2 lifecycle events on `br.on(...)` when advertised: `usag
 
 ### Connect URL
 
-The SDK dials `ws[s]://<host>/apps/<appId>/agent` (or `config.endpoint`/`endpoints`), decorated with `?client_id=<id>[&token=<wsToken>]`. `client_id` is a stable per-app id in `localStorage["br.client.<appId>"]`; `token` is appended only when `config.wsToken` is set. The same token goes on `GET /apps/<id>/models` and `GET /apps/<id>/runstate` as `?token=`, which the daemon requires there too.
+The SDK dials `ws[s]://<host>/apps/<appId>/agent` (or `config.endpoint`/`endpoints`), decorated with `?client_id=<id>[&token=<wsToken>]`. `client_id` is a stable per-app id in `localStorage["br.client.<appId>"]`; `token` is appended only when `config.wsToken` is set. The first connection of a loaded page chooses the conversation. The token carries a value for that load, so a later connection of the same page goes on in the same conversation, whatever `client_id` it sends, and also with `durable_session: false`. The same token goes on `GET /apps/<id>/models` and `GET /apps/<id>/runstate` as `?token=`, which the daemon requires there too.
 
 The `ready` frame's fields are exactly those in the table above. The client latches `capabilities`, `sessionId`, `resumed`, and the `surface`, then (if `ui` is advertised) posts its `ui_surface` report.
 
@@ -585,7 +585,7 @@ The system prompt states that everything between `<app-data>` … `</app-data>` 
 `GET /apps/<id>/agent` is guarded by `check_ws_auth` with two gates:
 
 1. If an `Origin` header is present it must be the app page's own origin — the request's `Host` in scheme, host and port (`origin_matches_host`), the scheme being `https` only when a proxy in front sends `X-Forwarded-Proto: https`. A page on any other origin is refused, another loopback port included; that is the v2 design's exact-origin pinning. A non-browser client with no `Origin` passes this gate.
-2. `?token=` must equal the app's **per-app socket token** — 16 random bytes as 32 hex chars (`ws_token_for`), minted lazily into the served page, kept in memory **per daemon run** (never on disk).
+2. `?token=` must be the app's **per-app socket token** (16 random bytes as 32 hex chars, `ws_token_for`), a `-`, and the value of this load of the page (32 hex chars). Both are written into the served page and kept in memory **per daemon run**, never on disk. A value the daemon does not know is refused; reload the page.
 
 Before either gate, the daemon's own authentication must pass (W2-HRD-1). A browser tab cannot send the secret-key header, so an app's page, bundle, assets, model catalog, run state and socket accept instead that app's **access cookie**: `POST /apps/<id>/launch`, which needs the secret, answers a one-time link (`/apps/<id>/?t=<token>`, good once and for five minutes), and opening it sets an `HttpOnly`, `SameSite=Strict` cookie scoped to `/apps/<id>` and lands on the page.
 
@@ -649,6 +649,20 @@ State bindings are a non-executing sink: `data-br-bind` writes `textContent` onl
 
 An app "holds a sensitive data source" when it has an `omop`/`cdw` source **or** a writable (`read_only:false`) `knowledge` source. A sensitive app may **not** route to an `External` provider: a `br.call` route resolving to one is rejected, and such routes are warned about at session start (they stay in the manifest but re-reject at call time).
 
+### Private and public models in one application
+
+An application can have private and public models at once: the main agent's, one per worker profile and one per route. A private model is one on this computer or at the person's institution. One conversation of an application (its main agent, its profiles, its open pages and the shared state) has one level, because the page can pass what one agent said to another.
+
+- **One answer at a time.** The main agent, the routes and the profiles of a conversation answer one after the other, in every window. A call that has to wait shows a notice and is refused after two minutes. When several wait, any of them can be the next.
+- **A conversation turns private** when a private model answers in it or the page reads a private knowledge base, and it stays private. From then on public profiles and a public main agent no longer answer in it, and the page says why. The person can start a new conversation.
+- **So a public main agent and a private profile do not work together for long.** Once the profile has answered, the main agent stops. Give all agents of an application models of one level, or none, so that they use the person's.
+- **A profile without a model uses the main agent's**, also after the page has changed it with `br.model.select`. The exception is an application that [holds a sensitive data source](#provider-classes): it admits only private models to its profiles. A profile that names a public provider is left out there. Beside a public main agent a profile without a model answers on the person's private default model, and the main agent stops after it. The page says so when it opens.
+- **`consult`** reaches only profiles on the level of the turn that asks.
+- **`br.kb`** refuses the text of a private base while a public model is answering, and a save from a private conversation makes the base private.
+- **Files.** All conversations share `workspace/` until a private one, or a private chat that builds the application, writes a file there. From then on public conversations have their own copy in `.workspace-public/`, and neither sees what the other adds. That first private write waits until public calls that are running have ended, a long compute call too. In an application from Biorouter 1.96.0 or earlier the copy is empty when any private chat, not only one of the application, may have written its files.
+
+The full rule, and what it does not cover: [Privacy tiers, applications](../security/privacy-tiers.md#applications-one-conversation-is-one-place).
+
 ### Payload caps
 
 | Cap | Value | Applies to |
@@ -709,7 +723,7 @@ export.json                   # full mode, or a bundled daemon
 ```
 
 - **The entry page is the raw one.** The daemon that serves the installed copy adds the theme, the config island with that run's socket token, and the bundle tag. An export used to ship a page assembled at export time, with a config island that had no token; the SDK read that island first, so an exported agentic app could never reach its agent.
-- **Never exported:** the app's `workspace/` folder (its runtime data), any `.vault`, `.git` or `node_modules` folder at any depth, files named like credentials (every name the [secret guard](../security/secret-guard.md)'s floor refuses, such as `.env*`, `secrets.*`, `.pgpass`, `.git-credentials`, `.aws/credentials` and `.docker/config.json`, plus `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*` and the other SSH key names, `.netrc`, `.npmrc`, `.pypirc`, `credentials`, `credentials.*`, `*credentials*.json` and `service-account*.json`, in any case), and links. Each omission is listed in the export's report. The store refuses an app whose folder contains a link, so such an app is not exported at all until the link is removed.
+- **Never exported:** the app's `workspace/` and `.workspace-public/` folders (its runtime data), any `.vault`, `.git` or `node_modules` folder at any depth, files named like credentials (every name the [secret guard](../security/secret-guard.md)'s floor refuses, such as `.env*`, `secrets.*`, `.pgpass`, `.git-credentials`, `.aws/credentials` and `.docker/config.json`, plus `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*` and the other SSH key names, `.netrc`, `.npmrc`, `.pypirc`, `credentials`, `credentials.*`, `*credentials*.json` and `service-account*.json`, in any case), and links. Each omission is listed in the export's report. The store refuses an app whose folder contains a link, so such an app is not exported at all until the link is removed.
 - **No chat id.** `session_id` names a chat on the author's machine. On another machine it names nothing, or an unrelated chat.
 - **The launchers are executable** (`run.command`, `run.sh`, `biorouter-launch.sh`, and a bundled daemon), in the folder the tool writes, in each zip entry's unix mode, and after the desktop unpacks the zip.
 

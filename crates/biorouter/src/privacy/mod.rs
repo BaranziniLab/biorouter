@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod affiliation;
 pub mod alt_provider;
+pub(crate) mod application_files;
 pub mod capability;
 pub mod config_keys;
 // The (caller, target) state behind `visibility::requires_first_crossing_approval`.

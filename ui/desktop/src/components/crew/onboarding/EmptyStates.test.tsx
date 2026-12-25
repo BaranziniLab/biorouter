@@ -482,7 +482,9 @@ describe('connection states', () => {
         crewWith({ connection: offline, screen: 'offline' })
       );
       attempt(view, Date.now(), 'ssh_failed');
-      expect(screen.getByTestId('crew-offline-tried')).toHaveTextContent(emptyCopy.keepsTrying);
+      const kept = screen.getByTestId('crew-offline-tried');
+      expect(kept).toHaveTextContent(emptyCopy.keepsTryingAnyway);
+      expect(kept).not.toHaveTextContent('VPN');
 
       // A sign-in or host-key failure is final until a person acts: never "keeps trying".
       const base = view.crew();
@@ -494,7 +496,7 @@ describe('connection states', () => {
         });
         const line = screen.getByTestId('crew-offline-tried');
         expect(line).toHaveTextContent(/^Tried again at /);
-        expect(line).not.toHaveTextContent(emptyCopy.keepsTrying);
+        expect(line).not.toHaveTextContent(emptyCopy.keepsTryingAnyway);
         cleanup();
       }
     });

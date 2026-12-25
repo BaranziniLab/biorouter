@@ -94,6 +94,13 @@ export function openerOf(element: Element | null | undefined): HTMLElement | nul
   return null;
 }
 
+/**
+ * Marks an element that only holds keyboard focus while the control that had it is gone (the
+ * connecting card's title, Q4-09): focus there is unclaimed, so it still moves on to the channel
+ * once it opens.
+ */
+export const FOCUS_HOLD = 'data-crew-focus-hold';
+
 /** Whether `element` can take focus now: still in the document, not disabled, hidden or inert. */
 export function canFocus(element: Element | null | undefined): element is HTMLElement {
   return (

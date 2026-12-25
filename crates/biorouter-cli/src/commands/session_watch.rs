@@ -2895,8 +2895,8 @@ fn spawn_delivery_worker(
                 // moment.
                 Ok(Delivered::NewTurn) => {}
                 Ok(Delivered::Nothing) => print_own_line(&format!(
-                    "[not sent] the session's turn state changed three times while this \
-                     message was in flight, so it was not sent. Send it again:\n  {text}"
+                    "[not sent] the running turn did not take this message, and a new turn \
+                     cannot start beside it. Send it again when that turn is done:\n  {text}"
                 )),
                 Err(err) => print_own_line(&format!("[not sent] {err}\n  {text}")),
             }
