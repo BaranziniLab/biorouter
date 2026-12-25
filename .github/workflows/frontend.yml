@@ -96,7 +96,7 @@ jobs:
         run: npm ci
 
       - name: Packaged dependency isolation regressions
-        run: node --test scripts/verify-packaged-dependencies.test.cjs scripts/npm-command.test.cjs scripts/prepare-native-dependencies.test.cjs scripts/vite-optional-ws.test.mjs scripts/fetch-esbuild.test.cjs scripts/crew-broker-resources.test.cjs
+        run: node --test scripts/verify-packaged-dependencies.test.cjs scripts/npm-command.test.cjs scripts/prepare-native-dependencies.test.cjs scripts/vite-optional-ws.test.mjs scripts/fetch-esbuild.test.cjs scripts/fetch-llama-server.test.cjs scripts/crew-broker-resources.test.cjs
 
       # Three vendored figure libraries are derived from published files (Vega-Lite lowered to
       # es2020 for the figure worker's engine; the interpreter and the tooltip as plain scripts).
