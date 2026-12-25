@@ -104,9 +104,42 @@ fn script(mark: &str) -> Arc<Script> {
 
 /// The models that were sent a request with `text` in it, one entry for each request.
 fn models_sent(text: &str) -> Vec<String> {
+    models_of(text, |_| true)
+}
+
+/// The same, for the requests that `are` accepts.
+fn models_of(text: &str, are: fn(&str) -> bool) -> Vec<String> {
     let sent = SENT.lock().unwrap();
-    let with_text = sent.iter().filter(|(_, body)| body.contains(text));
+    let with_text = sent
+        .iter()
+        .filter(|(_, body)| body.contains(text) && are(body));
     with_text.map(|(model, _)| model.clone()).collect()
+}
+
+/// A request of a turn. What the daemon asks on its own offers no tools.
+fn of_a_turn(body: &str) -> bool {
+    body.contains("\"tools\":[{")
+}
+
+/// The request that names a chat. It holds the first words of the person and leaves on its own,
+/// some time after the turn has ended.
+fn of_a_name(body: &str) -> bool {
+    !of_a_turn(body) && body.contains("provide a concise description of this session")
+}
+
+/// Wait until `count` requests for a name held `text`, and say which models got them. Only then
+/// does it mean something that a model was not sent the text.
+async fn models_that_name(text: &str, count: usize) -> Vec<String> {
+    in_time("the chat is named", async {
+        loop {
+            let models = models_of(text, of_a_name);
+            if models.len() >= count {
+                return models;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
 }
 
 fn no_public_model_was_sent(text: &str) {
@@ -526,7 +559,9 @@ fn a_route_does_not_change_the_model_of_the_conversation() {
         model.goes_on();
         let frames = page.turn().await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
-        assert_eq!(models_sent("first-of-two"), [CLOUD]);
+        assert_eq!(models_of("first-of-two", of_a_turn), [CLOUD]);
+        // What comes after the turn is the conversation's own again.
+        assert_eq!(models_that_name("first-of-two", 1).await, [HOME]);
 
         // The second one is still running when its page goes away.
         model.held(says("never read"));
@@ -541,6 +576,7 @@ fn a_route_does_not_change_the_model_of_the_conversation() {
             models_sent("bed four, after a route").first().unwrap(),
             HOME
         );
+        models_that_name("bed four, after a route", 1).await;
         no_public_model_was_sent("bed four, after a route");
         assert_eq!(app.row(&main).await.0, HOME);
     });
@@ -594,6 +630,7 @@ fn a_refused_model_leaves_the_conversation_its_own() {
         assert_eq!(page.main(), main);
         assert_eq!(app.row(&main).await.0, HOME);
         page.says("bed five again").await;
+        models_that_name("bed five again", 1).await;
         let models = models_sent("bed five again");
         assert!(models.iter().all(|model| model == HOME), "{models:?}");
 
@@ -652,6 +689,7 @@ fn a_profile_without_a_model_does_not_keep_the_one_of_a_route() {
         let frames = page.turn().await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
         page.asks("critic", "bed six, for the critic").await;
+        models_that_name("bed six, for the critic", 1).await;
         let models = models_sent("bed six, for the critic");
         assert_eq!(models.first().map(String::as_str), Some(HOME), "{models:?}");
         no_public_model_was_sent("bed six, for the critic");
@@ -917,6 +955,7 @@ fn a_private_conversation_stays_on_private_models() {
             .until("the choice", |frame| frame["type"] == "model")
             .await;
         assert_eq!(frames.last().unwrap()["ok"], false, "{frames:?}");
+        models_that_name("bed-seven-again", 1).await;
         no_public_model_was_sent("bed seven");
         no_public_model_was_sent("bed-seven-again");
     });
@@ -957,6 +996,7 @@ fn a_private_base_on_the_page_makes_the_conversation_private() {
         let frames = page.turn().await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
         assert_eq!(models_sent(NOTE).first().unwrap(), HOME);
+        models_that_name(NOTE, 1).await;
         no_public_model_was_sent(NOTE);
     });
 }
@@ -1266,6 +1306,7 @@ fn words_are_not_added_to_an_answer_in_the_page() {
             let (status, body) = app.is_told(chat, "and what now").await;
             assert_eq!(status, 200, "{body}");
         }
+        models_that_name("and what now", 2).await;
         assert_eq!(models_sent(WORDS).len(), 0, "the words were stored");
         no_public_model_was_sent("and what now");
     });
@@ -1399,9 +1440,10 @@ fn a_question_that_waits_for_a_profile_is_judged_when_it_starts() {
         // The profile follows the main agent, which has a private model now.
         let mut page = page;
         page.asks("critic", "for the critic, once more").await;
-        let models = models_sent("for the critic, once more");
-        assert_eq!(models.first().map(String::as_str), Some(HOME), "{models:?}");
-        no_public_model_was_sent("bed thirty");
+        models_that_name("for the critic, once more", 1).await;
+        no_public_model_was_sent("for the critic, once more");
+        models_that_name("bed thirty, to the main agent", 1).await;
+        no_public_model_was_sent("bed thirty, to the main agent");
     });
 }
 
@@ -1459,6 +1501,7 @@ fn a_form_brings_no_private_text_to_a_public_answer() {
             .sends(json!({"type": "ui_reply", "requestId": request, "payload": {"who": NOTE}}))
             .await;
         first.turn().await;
+        models_that_name(NOTE, 1).await;
         no_public_model_was_sent(NOTE);
         let read = second.reads_the_note().await;
         assert_eq!(read["result"]["body"], NOTE, "{read}");
@@ -1533,7 +1576,7 @@ fn a_stop_reaches_the_profile_that_is_consulted() {
         let sent = SENT.lock().unwrap().clone();
         let mut answers = 0;
         for (_, body) in sent {
-            if body.contains("and the chairs, loader") && body.contains("\"tools\":[{") {
+            if body.contains("and the chairs, loader") && of_a_turn(&body) {
                 answers += 1;
                 assert!(!body.contains("Biorouter stopped"), "{body}");
             }
@@ -1972,12 +2015,13 @@ fn a_model_chosen_during_an_answer_is_for_the_next_one() {
         model.goes_on();
         let frames = page.turn().await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
-        let models = models_sent("the first question");
+        let models = models_of("the first question", of_a_turn);
         assert!(models.len() >= 2, "{models:?}");
         assert!(models.iter().all(|model| model == CLOUD), "{models:?}");
+        assert_eq!(models_that_name("the first question", 1).await, [HOME]);
 
         page.says("bed eleven").await;
-        assert!(!models_sent("bed eleven").is_empty());
+        models_that_name("bed eleven", 1).await;
         no_public_model_was_sent("bed eleven");
         assert_eq!(app.row(&main).await, (HOME.to_string(), true));
     });
@@ -2547,6 +2591,7 @@ fn a_page_does_not_choose_a_private_model() {
         assert_eq!(app.row(&main).await, (CLOUD.to_string(), false));
         app.is_given(&main, HOME).await.unwrap();
         page.says("bed seventeen").await;
+        models_that_name("bed seventeen", 1).await;
         no_public_model_was_sent("bed seventeen");
     });
 }
