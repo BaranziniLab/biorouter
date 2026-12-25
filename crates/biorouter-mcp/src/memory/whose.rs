@@ -108,9 +108,11 @@ pub(super) fn is_reserved(word: &str) -> bool {
     word == PRIVATE_ORIGIN_TAG || word == PUBLIC_ORIGIN_TAG || word.starts_with(INSTITUTION_TAG)
 }
 
-/// Whether the text has one of Biorouter's own words anywhere.
-pub(super) fn has_reserved_words(text: &str) -> bool {
-    has_marks(text) || shown(text).contains(PUBLIC_ORIGIN_TAG)
+/// Those of Biorouter's own words that the text has anywhere.
+pub(super) fn reserved_words_in(text: &str) -> Vec<&'static str> {
+    let text = shown(text);
+    let all = [PRIVATE_ORIGIN_TAG, PUBLIC_ORIGIN_TAG, INSTITUTION_TAG];
+    all.into_iter().filter(|word| text.contains(word)).collect()
 }
 
 /// Whether some of the text is private by the marks in it.

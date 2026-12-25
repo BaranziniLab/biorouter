@@ -36,7 +36,7 @@ mod generated_file_tests;
 /// The words in a category file that say whether a saved memory is private.
 mod whose;
 
-use whose::{has_reserved_words, is_blank, split_origin};
+use whose::{is_blank, reserved_words_in, split_origin};
 
 /// Parameters for the remember_memory tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -1298,7 +1298,7 @@ impl MemoryServer {
     ///
     /// The text goes through [`category_file`], as every read and rewrite does: lines that show
     /// nothing are stored as one blank line, and not at either end. Text that has nothing else, or
-    /// one of the words that mark a memory, is refused.
+    /// one of the words that mark a memory, is refused. The refusal names the words.
     pub fn remember(
         &self,
         origin: CallerCapability,
@@ -1312,11 +1312,12 @@ impl MemoryServer {
         if is_blank(data) {
             return refused("Data must not be empty when remembering a memory");
         }
-        if has_reserved_words(data) {
-            return refused(
-                "This text has one of the words that Biorouter marks a memory with. Leave that \
-                 word out.",
-            );
+        let reserved = reserved_words_in(data).join(" and ");
+        if !reserved.is_empty() {
+            return refused(&format!(
+                "This text has {reserved} in it, so nothing was saved. Biorouter marks memories \
+                 that way. Take that out of the text and save it again."
+            ));
         }
 
         // Held until this function returns: an append is one record, and a
@@ -2530,21 +2531,10 @@ mod tests {
     async fn a_text_that_cannot_be_kept_right_is_refused_and_the_file_stays_as_it_is() {
         let temp = tempdir().unwrap();
         let server = server_at(temp.path());
-        for text in [
-            "".to_string(),
-            " \r\n\u{feff}\n".to_string(),
-            format!("one\n\n# {PRIVATE_ORIGIN_TAG}\ntwo"),
-            "one Biorouter:Public-Origin".to_string(),
-            "one\n\n# biorouter:institution=ucsf\ntwo".to_string(),
-        ] {
-            let refused =
-                remember_memory_as(&server, false, remember_params("notes", &text, false));
+        for text in ["", " \r\n\u{feff}\n"] {
+            let refused = remember_memory_as(&server, false, remember_params("notes", text, false));
             let refused = refused.await.unwrap_err();
-            assert_eq!(
-                refused.code,
-                ErrorCode::INVALID_PARAMS,
-                "{text:?}: {refused:?}"
-            );
+            assert_eq!(refused.code, ErrorCode::INVALID_PARAMS, "{refused:?}");
         }
         assert!(server.category_names(false).is_empty());
 
@@ -2555,6 +2545,98 @@ mod tests {
         let refused = refused.await.unwrap_err();
         assert!(refused.message.contains("UTF-8"), "{refused:?}");
         assert_eq!(fs::read(&path).unwrap(), b"caf\xe9\n\n");
+    }
+
+    /// The person who wrote the text has to find the word to take it out. Without the words that
+    /// the refusal names, the text is saved.
+    #[tokio::test]
+    async fn a_refusal_names_each_word_of_biorouters_that_the_text_has() {
+        let words = [
+            PRIVATE_ORIGIN_TAG,
+            "biorouter:public-origin",
+            "biorouter:institution=",
+        ];
+        for (text, named) in [
+            (format!("one\n\n# {PRIVATE_ORIGIN_TAG}\ntwo"), vec![0]),
+            ("one Biorouter:Public-Origin".to_string(), vec![1]),
+            ("one biorouter:institution=ucsf".to_string(), vec![2]),
+            (
+                format!("biorouter:institution=ucsf {PRIVATE_ORIGIN_TAG}, one"),
+                vec![0, 2],
+            ),
+        ] {
+            let temp = tempdir().unwrap();
+            let server = server_at(temp.path());
+            let save = |text: &str| {
+                remember_memory_as(&server, false, remember_params("notes", text, false))
+            };
+            let refused = save(&text).await.unwrap_err();
+            assert_eq!(refused.code, ErrorCode::INVALID_PARAMS, "{refused:?}");
+            assert!(server.category_names(false).is_empty(), "{text:?}");
+
+            let mut without = text.to_lowercase();
+            for (index, word) in words.into_iter().enumerate() {
+                let is_named = refused.message.contains(word);
+                assert_eq!(is_named, named.contains(&index), "{text:?}: {refused:?}");
+                if is_named {
+                    without = without.replace(word, "");
+                }
+            }
+            save(&without).await.unwrap();
+        }
+    }
+
+    /// What the memory guide says to do with a public note that counts as private: a public chat
+    /// saves its text, and then the old one goes. Public chats have the text from the save on,
+    /// also when other notes have the same text, and the list tells the old one from the new.
+    #[tokio::test]
+    async fn a_note_is_public_again_when_it_is_saved_before_the_old_one_is_deleted() {
+        let scope = MemoryScope::Local;
+        let note = "otter: a public chat saved this";
+        for older in [
+            format!("# {PRIVATE_ORIGIN_TAG}\nheron\n\n# style\n{note}\n\n"),
+            format!("# {PRIVATE_ORIGIN_TAG}\nheron\n\n{note}\n\n{note}\n\n"),
+            format!("# {PRIVATE_ORIGIN_TAG}\n{note}\n\n{note}\n\nheron\n\n"),
+        ] {
+            for is_removed_by_text in [false, true] {
+                let temp = tempdir().unwrap();
+                let server = server_at(temp.path());
+                fs::create_dir_all(&server.local_memory_dir).unwrap();
+                fs::write(server.local_memory_dir.join("notes.txt"), &older).unwrap();
+                let read = |asks| server.retrieve("notes", false, asks).unwrap().memories;
+                assert!(read(CallerCapability::Public).is_empty(), "{older:?}");
+
+                remember_memory_as(&server, false, remember_params("notes", note, false))
+                    .await
+                    .unwrap();
+                loop {
+                    let public = HashMap::from([("untagged".to_string(), vec![note.to_string()])]);
+                    assert_eq!(read(CallerCapability::Public), public, "{older:?}");
+                    let rows = server.list_entries("notes", scope).unwrap();
+                    let (new, others) = rows.split_last().unwrap();
+                    assert_eq!((new.content.as_str(), new.tags.len()), (note, 0));
+                    let Some(old) = others.iter().find(|row| row.content == note) else {
+                        break;
+                    };
+                    assert_eq!(old.tags[0], PRIVATE_ORIGIN_TAG, "{older:?}");
+                    if is_removed_by_text {
+                        server
+                            .remove_specific_memory_internal("notes", note, false)
+                            .unwrap();
+                    } else {
+                        let revision = server.category_revision("notes", scope).unwrap();
+                        let gone =
+                            server.delete_entry("notes", scope, old.index, &old.digest, &revision);
+                        assert!(
+                            matches!(gone, Ok(EntryDeletion::Deleted { .. })),
+                            "{gone:?}"
+                        );
+                    }
+                }
+                let private = format!("{:?}", read(CallerCapability::Private));
+                assert!(private.contains("heron"), "{older:?}: {private}");
+            }
+        }
     }
 
     /// The mark is the server's, not the model's. A model that passes the

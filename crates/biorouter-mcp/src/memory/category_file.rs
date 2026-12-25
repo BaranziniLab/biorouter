@@ -32,8 +32,8 @@ use std::path::Path;
 
 use super::inventory::{digest_of, MemoryEntry};
 use super::whose::{
-    begins_with_marks, from_what_shows, has_marks, has_reserved_words, is_blank, is_indented,
-    is_reserved, lines_of, Whose, PUBLIC_ORIGIN_TAG,
+    begins_with_marks, from_what_shows, has_marks, is_blank, is_indented, is_reserved, lines_of,
+    reserved_words_in, Whose, PUBLIC_ORIGIN_TAG,
 };
 use super::CallerCapability;
 
@@ -87,7 +87,7 @@ pub(super) fn entries_of(origin: CallerCapability, tags: &[&str], data: &str) ->
     // The marks are Biorouter's to set. By word, as a reader takes the line apart.
     let words = tags.iter().flat_map(|tag| tag.split_whitespace());
     let mut own: Vec<String> = words
-        .filter(|word| !has_reserved_words(word))
+        .filter(|word| reserved_words_in(word).is_empty())
         .map(String::from)
         .collect();
     let whose = Whose::from(origin);
