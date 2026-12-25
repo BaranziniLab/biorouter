@@ -2083,6 +2083,7 @@ fn an_open_page_says_that_its_chat_was_deleted() {
                     .await;
                 let frames = page.asks(profile, "deleted: go on").await;
                 is_told_why(refusal(&frames), &format!("\"{profile}\""));
+                page.is_notified().await;
                 app.model("main").then(Step::Call(
                     "appcontrol__consult",
                     json!({"agent": profile, "prompt": "and for the main agent"}),
