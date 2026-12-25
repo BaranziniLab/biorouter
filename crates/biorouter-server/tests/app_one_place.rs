@@ -2138,10 +2138,13 @@ fn an_id_that_is_given_out_again_brings_nothing_along() {
             states.any(|f| f.to_string().contains(text))
         };
         assert!(shows("bed sixteen is dry"), "{frames:?}");
-        assert!(!shows("bed fifteen"), "{frames:?}");
+        // The page held what was drawn last, and the main chat what its agent drew.
         let sent = SENT.lock().unwrap().clone();
-        let knows = |body: &str| body.contains("draw the next one") && body.contains("bed fifteen");
-        assert!(!sent.iter().any(|(_, body)| knows(body)));
+        for old in ["bed fifteen", "bed eighteen"] {
+            assert!(!shows(old), "{frames:?}");
+            let knows = |body: &str| body.contains("draw the next one") && body.contains(old);
+            assert!(!sent.iter().any(|(_, body)| knows(body)), "{old}");
+        }
 
         app.model("critic").then(paints("bed nineteen is dry"));
         let frames = page.asks("critic", "and yours").await;

@@ -7006,6 +7006,9 @@ async fn wait_for_the_place(
             // lock of the main chat then, which is where a stop from elsewhere finds it. The turn
             // gets the same token, so without this it would wait first and then end as it starts.
             // A stop that comes during the wait finds no turn. The page's own is read below.
+            //
+            // No test covers that stop. One of the page is covered by the arm below too, so a test
+            // sees the two arms missing only together.
             () = cancel.cancelled() => return Waited::Stopped,
             Some(cmd) = ui_rx.recv() => {
                 if !send_json(page.tx, cmd).await {
@@ -7242,6 +7245,9 @@ async fn handle_agent_socket_inner(
     let mut client_id = client_id;
     let opened = match (seat.as_ref(), durable, client_id.as_ref()) {
         (Some(taken), _, _) => {
+            // The profiles of the page are looked up by it. No test tells this line from a page
+            // that sends another client id later: `Place::can_take` keeps the chats of another
+            // conversation out of this one.
             client_id = taken.client_id.clone();
             match state
                 .session_manager()
