@@ -72,7 +72,8 @@ use biorouter::permission::{Permission, PermissionConfirmation};
 // comment.
 use biorouter::session::SessionType;
 use biorouter_mcp::agent_drafter::control::{
-    ConnToken, ConsultRequest, StateWriteError, UiBridge, APP_PAYLOAD_MAX, CATALOG_VERSION,
+    ConnToken, ConsultRequest, PageWindow, StateWriteError, UiBridge, APP_PAYLOAD_MAX,
+    CATALOG_VERSION,
 };
 use biorouter_mcp::agent_drafter::folders::{self, ByLevel};
 use biorouter_mcp::agent_drafter::manifest::{PiiMode, SignalDecl, UiCapability};
@@ -4088,94 +4089,102 @@ async fn configure_worker_provider(
     cfg: &AgentConfig,
     main_provider: Option<&app_provider_bind::AppProvider>,
 ) -> Result<bool, biorouter::privacy::refusal::PrivacyRefusal> {
-    // The APP's sources as well as the profile's own. `cfg` here is the profile,
-    // and a profile need not re-declare what the app holds — reading only `cfg`
-    // would exempt every worker under a sensitive app from the check the app
-    // itself is subject to. `validate_profiles` asks the app, so this asks the
-    // app too, plus the profile in case it narrows to something sensitive the
-    // app's own block does not name.
-    let admits = |p: &app_provider_bind::AppProvider| profile_admits(manifest, cfg, p);
-
-    // DR-21's refusal, logged once and handed up. Repeated at three rungs, so it
-    // is a closure rather than three copies that could drift apart.
-    let refused = |refusal: biorouter::privacy::refusal::PrivacyRefusal| {
-        warn!(
-            event = "app_session_tier_fixed",
-            app = %manifest.id,
-            profile = %profile_name,
-            session = %session_id,
-            "{refusal}"
-        );
-        refusal
-    };
-
-    if let Some(p) = pinned_model(cfg).await {
-        if !admits(&p) {
-            warn!(app = %manifest.id, profile = %profile_name, provider = %p.name(),
-                  "profile pins a public provider for an app with a sensitive data source; not bound");
-        } else {
-            match app_provider_bind::bind_app_provider(agent, session_id, p).await {
-                Ok(()) => return Ok(false),
-                Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                    return Err(refused(refusal))
-                }
-                Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {}", e.for_log())
-                }
-            }
+    for from in ModelFrom::IN_ORDER {
+        let Some(model) = from.model(cfg, main_provider).await else {
+            continue;
+        };
+        if !profile_admits(manifest, cfg, &model) {
+            warn!(app = %manifest.id, profile = %profile_name, provider = %model.name(), ?from,
+                  "a public provider for an app with a sensitive data source; not bound");
+            continue;
         }
-    }
-
-    // R5: inherit the app's own model before reaching for a global default.
-    if let Some(main) = main_provider {
-        if admits(main) {
-            match app_provider_bind::bind_app_provider(agent, session_id, main.clone()).await {
-                Ok(()) => return Ok(true),
-                Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                    return Err(refused(refusal))
-                }
-                Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker could not inherit the app's provider: {}", e.for_log())
-                }
+        match app_provider_bind::bind_app_provider(agent, session_id, model).await {
+            Ok(()) => return Ok(from == ModelFrom::MainAgent),
+            Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
+                // DR-21's refusal, logged once and handed up.
+                warn!(
+                    event = "app_session_tier_fixed",
+                    app = %manifest.id,
+                    profile = %profile_name,
+                    session = %session_id,
+                    "{refusal}"
+                );
+                return Err(refusal);
             }
-        } else {
-            warn!(app = %manifest.id, profile = %profile_name, provider = %main.name(),
-                  "the app's own provider is public and this app holds a sensitive data source; not inherited");
-        }
-    }
-
-    let global = biorouter::config::Config::global();
-    let (Ok(provider), Ok(model)) = (
-        global.get_biorouter_provider(),
-        global.get_biorouter_model(),
-    ) else {
-        return Ok(false);
-    };
-    if let Ok(mc) = ModelConfig::new(&model) {
-        if let Ok(p) = app_provider_bind::app_provider(&provider, mc).await {
-            if !admits(&p) {
-                warn!(app = %manifest.id, profile = %profile_name, provider = %provider,
-                      "the global default is a public provider and this app holds a sensitive data source; \
-                       this worker has no provider");
-                return Ok(false);
-            }
-            match app_provider_bind::bind_app_provider(agent, session_id, p).await {
-                Ok(()) => {}
-                Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                    return Err(refused(refusal))
-                }
-                Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker fallback update_provider failed: {}", e.for_log())
-                }
+            Err(e) => {
+                warn!(app = %manifest.id, profile = %profile_name, ?from,
+                      "worker update_provider failed: {}", e.for_log())
             }
         }
     }
     Ok(false)
 }
 
+/// Where the model of a profile comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelFrom {
+    /// The profile's own pin.
+    Itself,
+    /// The main agent's own model (R5).
+    MainAgent,
+    /// The person's default.
+    Default,
+}
+
+impl ModelFrom {
+    /// The first one the application admits is the profile's.
+    const IN_ORDER: [Self; 3] = [Self::Itself, Self::MainAgent, Self::Default];
+
+    /// The model from there, when there is one and it can be built.
+    async fn model(
+        self,
+        cfg: &AgentConfig,
+        main: Option<&app_provider_bind::AppProvider>,
+    ) -> Option<app_provider_bind::AppProvider> {
+        let (provider, model) = match self {
+            Self::Itself => {
+                let named = cfg.model.as_ref()?;
+                (named.provider.clone()?, named.model.clone()?)
+            }
+            Self::MainAgent => return main.cloned(),
+            Self::Default => {
+                let global = biorouter::config::Config::global();
+                (
+                    global.get_biorouter_provider().ok()?,
+                    global.get_biorouter_model().ok()?,
+                )
+            }
+        };
+        let config = ModelConfig::new(&model).ok()?;
+        app_provider_bind::app_provider(&provider, config)
+            .await
+            .ok()
+    }
+}
+
+/// Whether a profile will answer on a private model beside the main agent on `main`.
+async fn answers_privately(
+    manifest: &Manifest,
+    cfg: &AgentConfig,
+    main: &app_provider_bind::AppProvider,
+) -> bool {
+    for from in ModelFrom::IN_ORDER {
+        match from.model(cfg, Some(main)).await {
+            Some(model) if profile_admits(manifest, cfg, &model) => {
+                return model.tier().is_private()
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether a profile may answer on this model. An app with a sensitive data source admits only a
 /// private one, and the tier is read off the CONSTRUCTED instance, so an endpoint-demoted provider
 /// is caught here as well as at the name.
+///
+/// The APP's sources count as well as the profile's own, which need not repeat them, as in
+/// `validate_profiles`.
 fn profile_admits(
     manifest: &Manifest,
     cfg: &AgentConfig,
@@ -4187,15 +4196,6 @@ fn profile_admits(
         .is_some_and(app_has_sensitive_source)
         || app_has_sensitive_source(cfg);
     !sensitive || model.tier().is_private()
-}
-
-/// The model a profile names for itself, when it can be built.
-async fn pinned_model(cfg: &AgentConfig) -> Option<app_provider_bind::AppProvider> {
-    let named = cfg.model.as_ref()?;
-    let config = ModelConfig::new(named.model.as_ref()?).ok()?;
-    app_provider_bind::app_provider(named.provider.as_ref()?, config)
-        .await
-        .ok()
 }
 
 /// The model the next answer of a profile runs on: its own, or for a profile without one
@@ -5784,18 +5784,17 @@ async fn caller_of(agent: &biorouter::agents::Agent) -> KbCaller {
 use biorouter_mcp::knowledge::caller::KbCaller;
 
 /// Emit a `kb_result` error frame (never kills the socket).
-fn emit_kb_error(ui_bridge: &UiBridge, req_id: &str, msg: &str) {
-    ui_bridge.emit_frame(json!({ "type":"kb_result", "reqId": req_id, "error": msg }));
+fn emit_kb_error(window: &PageWindow, req_id: &str, msg: &str) {
+    window.answer(json!({ "type":"kb_result", "reqId": req_id, "error": msg }));
 }
 
 /// Handle a `kb` client frame (design §3.4). Capability-checked first; reads run
-/// inline (fast) and reply via `emit_frame`; `ingest` (slow, needs `write:true`)
-/// is spawned and streams `kb_progress` then a final `kb_result` through the
-/// bridge. Every reply flows through the bridge so the socket loop forwards it in
-/// order (between-turns AND mid-turn) with no extra plumbing. Errors never kill
-/// the socket.
+/// inline (fast); `ingest` (slow, needs `write:true`) is spawned and streams
+/// `kb_progress` then a final `kb_result`. Every reply goes to the channel of the
+/// window that asked, so its socket loop forwards it in order (between-turns AND
+/// mid-turn) with no extra plumbing. Errors never kill the socket.
 async fn handle_kb_frame(
-    ui_bridge: &UiBridge,
+    window: &PageWindow,
     knowledge: &Arc<KnowledgeService>,
     cfg: Option<&AgentConfig>,
     // Issue #56 (CP3) and DR-26 / Task 50. Who reads and writes, and the place whose
@@ -5806,14 +5805,14 @@ async fn handle_kb_frame(
     req_id: &str,
 ) {
     let Some(cfg) = cfg else {
-        emit_kb_error(ui_bridge, req_id, "this app has no agent configuration");
+        emit_kb_error(window, req_id, "this app has no agent configuration");
         return;
     };
     let requested = params.get("kb_id").and_then(|v| v.as_str());
     let kb_id = match resolve_kb_grant(cfg, requested) {
         Ok(id) => id,
         Err(reason) => {
-            emit_kb_error(ui_bridge, req_id, &reason);
+            emit_kb_error(window, req_id, &reason);
             return;
         }
     };
@@ -5824,7 +5823,7 @@ async fn handle_kb_frame(
     // `discover_kbs` — and says nothing about which CALLER; `br.kb` never touches
     // `KnowledgeServer`, so CP1 is blind to this whole surface.
     if let Err(e) = door.reaches(knowledge.root(), &kb_id) {
-        emit_kb_error(ui_bridge, req_id, &e.to_string());
+        emit_kb_error(window, req_id, &e.to_string());
         return;
     }
     match op {
@@ -5832,17 +5831,15 @@ async fn handle_kb_frame(
             match door.read(knowledge, &kb_id, op, params).await {
                 Ok(result) => {
                     let result = cap_kb_result(result);
-                    ui_bridge.emit_frame(
-                        json!({ "type":"kb_result", "reqId": req_id, "result": result }),
-                    );
+                    window.answer(json!({ "type":"kb_result", "reqId": req_id, "result": result }));
                 }
-                Err(e) => emit_kb_error(ui_bridge, req_id, &e),
+                Err(e) => emit_kb_error(window, req_id, &e),
             }
         }
         "ingest" => {
             if !kb_write_granted(cfg, &kb_id) {
                 emit_kb_error(
-                    ui_bridge,
+                    window,
                     req_id,
                     &format!(
                         "ingest requires write access; grant it by setting read_only=false on the \
@@ -5853,7 +5850,7 @@ async fn handle_kb_frame(
                 return;
             }
             if let Err(error) = knowledge.require_current_profile(&kb_id) {
-                emit_kb_error(ui_bridge, req_id, &error.to_string());
+                emit_kb_error(window, req_id, &error.to_string());
                 return;
             }
             // Issue #56. `resolve_kb_grant` above reads the app manifest, which
@@ -5876,29 +5873,29 @@ async fn handle_kb_frame(
             // between the two left a *public* base carrying an owner here and a
             // claimed base at public tier everywhere else.
             if let Err(e) = door.records_the_writer(knowledge, &kb_id).await {
-                emit_kb_error(ui_bridge, req_id, &e.to_string());
+                emit_kb_error(window, req_id, &e.to_string());
                 return;
             }
             let input = match kb_ingest_input(params) {
                 Ok(i) => i,
                 Err(e) => {
-                    emit_kb_error(ui_bridge, req_id, &e);
+                    emit_kb_error(window, req_id, &e);
                     return;
                 }
             };
             // Slow: spawn so it never blocks the socket loop. Progress + result
-            // flow back through the bridge, which the loop forwards in order.
-            let bridge = ui_bridge.clone();
+            // flow back to the window, whose loop forwards them in order.
+            let window = window.clone();
             let svc = knowledge.clone();
             let req = req_id.to_string();
             let kb = kb_id.clone();
             tokio::spawn(async move {
-                bridge.emit_frame(json!({ "type":"kb_progress", "reqId": req, "stage":"queued" }));
+                window.answer(json!({ "type":"kb_progress", "reqId": req, "stage":"queued" }));
                 let lock_cancel = CancellationToken::new();
                 let _write_guard = match svc.lock_kb_cancellable(&kb, Some(&lock_cancel)).await {
                     Ok(guard) => guard,
                     Err(error) => {
-                        bridge.emit_frame(json!({
+                        window.answer(json!({
                             "type":"kb_result",
                             "reqId": req,
                             "error": error.to_string(),
@@ -5906,24 +5903,22 @@ async fn handle_kb_frame(
                         return;
                     }
                 };
-                bridge
-                    .emit_frame(json!({ "type":"kb_progress", "reqId": req, "stage":"digesting" }));
+                window.answer(json!({ "type":"kb_progress", "reqId": req, "stage":"digesting" }));
                 match svc.add_raw_source(&kb, input, None).await {
                     Ok(w) => {
                         let result = json!({ "source_id": w.source_id, "path": w.source_md_path });
-                        bridge.emit_frame(
-                            json!({ "type":"kb_result", "reqId": req, "result": result }),
-                        );
+                        window
+                            .answer(json!({ "type":"kb_result", "reqId": req, "result": result }));
                     }
                     Err(e) => {
-                        bridge.emit_frame(
+                        window.answer(
                             json!({ "type":"kb_result", "reqId": req, "error": e.to_string() }),
                         );
                     }
                 }
             });
         }
-        other => emit_kb_error(ui_bridge, req_id, &format!("unknown kb op \"{other}\"")),
+        other => emit_kb_error(window, req_id, &format!("unknown kb op \"{other}\"")),
     }
 }
 
@@ -6810,6 +6805,8 @@ struct Inbound<'a> {
     place: &'a place::Place,
     session_id: &'a str,
     bridge: &'a UiBridge,
+    /// The window that asks, which gets the answer whichever was opened last.
+    window: &'a PageWindow,
     tx: &'a mut WsSink,
     signals: &'a mut SignalQueue,
     errors: &'a mut UiErrorQueue,
@@ -6862,8 +6859,8 @@ impl Inbound<'_> {
                 &message,
                 dropped_count,
             )),
-            // A knowledge read need not wait for the turn to finish. The reply goes through the
-            // bridge, which the caller's loop forwards.
+            // A knowledge read need not wait for the turn to finish. The caller's loop forwards
+            // the reply.
             Ok(ClientFrame::Kb { op, params, req_id }) => {
                 // ⚠ Issue #56: `running` is the model of the TURN, which a worker profile can
                 // have on another provider with another tier.
@@ -6871,8 +6868,8 @@ impl Inbound<'_> {
                     .await
             }
             Ok(ClientFrame::ModelStatus) => {
-                self.bridge
-                    .emit_frame(model_status_frame(self.agent, self.session_id).await);
+                self.window
+                    .answer(model_status_frame(self.agent, self.session_id).await);
             }
             _ => handle_midturn_frame(text, self.bridge, cancel, self.queued),
         }
@@ -6887,7 +6884,7 @@ impl Inbound<'_> {
             own: app_provider_bind::own_reader(self.agent, self.session_id).await,
         };
         handle_kb_frame(
-            self.bridge,
+            self.window,
             &self.state.knowledge_service,
             self.manifest.agent.as_ref(),
             &door,
@@ -7028,12 +7025,14 @@ async fn refuse_the_turn(
 /// brought.
 async fn opening_notice(
     place: &place::Place,
-    main: Option<app_provider_bind::AppProvider>,
+    manifest: &Manifest,
+    main: Option<&app_provider_bind::AppProvider>,
     session_id: &str,
     profiles: &std::collections::BTreeMap<String, AgentConfig>,
 ) -> Option<place::Notice> {
+    let main = main?;
     if !biorouter::privacy::privacy_tiers_enabled()
-        || place.runs_private(session_id, &main?).await.ok()?
+        || place.runs_private(session_id, main).await.ok()?
     {
         return None;
     }
@@ -7042,10 +7041,7 @@ async fn opening_notice(
     }
     let mut private = Vec::new();
     for (name, cfg) in profiles {
-        if pinned_model(cfg)
-            .await
-            .is_some_and(|model| model.tier().is_private())
-        {
+        if answers_privately(manifest, cfg, main).await {
             private.push(name.as_str());
         }
     }
@@ -7317,7 +7313,7 @@ async fn handle_agent_socket_inner(
         ui_bridge.seed_state(initial, 0);
     }
 
-    let (mut ui_rx, conn_token) = ui_bridge.attach();
+    let (mut ui_rx, conn_token, window) = ui_bridge.attach_window();
     // Cancellation can interrupt setup, a consult, or a KB request as well as
     // the event loops. Preserve the cached bridge and detach this generation.
     let _ui_connection = UiConnection {
@@ -7401,9 +7397,16 @@ async fn handle_agent_socket_inner(
     }
 
     let own_model = app_provider_bind::own_model(&agent, &session_id).await;
-    let of_the_levels =
-        on_the_heap(|| opening_notice(&place, own_model, &session_id, &valid_profiles.valid));
-    let of_the_files = on_the_heap(|| place.notice_of_its_files(&manifest));
+    let of_the_levels = on_the_heap(|| {
+        opening_notice(
+            &place,
+            &manifest,
+            own_model.as_ref(),
+            &session_id,
+            &valid_profiles.valid,
+        )
+    });
+    let of_the_files = on_the_heap(|| place.notice_of_its_files(&manifest, own_model.as_ref()));
     for notice in [of_the_levels.await, of_the_files.await]
         .into_iter()
         .flatten()
@@ -7467,6 +7470,7 @@ async fn handle_agent_socket_inner(
                 place: &place,
                 session_id: &session_id,
                 bridge: &ui_bridge,
+                window: &window,
                 tx: &mut socket_tx,
                 signals: &mut pending_signals,
                 errors: &mut recent_ui_errors,
@@ -7647,8 +7651,8 @@ async fn handle_agent_socket_inner(
                                     }
                                 }
                                 // br.kb / br.model.status: served inline between
-                                // turns (reads never wait on a turn); replies flow
-                                // back through the bridge, drained by this loop.
+                                // turns (reads never wait on a turn); this loop
+                                // forwards the replies.
                                 Ok(ClientFrame::Kb { op, params, req_id }) => {
                                     // Issue #56: no turn of this page is running, so
                                     // there is no other agent to attribute this to: it
@@ -7657,8 +7661,7 @@ async fn handle_agent_socket_inner(
                                     on_the_heap(|| answer_from_a_base(page!(), kb, None)).await;
                                 }
                                 Ok(ClientFrame::ModelStatus) => {
-                                    ui_bridge
-                                        .emit_frame(model_status_frame(&agent, &session_id).await);
+                                    window.answer(model_status_frame(&agent, &session_id).await);
                                 }
                                 Ok(f) => break f,
                                 Err(_) => {}
@@ -7915,7 +7918,7 @@ async fn handle_agent_socket_inner(
                 continue;
             }
             ClientFrame::ModelStatus => {
-                ui_bridge.emit_frame(model_status_frame(&agent, &session_id).await);
+                window.answer(model_status_frame(&agent, &session_id).await);
                 continue;
             }
             // Handled between turns (inner dispatch loop) / inline; stray here.
@@ -8041,7 +8044,7 @@ async fn handle_agent_socket_inner(
             }
         };
         for frame in route_frames {
-            ui_bridge.emit_frame(frame);
+            window.answer(frame);
         }
 
         let (prompt_text, images) = match asked {
@@ -8286,7 +8289,7 @@ async fn handle_agent_socket_inner(
                         }
                         if payload.get("refused").is_some() {
                             if let Some(why) = payload.get("error").and_then(|v| v.as_str()) {
-                                ui_bridge.emit_frame(notice("warn", why));
+                                window.answer(notice("warn", why));
                             }
                         }
                         ui_bridge.resolve_consult(&req.id, payload);
@@ -12862,10 +12865,10 @@ mod tests {
 
             let cfg = cfg_with(vec![knowledge_src(&["kbx"], false)], Some("kbx"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (_rx, _tok) = bridge.attach();
+            let (_rx, _tok, window) = bridge.attach_window();
 
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(true).await,
@@ -12893,10 +12896,10 @@ mod tests {
 
             let cfg = cfg_with(vec![knowledge_src(&["kby"], false)], Some("kby"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (_rx, _tok) = bridge.attach();
+            let (_rx, _tok, window) = bridge.attach_window();
 
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(false).await,
@@ -12945,9 +12948,9 @@ mod tests {
 
             let cfg = cfg_with(vec![knowledge_src(&["legacy"], false)], Some("legacy"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (mut rx, _tok) = bridge.attach();
+            let (mut rx, _tok, window) = bridge.attach_window();
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(false).await,
@@ -12976,11 +12979,11 @@ mod tests {
             svc.create_base("kbx", "KBX", None).unwrap();
             let cfg = cfg_with(vec![knowledge_src(&["kbx"], false)], Some("kbx"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (mut rx, _tok) = bridge.attach();
+            let (mut rx, _tok, window) = bridge.attach_window();
             let existing_writer = svc.lock_kb("kbx").await.unwrap();
 
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(true).await,
@@ -13021,10 +13024,10 @@ mod tests {
 
             let cfg = cfg_with(vec![knowledge_src(&["kbx"], false)], Some("kbx"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (mut rx, _tok) = bridge.attach();
+            let (mut rx, _tok, window) = bridge.attach_window();
 
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(false).await,
@@ -13044,7 +13047,7 @@ mod tests {
             // The discrimination half: a PRIVATE caller reads the same base.
             // Without it, "refuse everything" passes.
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(true).await,
@@ -13073,10 +13076,10 @@ mod tests {
 
             let cfg = cfg_with(vec![knowledge_src(&["kbz"], false)], Some("kbz"));
             let bridge = biorouter_mcp::agent_drafter::control::UiBridge::new();
-            let (mut rx, _tok) = bridge.attach();
+            let (mut rx, _tok, window) = bridge.attach_window();
 
             super::super::handle_kb_frame(
-                &bridge,
+                &window,
                 &svc,
                 Some(&cfg),
                 &kb_door(false).await,

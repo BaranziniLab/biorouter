@@ -833,6 +833,24 @@ struct BridgeInner {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnToken(u64);
 
+/// The way back to one window, for the answers to its own questions. A command to the page goes
+/// through the [`UiBridge`], to the window that was opened last.
+#[derive(Clone)]
+pub struct PageWindow {
+    tx: mpsc::UnboundedSender<Value>,
+    bridge: UiBridge,
+}
+
+impl PageWindow {
+    /// Send `frame` to this window, or when it is gone, as after a reload, to the one that is open
+    /// now.
+    pub fn answer(&self, frame: Value) {
+        if let Err(gone) = self.tx.send(frame) {
+            self.bridge.emit_frame(gone.0);
+        }
+    }
+}
+
 impl Default for UiBridge {
     fn default() -> Self {
         Self::new()
@@ -875,6 +893,12 @@ impl UiBridge {
     /// the reloaded page has none of it. The semantic `state` bag survives and is
     /// re-emitted so the fresh page rehydrates.
     pub fn attach(&self) -> (mpsc::UnboundedReceiver<Value>, ConnToken) {
+        let (rx, token, _) = self.attach_window();
+        (rx, token)
+    }
+
+    /// [`Self::attach`], with the way back to the window that connects.
+    pub fn attach_window(&self) -> (mpsc::UnboundedReceiver<Value>, ConnToken, PageWindow) {
         let mut generation = self
             .inner
             .generation
@@ -884,6 +908,10 @@ impl UiBridge {
         let gen = *generation;
         self.cancel_all();
         let (tx, rx) = mpsc::unbounded_channel();
+        let window = PageWindow {
+            tx: tx.clone(),
+            bridge: self.clone(),
+        };
         if let Ok(mut slot) = self.inner.tx.lock() {
             *slot = Some(tx);
         }
@@ -909,7 +937,7 @@ impl UiBridge {
                 "version": version,
             }));
         }
-        (rx, ConnToken(gen))
+        (rx, ConnToken(gen), window)
     }
 
     /// Release a connection. A no-op unless `token` is the current generation, so
