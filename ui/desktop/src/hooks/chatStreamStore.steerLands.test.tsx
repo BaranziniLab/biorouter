@@ -398,7 +398,10 @@ describe('D8 — a /reply the daemon refused is not a dropped connection', () =>
 
     expect(controller.getSnapshot().turnError).toMatchObject({
       code: 'chat_is_busy',
-      message: expect.stringContaining('busy in another window'),
+      // What held the chat may have ended meanwhile, so the words do not say that it still runs.
+      message:
+        'This conversation was busy, so nothing was sent. If another window is still ' +
+        'answering, let it finish. Then send your message again.',
       retryable: false,
     });
     expect(controller.getSnapshot().chatState).toBe(ChatState.Idle);

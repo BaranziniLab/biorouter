@@ -782,9 +782,10 @@ function stopNotConfirmedError(
   };
 }
 
+/** True also when what held the chat has ended by the time a person reads it. */
 const CHAT_IS_BUSY =
-  'This conversation is busy in another window, so nothing was sent. ' +
-  'Finish there, then try again.';
+  'This conversation was busy, so nothing was sent. If another window is still ' +
+  'answering, let it finish. Then send your message again.';
 
 function clientTurnError(
   error: unknown,
@@ -4416,8 +4417,9 @@ class ChatStreamController {
       if (running && !this.retiredObservedTurnIds.has(running) && !this.hasLiveTurn()) {
         void this.attachToTurn(running);
       } else if (!running && !this.snapshot.pendingContinuation && !this.hasLiveTurn()) {
-        // What runs has no stream to follow: the page of an application answers in this chat.
-        // The words are back in the box, so the card says why and offers no Retry.
+        // What held the chat has no stream to follow: the page of an application answers here, or
+        // the other turn has just ended. The words are back in the box, so the card says why and
+        // offers no Retry.
         this.updateSnapshot((prev) => ({
           ...prev,
           turnError: {
