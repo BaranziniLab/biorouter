@@ -56,9 +56,11 @@ Because they are ordinary files, **you** can inspect, edit or delete them direct
 
 What a chat on a private model saves is private in all of its paragraphs, and a chat on a public model is not shown it. The words that begin with `biorouter:` in the file say so. Leave them there when you edit it. A note without such a word belongs to the one above it, so a note that you add below a private one counts as private too. To add a public one, write it at the top of the file, or let a chat on a public model save it.
 
-**After an update from Biorouter 1.96.0 or earlier.** Those versions did not write into the file that a public note is public. One that stands below a private note in the same category therefore counts as private now, and chats on a public model no longer see it. A note that only mentions `biorouter:private-origin` in its text counts as private too, with the notes below it. Your notes are all still there, under **Settings → Advanced → Memory**.
+**After an update from Biorouter 1.96.0 or earlier.** Those versions did not write into the file that a public note is public. One that stands below a private note in the same category therefore counts as private now, and chats on a public model no longer see it. A note that only mentions `biorouter:private-origin` in its text counts as private too, with the notes below it. Your notes are all still there, under **Settings → Advanced → Memory**. That list shows the global notes and those of one project, the folder the window was opened on. For another project, choose **File → Open Directory…**, pick its folder and look in the new window.
 
-You can make one public again. Do this only for text that no private chat wrote:
+If the first paragraph of a private note was deleted in one of those versions, the rest has no private mark and can still count as public: delete it in that list, or write the line `# biorouter:private-origin` directly above it in the file.
+
+You can make a note public again. Do this only for text that no private chat wrote:
 
 1. In the list, copy the text of the note. Each paragraph is a memory of its own there, so copy all of them.
 2. Paste the text into a chat on a public model in the same project. Ask it to remember the text word for word, in the same category. If the note is under **Global**, ask it to remember the text for every project.

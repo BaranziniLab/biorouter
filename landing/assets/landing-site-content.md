@@ -226,7 +226,7 @@ macOS 12 or newer on Apple silicon and Intel (local models need macOS 13.3 or ne
 | How it works | Architecture | `docs/website/pages/architecture.html` |
 
 ### Built-in extensions
-The Extensions and skills page lists the seven bundled extensions, each on by default: Developer, Biorouter Copilot, Web & Documents, A2UI, Memory, Knowledge and Application Drafter (`ui/desktop/src/components/settings/extensions/bundled-extensions.json`; `check-consistency.mjs` checks the docs table against it). Chat Recall is an optional platform capability that is off by default, as is Dictionary. The platform capabilities on by default are Workspace Control, Code Execution, Todo, Skills, Extension Manager, Decisions and Crew.
+The Extensions and skills page lists the seven bundled extensions, each on by default: Developer, Biorouter Copilot, Web & Documents, A2UI, Memory, Knowledge and Application Drafter (`ui/desktop/src/components/settings/extensions/bundled-extensions.json`; `check-consistency.mjs` checks the docs table against it). The platform capabilities on by default are Workspace Control, Code Execution, Todo, Skills, Extension Manager, Decisions, Crew, Chat Recall, Dictionary, Biorouter Browser, Model setup and Settings.
 
 ---
 
