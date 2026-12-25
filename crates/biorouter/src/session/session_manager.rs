@@ -17,6 +17,7 @@ use crate::session::extension_data::ExtensionData;
 use crate::session::message_blobs;
 use crate::workflow::Workflow;
 use anyhow::{Context, Result};
+use biorouter_mcp::agent_drafter::folders;
 use chrono::{DateTime, Utc};
 use rmcp::model::Role;
 use serde::{Deserialize, Serialize};
@@ -2722,8 +2723,9 @@ impl SessionManager {
     }
 
     /// The chats of every type that are not classified public and hold one of `words` in a
-    /// message, those whose row can say that they are of the application `app`, and `chat` if it is
-    /// not public either. A word is searched for in the stored JSON, so it is one that JSON does
+    /// message, or in one with a tool call the id of the application `app` and the name of the
+    /// folder with its files. Also those whose row can say that they are of `app`, and `chat` if it
+    /// is not public either. A word is searched for in the stored JSON, so it is one that JSON does
     /// not change.
     pub async fn private_chats_with_words(
         &self,
@@ -7693,11 +7695,17 @@ impl SessionStorage {
         chat: Option<&str>,
     ) -> Result<Vec<String>> {
         let any = vec!["instr(m.content_json, ?) > 0"; words.len()].join(" OR ");
+        // A result is long and holds no call, so it is left out before GLOB, which tells capitals
+        // apart, needs the text in lower case. The id has to end where it stands: `notes-2` is
+        // another application than `notes`.
+        let named = "instr(m.content_json, '\"toolRequest\"') > 0 \
+                     AND lower(m.content_json) GLOB ? AND m.content_json LIKE ?";
         let sql = format!(
             "SELECT s.id FROM sessions s WHERE s.privacy_tier <> 'public' AND (s.id = ? \
              OR instr(s.external_key, ?) = 1 OR instr(s.name, ?) = 1 \
              OR instr(s.extension_data, ?) > 0 \
-             OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND ({any})))"
+             OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id \
+             AND ({any} OR ({named}))))"
         );
         let name = format!("{}{app}", next_turn::OF_AN_APPLICATION);
         let (key, version) = next_turn::APPLICATION_MARK;
@@ -7707,6 +7715,9 @@ impl SessionStorage {
         for word in words {
             query = query.bind(*word);
         }
+        let query = query
+            .bind(format!("*{}[^a-z0-9_-]*", app.to_lowercase()))
+            .bind(format!("%{}%", folders::WORKSPACE));
         Ok(query.fetch_all(self.pool().await?).await?)
     }
 
@@ -13826,6 +13837,67 @@ mod tests {
             .unwrap();
         assert!(resumed2, "binding persists across manager instances");
         assert_eq!(s2.id, id_first);
+    }
+
+    /// The chats whose calls are read to find who wrote the files of an application. Reading a
+    /// chat is slow, so only a call that names the application and its folder brings one in.
+    #[tokio::test]
+    async fn a_private_chat_is_found_by_a_call_that_names_an_application_and_its_folder() {
+        use rmcp::model::{CallToolRequestParams, CallToolResult, Content};
+        let run = |command: &str| {
+            let call = CallToolRequestParams {
+                name: "developer__shell".into(),
+                arguments: serde_json::json!({ "command": command })
+                    .as_object()
+                    .cloned(),
+                task: None,
+                meta: None,
+            };
+            Message::assistant().with_tool_request("call", Ok(call))
+        };
+        let naming = "cd ~/Apps/Loader && cp a WORKSPACE";
+        let listed = CallToolResult::success(vec![Content::text("loader/workspace")]);
+
+        let temp = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp.path().to_path_buf());
+        let mut found = Vec::new();
+        for (private, messages, is_found) in [
+            (true, vec![run("ls"), run(naming)], true),
+            (false, vec![run(naming)], false),
+            (true, vec![run("cp a b")], false),
+            (true, vec![run("ls ~/apps/loader")], false),
+            (true, vec![run("cp a ~/apps/loader-2/workspace")], false),
+            (true, vec![run("cd workspace")], false),
+            (
+                true,
+                vec![run("cd ~/apps/loader"), run("cd workspace")],
+                false,
+            ),
+            // Nobody wrote a file with these.
+            (true, vec![Message::user().with_text(naming)], false),
+            (
+                true,
+                vec![Message::user().with_tool_response("call", Ok(listed))],
+                false,
+            ),
+        ] {
+            let kind = SessionType::SubAgent;
+            let chat = sm.create_session(temp.path().to_path_buf(), "Beds".to_string(), kind);
+            let chat = chat.await.unwrap().id;
+            for message in &messages {
+                sm.add_message(&chat, message).await.unwrap();
+            }
+            if private {
+                let row = sm.update(&chat);
+                let row = row.raise_privacy(SessionClassification::Private, "fixture");
+                row.apply().await.unwrap();
+            }
+            if is_found {
+                found.push(chat);
+            }
+        }
+        let chats = sm.private_chats_with_words(&["files_write"], "loader", None);
+        assert_eq!(chats.await.unwrap(), found);
     }
 
     #[tokio::test]

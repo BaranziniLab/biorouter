@@ -680,7 +680,15 @@ shared state.
     or of `text_editor` counts there when its text contains the word `workspace` at all, with or
     without a slash, in capitals or not: `cd workspace && cp a b`. Its other calls of these two do
     not count.
-  - Every other chat counts by an `update_app` or `create_app` of this application with a file of
+  - Any private chat counts by a call that names the application and its folder, also a chat that
+    has nothing else to do with the application. In a call of a shell or of `text_editor` the id of
+    the application and the word `workspace` can stand anywhere:
+    `cd ~/apps/loader && cp a workspace/`. In a call of any other tool but `read_app` they have to
+    be one path, `loader/workspace` or `loader\workspace`. Capitals do not matter. The id has to
+    end there, so a call that names `loader-2` does not count for `loader`. One that names
+    `bed-loader` counts for `loader` too, because an option can stand right before a name:
+    `-Cloader/workspace`.
+  - Any private chat counts by an `update_app` or `create_app` of this application with a file of
     `workspace`. A script with one of the two and the word `workspace` counts for every application.
   - A script that names one of the other tools counts like a call of it.
   - A call whose tool the chat did not have does not count, and neither does a call of
@@ -694,8 +702,8 @@ shared state.
   used `files_write` or `compute` and says nothing about its application, because its page sent no
   client id or because it is a copy. Such a chat counts for every application, and a script in it
   that only names `files_write` or a tool of `compute` is enough. A shell, `text_editor` and the
-  word `workspace` do not count there. Many private chats of a person have them, and each would
-  count for every application.
+  word `workspace` count there only with the id of the application. Many private chats of a person
+  have them, and each would count for every application.
 - **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
   saved state is sent to the page: it is private when one of its rows is, or when it has a saved
   state and the main agent's own model is private. Its main chat is then classified private with
@@ -718,12 +726,11 @@ What this does not cover:
 - What the page's code keeps in the browser or hands to another open page, and what a person types.
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
 - Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since.
-- Some files a private chat wrote in those versions with a command or `text_editor`. They did not
-  record where a command ran. So a file may not be recognized when a sub-agent, a copied chat or the
-  chat that built the application wrote it with a call whose text does not name the folder. The row
-  of a sub-agent does not say whose it is. Its calls of these tools do not count even when they name
-  the folder, and neither do those of any other private chat that says nothing about the
-  application.
+- Some files a private chat wrote in those versions with a call that does not name the application
+  and `workspace` as described above, for example a command with a relative path, a variable or a
+  computed name. Those versions did not record where a command ran. Such a command counts only in a
+  chat that says it is one of the application and, with the word `workspace`, in the chat that built
+  it. In any other chat it does not count, a sub-agent or a copied chat included.
 - Bases that were recorded as public although they hold private text.
 - Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
   the application, when a person goes back to the older version and updates again.

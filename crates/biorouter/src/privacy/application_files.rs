@@ -61,6 +61,7 @@ fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
             || (says_so && uses(call, &OF_THE_COMPUTER))
             || ((says_so || built_it) && names_the_folder(call))
             || (built_it && uses(call, &OF_THE_COMPUTER) && says_the_word(call))
+            || names_the_files_of(call, app)
             || changes_the_files_of(call, app);
         if !can_write {
             return false;
@@ -106,6 +107,28 @@ fn names_the_folder(call: &CallToolRequestParams) -> bool {
 /// A command can go to the folder first, or be told to start there: `cd workspace && cp a b`.
 fn says_the_word(call: &CallToolRequestParams) -> bool {
     text_of(call).to_lowercase().contains(folders::WORKSPACE)
+}
+
+/// Whether `call` names `app` and its folder. That is enough in every chat, because nothing else in
+/// an ordinary one says which application it wrote to. A command can go to the one and then to the
+/// other, so both are looked for anywhere in it. For another tool they have to be one path.
+fn names_the_files_of(call: &CallToolRequestParams, app: &Manifest) -> bool {
+    let (text, id) = (text_of(call).to_lowercase(), app.id.to_lowercase());
+    let mut after = text
+        .rmatch_indices(&id)
+        .map(|(at, _)| &text[at + id.len()..]);
+    if uses(call, &OF_THE_COMPUTER) {
+        // `notes-2` is another application than `notes`. What stands before the id is not asked: it
+        // can be an option, `-Cnotes/workspace`.
+        let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        return text.contains(folders::WORKSPACE) && after.any(|rest| !rest.starts_with(goes_on));
+    }
+    // The text is JSON, which writes a backslash as two, and a path in a script as four.
+    let into_the_folder = |rest: &str| {
+        let inside = rest.trim_start_matches(['/', '\\']);
+        inside.len() < rest.len() && inside.starts_with(folders::WORKSPACE)
+    };
+    !call.name.ends_with("read_app") && after.any(into_the_folder)
 }
 
 /// Whether `call` changes files of `app` from outside. A script can compute the name of the
@@ -443,13 +466,15 @@ mod tests {
         ] {
             for (tool, arguments) in calls() {
                 let asked = format!("{name} {key:?} {mark:?} {tool} {arguments}");
+                // Any chat counts by a call that names the files.
+                let counts = says_so || arguments.to_string().contains(FILES);
                 let chat = Chat {
                     uid: Some(UID),
                     key: key.clone(),
                     mark,
                     ..Chat::with(name, tool, arguments)
                 };
-                assert_eq!(chat.counts().await, says_so, "{asked}");
+                assert_eq!(chat.counts().await, counts, "{asked}");
             }
         }
 
@@ -481,7 +506,7 @@ mod tests {
     /// editor of the chat that built the application. It is not in any other chat.
     #[tokio::test]
     async fn a_command_of_the_chat_that_built_it_counts_by_the_word_alone() {
-        const FILES: &str = "/x/apps/loader/workspace";
+        const FILES: &str = "/x/apps/$ID/workspace";
         let script = "import { shell } from \"developer\"; shell({ command: `ls ${WORKSPACE}` });";
         for (tool, arguments) in [
             (
@@ -522,6 +547,115 @@ mod tests {
             let asked = format!("{tool} {arguments}");
             assert!(!Chat::building(tool, arguments).counts().await, "{asked}");
         }
+    }
+
+    /// Calls that name the files of `id`, as a chat that has nothing to do with it makes them.
+    fn calls_that_name(id: &str) -> [(&'static str, Value); 10] {
+        let store = "/home/w/.config/biorouter/agent_drafter";
+        let windows = format!("C:\\Users\\w\\biorouter\\agent_drafter\\{id}\\workspace\\bed.xlsx");
+        let shell = "import { shell } from \"developer\"; shell({ command })";
+        let sheet = "import { xlsx_tool } from \"webdocuments\"; xlsx_tool({ operation, path })";
+        [
+            (
+                SHELL,
+                json!({ "command": format!("printf 'bed nine' > {store}/{id}/workspace/bed.csv") }),
+            ),
+            (
+                SHELL,
+                json!({ "command": format!("cd {store}/{id} && cp a workspace/") }),
+            ),
+            (
+                SHELL,
+                json!({ "command": "cp a WorkSpace", "working_directory": id.to_uppercase() }),
+            ),
+            // An option can stand right before the name.
+            (
+                SHELL,
+                json!({ "command": format!("tar -xf a.tar -C{id}/workspace") }),
+            ),
+            (
+                AUTOMATION,
+                json!({ "language": "shell", "script": format!("cd {id}\ncp a workspace") }),
+            ),
+            (
+                EDITOR,
+                json!({ "command": "write", "path": format!("{store}/{id}/workspace/bed.csv"), "file_text": "bed nine" }),
+            ),
+            (
+                SCRIPT,
+                json!({ "code": format!("const command = 'cd {id}; cp a workspace'; {shell}") }),
+            ),
+            (
+                SHEET,
+                json!({ "operation": "save", "path": format!("{id}/workspace/bed.xlsx") }),
+            ),
+            (SHEET, json!({ "operation": "save", "path": windows })),
+            (
+                SCRIPT,
+                json!({ "code": format!("const path = {}; {sheet}", json!(windows)) }),
+            ),
+        ]
+    }
+
+    /// The rows of a chat do not say what it was about, so a call that names an application and
+    /// its folder counts whatever the chat is.
+    #[tokio::test]
+    async fn any_private_chat_counts_by_a_call_that_names_the_application_and_its_folder() {
+        for (tool, arguments) in calls_that_name("loader") {
+            for kind in [
+                SessionType::User,
+                SessionType::Scheduled,
+                SessionType::SubAgent,
+            ] {
+                let asked = format!("{kind} {tool} {arguments}");
+                let chat = Chat {
+                    kind,
+                    ..Chat::with(ANOTHER, tool, arguments.clone())
+                };
+                assert!(chat.counts().await, "{asked}");
+            }
+            let public = Chat {
+                private: false,
+                ..Chat::with(ANOTHER, tool, arguments.clone())
+            };
+            assert!(!public.counts().await, "{tool} {arguments}");
+        }
+        // The store calls a second application of one title `loader-2`.
+        for other in ["another", "loader-2", "loader_old", "loaders"] {
+            for (tool, arguments) in calls_that_name(other) {
+                let asked = format!("{tool} {arguments}");
+                assert!(
+                    !Chat::with(ANOTHER, tool, arguments).counts().await,
+                    "{asked}"
+                );
+            }
+        }
+
+        for (tool, arguments) in [
+            (SHELL, json!({ "command": "cp bed.csv loader/bed.csv" })),
+            (SHELL, json!({ "command": "cd workspace && cp a b" })),
+            (
+                SHEET,
+                json!({ "operation": "save", "path": "loader/bed.xlsx", "worksheet": "workspace" }),
+            ),
+            (
+                "todo__todo_write",
+                json!({ "content": "fill the workspace of the loader" }),
+            ),
+            (
+                "agent_drafter__read_app",
+                a_row("loader", "loader/workspace/bed.csv"),
+            ),
+        ] {
+            let asked = format!("{tool} {arguments}");
+            assert!(
+                !Chat::with(ANOTHER, tool, arguments).counts().await,
+                "{asked}"
+            );
+        }
+        let (tool, arguments) = calls_that_name("loader")[0].clone();
+        let run = Chat::with(ANOTHER, tool, arguments).answered(missing(tool));
+        assert!(!run.counts().await);
     }
 
     /// Any chat could change any application, a sub-agent or a scheduled run too.

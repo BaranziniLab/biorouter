@@ -2008,10 +2008,10 @@ fn an_older_application_with_a_private_writer_begins_without_public_files() {
 impl App {
     /// A conversation that Biorouter 1.96.0 or earlier left and that was not opened since: no
     /// mark, the title the first answer brought, one call with its answer. `client` is what the
-    /// key says after the application.
+    /// key says after the application. Without it the chat is one of the person's own.
     async fn has_an_older_chat(
         &self,
-        client: &str,
+        client: Option<&str>,
         title: &str,
         model: &str,
         call: Step,
@@ -2020,11 +2020,16 @@ impl App {
         use rmcp::model::{CallToolRequestParams, CallToolResult, Content};
         let sessions = self.daemon.state.session_manager();
         let manifest = self.store().load_manifest(self.id).unwrap();
-        let key = format!("app:{}:{client}", manifest.scope());
         let (at, name) = (std::env::temp_dir(), format!("app:{}", self.id));
         let kind = biorouter::session::SessionType::User;
-        let bound = sessions.get_or_create_by_external_key(&key, at, name, kind);
-        let chat = bound.await.unwrap().0.id;
+        let chat = if let Some(client) = client {
+            let key = format!("app:{}:{client}", manifest.scope());
+            let bound = sessions.get_or_create_by_external_key(&key, at, name, kind);
+            bound.await.unwrap().0.id
+        } else {
+            let made = sessions.create_session(at, title.to_string(), kind);
+            made.await.unwrap().id
+        };
         let mut words = vec![Message::user().with_text(title)];
         match call {
             Step::Say(text) => words.push(Message::assistant().with_text(text)),
@@ -2072,7 +2077,8 @@ impl App {
 }
 
 /// The rows of Biorouter 1.96.0 and earlier as they are: a chat of the application says so in its
-/// key alone. A new public conversation finds no file that such a private chat may have written.
+/// key alone, and one of the person's own only names the file it writes. A new public conversation
+/// finds no file that such a private chat may have written.
 #[test]
 fn a_file_of_an_older_private_conversation_stays_away_from_a_public_one() {
     with_the_daemon(|daemon| async move {
@@ -2080,13 +2086,25 @@ fn a_file_of_an_older_private_conversation_stays_away_from_a_public_one() {
         let by_script = || Step::Call("code_execution__execute_code", json!({"code": script}));
         let write = || writes("heron.txt", "a blue heron");
         let by_shell = Step::Call("developer__shell", json!({"command": "cp ~/heron.txt ."}));
+        let by_name = Step::Call(
+            "developer__shell",
+            json!({"command": "printf heron > ~/apps/one-place-1960-named/workspace/heron.txt"}),
+        );
+        let its_own = Some("c-1");
         for (id, with_uid, client, call, visible) in [
-            ("one-place-1960", true, "c-1", write(), false),
-            ("one-place-1960-script", true, "c-1", by_script(), false),
-            ("one-place-1960-shell", true, "c-1", by_shell, false),
-            ("one-place-1920", false, "c-1", write(), false),
-            ("one-place-1920-script", false, "c:1:x", by_script(), false),
-            ("one-place-1960-read", true, "c-1", reads("a.txt"), true),
+            ("one-place-1960", true, its_own, write(), false),
+            ("one-place-1960-script", true, its_own, by_script(), false),
+            ("one-place-1960-shell", true, its_own, by_shell, false),
+            ("one-place-1960-named", true, None, by_name, false),
+            ("one-place-1920", false, its_own, write(), false),
+            (
+                "one-place-1920-script",
+                false,
+                Some("c:1:x"),
+                by_script(),
+                false,
+            ),
+            ("one-place-1960-read", true, its_own, reads("a.txt"), true),
         ] {
             let app = App::new(
                 daemon,
@@ -2751,9 +2769,10 @@ fn an_older_conversation_that_is_judged_private_is_private_in_the_desktop() {
             }),
         );
         let main = app
-            .has_an_older_chat("one-browser", "Ward round", CLOUD, says(SAID))
+            .has_an_older_chat(Some("one-browser"), "Ward round", CLOUD, says(SAID))
             .await;
-        app.has_an_older_chat("one-browser:critic", "Bed eleven", HOME, says(SAID))
+        let critic = Some("one-browser:critic");
+        app.has_an_older_chat(critic, "Bed eleven", HOME, says(SAID))
             .await;
 
         let page = app.opens().await;
