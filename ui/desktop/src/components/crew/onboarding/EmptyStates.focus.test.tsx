@@ -276,6 +276,15 @@ describe('the message box, once the channel is back', () => {
     expect(await comesBack()).not.toHaveFocus();
   });
 
+  it('sees a paste that another part of Biorouter keeps to itself', async () => {
+    const { view } = await typeThenDrop();
+    const keep = (event: Event) => event.stopPropagation();
+    view.container.addEventListener('paste', keep);
+    fireEvent.paste(view.container);
+    view.container.removeEventListener('paste', keep);
+    expect(await comesBack()).not.toHaveFocus();
+  });
+
   it.each(['Meta', 'Shift', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'Fn'])(
     'gets it back after %s, which types nothing by itself',
     async (key) => {
