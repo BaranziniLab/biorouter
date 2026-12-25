@@ -71,7 +71,7 @@ You can also change the file instead:
 - **With a tag line** (a first line that begins with `#`): put `biorouter:public-origin` first in it, as in `# biorouter:public-origin style`, and take out `biorouter:private-origin` and every word that begins with `biorouter:institution=`. Biorouter may have written them there when another memory of the category was deleted. The note stays private while one of them is in its tag line or its text.
 - **Without a tag line:** write the line `# biorouter:public-origin` directly above the note.
 
-The notes below it become public too, up to the next one that has such a word.
+The notes below it become public too, up to the next one that has such a word. So check first that no private chat wrote any of them either: Biorouter 1.96.0 and earlier marked only the first paragraph of a private note.
 
 If you go back to Biorouter 1.96.0 or earlier, reading a category there can leave out some of the public notes that stand below a private one. They are still in the file.
 
