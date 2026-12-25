@@ -285,9 +285,9 @@ Where to contribute: the app and this website (BaranziniLab/biorouter), skills (
 ### News
 The page's Updates list, newest first. The page shows its newest five rows and folds the rest under "Earlier updates". The first entry here is the newest release, which `scripts/release.sh landing` checks.
 
-1. **Biorouter v1.96.1 Release** (24 December 2026)
+1. **Biorouter v1.96.1 Release** (25 December 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.96.1
-   - What's new: On supported Versa Azure connections, the agent can look at a Vega-Lite chart it drew, spot a label crossing a line and fix it. You approve suggested memories before another chat can use them. Biorouter now fills in ordinary web form boxes that it used to refuse, and leaves passwords and codes to you. A chat on a public model can no longer write to one set to a private model, and by default the logs no longer hold your messages.
+   - What's new: On supported Versa Azure connections, the agent can look at a Vega-Lite chart it drew, spot a label crossing a line and fix it. You approve suggested memories before another chat can use them. Biorouter now fills in ordinary web form boxes that it used to refuse, and leaves passwords and codes to you. A chat on a public model can no longer write to one set to a private model, and by default the logs no longer hold your messages. Crew now keeps your workspaces connected. The first start also connects those you had disconnected.
 
 2. **Biorouter v1.96.0 Release** (14 December 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.96.0

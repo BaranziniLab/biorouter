@@ -5,7 +5,7 @@
 > changed, with rows added since for the features later releases ship and the site documents.
 > **Status:** Current. Made on 2026-12-04 from the release notes v1.75.2 to v1.94.8; the v1.95.0
 > rows were added on 2026-12-10. The tables now include v1.96.0, and the v1.96.1 rows were added
-> on 2026-12-16 and 2026-12-23.
+> on 2026-12-16, 2026-12-23 and 2026-12-25.
 > **Audience:** maintainers and agents who edit the website documentation.
 
 Each row is one feature, grouped under the website page that documents it. **Where documented**
@@ -63,6 +63,7 @@ Source: [`pages/cli.html`](pages/cli.html).
 | Dictation in the terminal | v1.94.5 | `#cli-dictate`, `#cli-other` | Unchanged. |
 | ACP sessions | v1.96.0 | `#cli-other`, `#app-history` | Covered client-supplied servers, chat titles and finding chats by client and project. |
 | ACP with fewer extensions | v1.96.1 | `#cli-other` (`acp`); `landing/r-and-python.html#jupyter` | Added `--only-extensions`, and that `/loop` and `/schedule` are not available with it or with `client-only`. The JupyterLab guide now asks for Python 3.10 to 3.12 and `jupyter-ai-acp-client` 0.1.5, and says that a message sent during a reply waits, how to set `only_extensions` and that the `.chat` file keeps approval cards in full. |
+| Questions before a tool runs, in a terminal | v1.96.1 | `#cli-questions` | Added that the question starts on **Deny**, that a line finished before it opens does not answer it, that keys still arriving can answer it in the classic prompt, which also takes `h`, `j`, `k` and `l`, and what a chat on the shared background service asks for. |
 
 ## Models and providers
 
@@ -104,6 +105,7 @@ Source: [`pages/privacy.html`](pages/privacy.html).
 | First launch classification of existing chats | v1.89.0 | `#privacy-earlier-chats` | Added: chats are marked once, at the first start after the upgrade, from their last model and their recorded turns. The notice gives the counts under **Marked private by model**, names any enabled extension set up for clinical data that is not marked private, since any model can still call it, and older knowledge bases start public. |
 | Telemetry removed | v1.85.2 | `#privacy-telemetry` | Added: Biorouter sends no usage analytics, telemetry or traces, and its logs stay on the computer. The page also says what still uses the network: model providers, extensions and the update check. |
 | Memory and machine wide memory consent | v1.89.0 | `#privacy-memory` | Added: global memory is listed by category only, reading, saving or deleting a category asks in every mode except Chat only, private memories are withheld from public chats, and **Settings → Advanced → Memory** lists and deletes entries. The app calls it **Memory**, not Chat Memory. Added that a memory saved before the marking existed has no mark, so a public chat can read it, and that the rest of a private memory whose first paragraph was deleted in v1.96.0 or earlier has none either. |
+| Every paragraph of a private memory | v1.96.1 | `#privacy-memory` | Added that the mark covers every paragraph, that a memory without a mark below a private one counts as private, also a public one from v1.96.0 or earlier, and where to read how to make one public again. |
 | Chats that will run on a private model | v1.96.1 | `#privacy-refused`, `#privacy-memory`; Subagents and orchestration `#orchestration-privacy` | Added that a chat on a public model cannot write to, steer, change or close a chat whose next turn would use a private model, that a message from a private chat names its sender only as “another agent”, and where a suggested memory from a private chat can be recalled. |
 
 ## Security
@@ -181,7 +183,7 @@ Source: [`pages/apps.html`](pages/apps.html).
 | Application Drafter and the Applications list | v1.85.4, v1.86.1, v1.87.0, v1.88.0, v1.92.0, v1.93.0, v1.94.5, v1.94.6 | `#apps-what`, `#apps-build`, `#apps-cli` | Corrected the menu label to **Delete…**, and the command line paragraph: `open` and `serve` first use the background service the desktop app or Crew already runs for this profile on macOS and Linux, and only when there is none, or `BIOROUTER_PORT` names another port, look for a service from that port upward and start one. The SDK is not called App SDK v2. |
 | Launch links | v1.92.0 | `#apps-launch`, `#apps-cli` | Added: a browser opens an application only through a launch link that works once, within five minutes, and a bookmark or a launcher exported before 1.92.0 no longer opens it. Corrected the `serve` text, which now says it prints a launch link. |
 | Declared state, file modes and approvals | v1.94.5 | `#apps-security` | Added: a folder grant is read only unless it has `"mode": "rw"` or `"out_dir": true`, shared state must match `surface.state_schema`, a tool in `needs_approval` asks every time with **Approve** and **Reject** and is denied after two minutes, and a usage limit stop shows on the page. Added that a folder entry's `local_dir` is never mounted: the entry stays a folder inside the workspace, and the application is told it was withheld. |
-| One privacy level for each conversation | v1.96.1 | `#apps-security` (One conversation, one level) | Added: a conversation of an application is private or public as a whole. It turns private when a private model answers in it or its page reads a private knowledge base, and stays private, and the application's agents on a public model then stop there. The site does not say how a conversation or the files from v1.96.0 or earlier are judged. The release notes do, and [Privacy tiers](../security/privacy-tiers.md#applications-one-conversation-is-one-place) has the full rule. |
+| One privacy level for each conversation | v1.96.1 | `#apps-security` (One conversation, one level), `#apps-drive` (`consult`) | Added: a conversation of an application is private or public as a whole. It turns private when a private model answers in it or its page reads a private knowledge base, and stays private, and the application's agents on a public model then stop there. Added that two institutions are not kept apart, and that `consult` reaches only profiles on the level of the turn that asks. The site does not say how a conversation or the files from v1.96.0 or earlier are judged. The release notes do, and [Privacy tiers](../security/privacy-tiers.md#applications-one-conversation-is-one-place) has the full rule. |
 | Page check at build | v1.93.0 | `#apps-build` (step 2) | Corrected: the check runs without a browser and does not run the application, so open it to see that it works. |
 | Exports | v1.93.0, v1.94.5 | `#apps-export` | Corrected the launcher paragraph: on macOS and Linux the launcher uses the background service already running for your profile and leaves it running, a check that needs Python 3; otherwise it uses a `biorouterd` it started earlier or starts one on the first free port from 3000 to 3005. The page already said an export holds no keys or vault. |
 
@@ -193,6 +195,7 @@ Source: [`pages/crew.html`](pages/crew.html).
 |---|---|---|---|
 | Crew lab workspaces | v1.92.0, v1.93.0, v1.93.1 | `#crew-what-crew-is`, `#crew-messages-files`, `#crew-privacy`, `#crew-agents`, `#crew-ask-my-agent`, `#crew-host`, `#crew-limits`, `#crew-administrators` | Corrected the page's opening note, which said it describes Crew for the release after v1.94.1. It now says the page describes Crew as of v1.94.8 and that since v1.94.5 Crew knows you by your server account, so you join with no code to send. The links to the v1.94.1 and v1.93.0 Crew manuals stay, for earlier versions. |
 | Crew by one plain request | v1.96.1 | `#crew-from-a-chat` | Added the two requests that need no card in Autonomous mode, and what still asks. Corrected the line that said every change waits on a card. |
+| Crew stays connected | v1.96.1 | `#crew-approval-secret`, `#crew-what-others-see`, `#crew-troubleshooting` | Corrected the limit of an hour. Added that the first start after an older version connects every earlier workspace, that a disconnected one then stays off, and that you appear online while Crew is connected, also after you quit the app on macOS and Linux. |
 
 ## The agent loop
 

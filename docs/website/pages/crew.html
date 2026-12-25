@@ -38,6 +38,7 @@
 <ul>
   <li>After your computer restarts, opening Biorouter or running a <code>biorouter crew</code> command starts the service again.</li>
   <li>After an update, the app replaces the older service when you open it. This can interrupt a task or transfer, so check their status afterward.</li>
+  <li>The first time you open v1.96.1 after an older version, Crew connects every workspace this computer has connected before, including any you had disconnected. For each one you want off, choose its name, then <strong>Disconnect</strong>. It then stays off, also after a restart.</li>
   <li>On Windows, quitting the app stops the service, and the <code>biorouter crew</code> commands do not work.</li>
 </ul>
 <p>A Crew vault has its own passphrase. Setting one up or unlocking it still asks for that passphrase; see <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/crew/privacy-and-security.md#use-an-encrypted-vault">Use an encrypted vault</a>.</p>
@@ -141,7 +142,7 @@
 <h3 id="crew-what-others-see">What other people can see</h3>
 <ul>
   <li>Members of a channel see your display name, your username, and your messages, files and agent posts there.</li>
-  <li>Everyone in the workspace sees whether you are online.</li>
+  <li>Everyone in the workspace sees whether you are online. You appear online while Crew is connected, on macOS and Linux also after you quit the app. To appear offline, disconnect the workspace.</li>
   <li>Members never see your privacy, your institution, your devices or your connected chats.</li>
   <li>The host's server account and the server's administrators can read everything the workspace stores, Restricted messages included.</li>
   <li>Anyone who can sign in to the server as your account can use Crew as you, on a server with a current Crew, so keep your SSH keys and password to yourself.</li>
