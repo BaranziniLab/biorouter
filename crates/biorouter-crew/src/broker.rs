@@ -6717,14 +6717,13 @@ fn first_answer(
     stream.set_read_timeout(Some(limit))?;
     stream.set_write_timeout(Some(limit))?;
     let mut reader = BufReader::new(stream.try_clone()?);
-    let answer = stream
-        .write_all(b"{\"version\":1,\"id\":\"bridge-pin\",\"method\":\"hello\",\"params\":{}}\n")
-        .map_err(anyhow::Error::from)
-        .and_then(|()| read_frame(&mut reader))
-        .map_err(|error| match error.downcast_ref::<std::io::Error>() {
+    let hello = b"{\"version\":1,\"id\":\"bridge-pin\",\"method\":\"hello\",\"params\":{}}\n";
+    let answer = ask(&mut stream, &mut reader, hello).map_err(|error| {
+        match error.downcast_ref::<std::io::Error>() {
             Some(io) if timed_out(io) => anyhow!(BROKER_SILENT),
             _ => error,
-        })?;
+        }
+    })?;
     let hello: Response =
         serde_json::from_slice(&answer.ok_or_else(|| anyhow!("broker disconnected"))?)?;
     // A refusal (a connection over the broker's limits) is the broker's own sentence.
@@ -6739,6 +6738,23 @@ fn first_answer(
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(None)?;
     Ok((stream, reader, hello))
+}
+/// Send `question` and read the answer. A broker over its limits says why and hangs up
+/// ([`refuse_connection`]), at times before it was asked: sending fails then, and its reason is
+/// still there to read.
+fn ask(
+    stream: &mut UnixStream,
+    reader: &mut BufReader<UnixStream>,
+    question: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    match stream.write_all(question) {
+        Ok(()) => read_frame(reader),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => match read_frame(reader) {
+            Ok(Some(reason)) => Ok(Some(reason)),
+            _ => Err(error.into()),
+        },
+        Err(error) => Err(error.into()),
+    }
 }
 /// Whether a socket's own time limit ended this read or write.
 fn timed_out(error: &std::io::Error) -> bool {
@@ -8020,6 +8036,24 @@ mod runtime_tests {
             drop(listener);
             let _ = fs::remove_dir_all(&root);
         }
+    }
+
+    /// A server over its limits says why and hangs up, sometimes before the bridge has asked. The
+    /// bridge still gives that reason, not the failure to ask.
+    #[test]
+    fn a_bridge_reads_a_refusal_sent_before_it_asked() {
+        let (mut bridge, server) = UnixStream::pair().unwrap();
+        refuse_connection(server, ACCOUNT_FULL);
+        let mut reader = BufReader::new(bridge.try_clone().unwrap());
+        let answer = ask(&mut bridge, &mut reader, b"{}\n").unwrap().unwrap();
+        let answer: Response = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer.error.unwrap().message, ACCOUNT_FULL);
+
+        // One that hung up without a word leaves only the failure.
+        let (mut bridge, server) = UnixStream::pair().unwrap();
+        drop(server);
+        let mut reader = BufReader::new(bridge.try_clone().unwrap());
+        assert!(ask(&mut bridge, &mut reader, b"{}\n").is_err());
     }
 
     /// A runtime directory of this account's at `root/crew-<uid>-<fill × 32>`, with `mode`.
