@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import cases from '../../../../../crates/biorouter-mcp/src/protected_fields/cases.json';
@@ -22,7 +22,17 @@ import type { AskedBox, FormBox, FormFacts } from './protectedWords';
  */
 
 const KEY = Symbol.for('biorouter.protectedFields');
-const forget = () => delete (globalThis as unknown as Record<symbol, unknown>)[KEY];
+/**
+ * A page has one rule for as long as it lives, and this file opens one per case in one document. A
+ * forgotten rule stops watching too, or each one would go on reading the page of every later case:
+ * the last cases took ten times as long as the first, and the file up to 207 s on a hosted runner.
+ */
+const watched = vi.spyOn(MutationObserver.prototype, 'observe');
+const forget = () => {
+  for (const observer of watched.mock.contexts as MutationObserver[]) observer.disconnect();
+  watched.mockClear();
+  delete (globalThis as unknown as Record<symbol, unknown>)[KEY];
+};
 
 const rebuiltRule = new Function(
   `return (${protectedWordRule.toString()})(${JSON.stringify(PROTECTED_WORDS)})`

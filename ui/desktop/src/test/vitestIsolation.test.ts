@@ -111,6 +111,7 @@ function vitestInvocations(command: string, where: string, depth = 0): Invocatio
 
 interface Step {
   name?: string;
+  if?: string;
   run?: string;
 }
 
@@ -321,6 +322,36 @@ describe('every file runs in a worker of its own (the precondition of ./queuedTi
       );
       expect(Math.max(...at), `shard ${index} of 3 starts one late`).toBeLessThan(10);
     }
+  });
+
+  it('starts all three shards on every event, each with a step of its own', () => {
+    // The test above proves the three commands hold every file. A shard that no runner starts would
+    // drop its files and stay green, on main too. The static job also runs this one file, because
+    // the lost shard could be the one that holds it. No other job runs vitest.
+    const { jobs } = load(readFileSync(join(REPO, '.github/workflows/frontend.yml'), 'utf8')) as {
+      jobs: Record<string, { if?: string; strategy?: { matrix: unknown }; steps: Step[] }>;
+    };
+    expect(jobs.unit.if).toBeUndefined();
+    expect(jobs.unit.strategy?.matrix).toEqual({ shard: [1, 2, 3] });
+    const commands = jobs.unit.steps.flatMap(({ if: when, run = '' }) =>
+      vitestInvocations(simpleCommands(run)[0] ?? '', 'unit')?.length
+        ? [[when, /--shard=(\S+)/.exec(run)?.[1]]]
+        : []
+    );
+    expect(commands).toEqual([1, 2, 3].map((n) => [`matrix.shard == ${n}`, `${n}/3`]));
+    const outsideTheMatrix = jobs.static.steps.flatMap(({ if: when, run = '' }) =>
+      simpleCommands(run).flatMap((command) =>
+        (vitestInvocations(command, 'static') ?? []).map(({ argv }) => [when, argv])
+      )
+    );
+    expect(outsideTheMatrix).toEqual([
+      ['${{ !cancelled() }}', 'vitest run src/test/vitestIsolation.test.ts'],
+    ]);
+    // The name branch protection requires, on the gate that waits for both jobs.
+    expect(jobs['unit-gate']).toMatchObject({
+      name: 'Unit tests (vitest)',
+      needs: expect.arrayContaining(['unit', 'static']),
+    });
   });
 
   it('has no script or workflow step that passes --no-isolate or a vm pool, in any form', () => {

@@ -167,6 +167,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:shortcuts
 
+      # The test that holds the three vitest shards together (the `unit` job). It is
+      # dealt to one of those shards itself, so if that shard were the one lost,
+      # nothing in `unit` would say so. Here it runs whatever the matrix holds.
+      - name: The vitest shards hold every file and all of them run
+        if: ${{ !cancelled() }}
+        run: npx vitest run src/test/vitestIsolation.test.ts
+
       # ── The BAAM registry generator and the documentation checks ─────────
       # landing/scripts/build-registry.mjs writes three copies of one catalog,
       # and one of them is a compiled-in Rust security baseline
@@ -438,21 +445,27 @@ jobs:
         run: node --test landing/scripts/baam-icons.browser.test.mjs
 
   # ── Unit tests ────────────────────────────────────────────────────────────
-  # On a pull request, three shards at once. ui/desktop/vitest.shard.config.mts
-  # deals the files out by the time they take; vitest's own `--shard` gives each
-  # runner the same number of files, which left one runner with twice the work of
-  # another (2026-12-21). On main, where nobody waits on the run, one job (shard
-  # 0, every file, the ordinary config): three would hold three of the
-  # organisation's 20 runner slots while pull requests queue.
+  # Three shards at once, on a pull request, on main and on a dispatch alike.
+  # ui/desktop/vitest.shard.config.mts deals the files out by the time they take;
+  # vitest's own `--shard` gives each runner the same number of files, which left
+  # one runner with twice the work of another (2026-12-21).
+  # Until 2026-12-25 main ran every file in one job, to hold one of the
+  # organisation's 20 runner slots instead of three. The suite outgrew that: 177
+  # more files took the job from 27 minutes to over 40, and three main runs in a
+  # row were cancelled at the time limit with no result. Three shards use about
+  # the same runner minutes and give each slot back in half the time.
+  # src/test/vitestIsolation.test.ts holds this matrix to the three steps below,
+  # because a shard that no job runs would drop its files without a word. The
+  # `static` job runs that file too: the lost shard could be the one that holds it.
   # The required check is the gate job `Unit tests (vitest)` below, not these.
   unit:
-    name: ${{ matrix.shard == 0 && 'vitest (all files)' || format('vitest ({0}/3)', matrix.shard) }}
+    name: vitest (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3]' || '[0]') }}
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -501,14 +514,6 @@ jobs:
       # One literal step per shard rather than `--shard=${{ matrix.shard }}/3`:
       # src/test/vitestIsolation.test.ts hands every vitest command in this file
       # to vitest's own parser, which rejects an unexpanded expression.
-      - name: Run vitest (all files)
-        if: matrix.shard == 0
-        run: |
-          npx vitest run \
-            --testTimeout=30000 \
-            --reporter=default \
-            --reporter=junit \
-            --outputFile.junit=./vitest-junit.xml
       - name: Run vitest (shard 1 of 3)
         if: matrix.shard == 1
         run: |
