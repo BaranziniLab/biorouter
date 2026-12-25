@@ -114,7 +114,7 @@ In a very large workspace, the daemon may list fewer of your teams and channels 
 - `daemon status` prints the pid, or exits with `1` and `No Biorouter daemon is running for this profile.` (code `crew_daemon_not_running`), also when a daemon that crashed left its files behind.
 - `daemon start` starts the daemon. While one is running it refuses with `A Biorouter daemon is already running for this profile. Stop it first with biorouter crew daemon stop.` Most commands start the daemon for you.
 - `daemon stop` stops it for the desktop app too. Closing the app does not stop it. An open desktop app starts a new one right away and reconnects by itself.
-- A daemon that starts connects every workspace you had connected, a few seconds later and without a prompt. One you disconnected stays off.
+- A daemon that starts connects every workspace you had connected, a few seconds later and without a prompt. One you disconnected stays off, except at the first start after an older version, which did not remember it.
 
 A message that starts `Restart the shared Biorouter daemon` means the daemon is older than the command, so run `daemon stop`, then the command again. For the same problem in the desktop app, see [Replace an old background service](connections-and-troubleshooting.md#replace-an-old-background-service). After a message that starts `Stop accepted, but`, wait until `daemon status` shows no daemon.
 

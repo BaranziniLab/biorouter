@@ -39,7 +39,7 @@ The status row shows "Connected", and your channels appear. A failed attempt add
 
 On a Mac or a Linux computer, quitting Biorouter leaves the background service running and the workspace connected. When you reopen Biorouter, it connects to the service without asking you anything ([The background service](getting-started.md#the-background-service)). A pending join shows the same code, or finishes by itself.
 
-When your computer restarts, and on Windows when you quit Biorouter, the service stops. It starts again when you open Biorouter, and after a few seconds it connects every workspace you had connected, without a click. The same happens the first time you open Biorouter after an update. If a server wants a password or a code, [sign in](#sign-in-to-the-server). A workspace you disconnected stays off. On a Mac, and on some Linux computers, unread counts and notifications start only [once you open the workspace in Crew](messages-and-files.md#unread-messages).
+When your computer restarts, and on Windows when you quit Biorouter, the service stops. It starts again when you open Biorouter, and after a few seconds it connects every workspace you had connected, without a click. The same happens the first time you open Biorouter after an update. If a server wants a password or a code, [sign in](#sign-in-to-the-server). A workspace you disconnected stays off, with one exception: the first start after an older version connects it too ([Disconnect from a workspace](#disconnect-from-a-workspace)). On a Mac, and on some Linux computers, unread counts and notifications start only [once you open the workspace in Crew](messages-and-files.md#unread-messages).
 
 ### Disconnect from a workspace
 
