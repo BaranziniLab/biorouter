@@ -2,9 +2,10 @@
 //! real pseudo terminal: the real `biorouter session` against a scripted model on loopback, in a
 //! fresh root.
 //!
-//! Enter alone never approves. A question opens on Deny or No, and what was typed while the
-//! reply was still running (an Enter held, or one that ends a sentence) neither answers it nor
-//! moves its choice. The full screen chat's own loop is tested key by key beside it, in
+//! Enter alone never approves. A question opens on Deny or No, its first answer, so the keys
+//! that move up lead nowhere, and what was typed while the reply was still running (an Enter
+//! held, or one that ends a sentence) neither answers it nor moves its choice. The full screen
+//! chat's own loop is tested key by key beside it, in
 //! `session::tui::tests`; here it answers one real card. The Biorouter Copilot question is
 //! tested in `session::tests`, where nothing can start Copilot.
 #![cfg(unix)]
@@ -35,6 +36,10 @@ const DOWN: &str = "\x1b[B";
 /// The key that `refused_while_typing` types over and over. The terminal's echo of it, and the
 /// bell it rings when its line is full, are left out of what a chat shows.
 const FLOOD: u8 = b'~';
+/// What the ordinary chat says of a question that it did not ask, after what it refused.
+const NOT_ASKED: &str = "keys were still arriving when the question opened. If you pasted text, \
+                         part of it was dropped and the rest goes to the chat as your next \
+                         messages.";
 /// What the ordinary chat writes when it reads the next message.
 const PROMPT: &str = "\x1b[?2004h";
 
@@ -278,7 +283,7 @@ impl Chat {
         self.keyboard.write_all(keys).expect("press keys");
     }
 
-    /// The arrows in `moves` one by one, as a person presses them, then Enter.
+    /// The keys in `moves` one by one, as a person presses them, then Enter.
     fn choose(&mut self, moves: &[&str]) {
         for key in moves {
             self.press(key.as_bytes());
@@ -363,6 +368,22 @@ impl Chat {
         );
     }
 
+    /// Waits for the plan's question to be answered with No: the chat asks for the next message.
+    fn no_plan_started(&mut self) {
+        let deadline = Instant::now() + PATIENCE;
+        while !String::from_utf8_lossy(&self.screen.lock().unwrap()[self.seen..]).contains(PROMPT) {
+            assert!(
+                self.turns.try_recv().is_err() && Instant::now() < deadline,
+                "the plan was started without a Yes: {}",
+                self.shown()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.wait_for(PROMPT);
+        assert!(self.turns.try_recv().is_err(), "started: {}", self.shown());
+        assert_eq!(self.saved_mode(), "approve");
+    }
+
     /// The permission mode that `config.yaml` holds.
     fn saved_mode(&self) -> String {
         let yaml = std::fs::read_to_string(self.root.path().join("config/config.yaml"))
@@ -378,7 +399,7 @@ impl Chat {
     fn close_terminal(&mut self) {
         self.closing.store(true, Ordering::SeqCst);
         // The choice moves, and drawing that ends the reader's last read.
-        self.press(UP.as_bytes());
+        self.press(DOWN.as_bytes());
         self.reader.take().unwrap().join().expect("reader");
         self.keyboard = std::fs::File::open("/dev/null").expect("null");
         let deadline = Instant::now() + PATIENCE;
@@ -430,47 +451,49 @@ impl Drop for Chat {
     }
 }
 
-/// Every way to answer the question `ask` raises in the ordinary chat. `allow` is the arrow keys
-/// from Deny to the one time Allow.
-fn ordinary_chat(mode: &str, question: &str, allow: &[&str], ask: impl Fn(&Chat, usize) -> Ask) {
+/// Every way to answer the question `ask` raises in the ordinary chat. It opens on Deny, and the
+/// answer below that allows once. `ask` is given a number above the last one.
+fn ordinary_chat(mode: &str, question: &str, ask: impl Fn(&Chat, usize) -> Ask) {
     // An answered question is drawn again with a hollow mark.
     let question = &format!("◆  {question}");
     let mut chat = Chat::start(mode, true);
     chat.press(b"go\r");
     let mut turn = chat.next_turn();
     let down_enter = format!("{DOWN}\r");
-    let up_enter = format!("{UP}{UP}\r");
-    let typed: [&[u8]; 6] = [
-        b"",
-        ENTER,
-        b"\r\r\r",
-        down_enter.as_bytes(),
-        up_enter.as_bytes(),
-        // cliclack's list also moves on h, j, k and l.
-        b"look, ok\r",
+    // What was typed before the question opened, and what is pressed before Enter once it waits.
+    // cliclack's list also moves up on h and k, and down on j and l.
+    let denials: [(&[u8], &[&str]); 8] = [
+        (b"", &[]),
+        (b"", &["o", "k"]),
+        (b"", &[UP]),
+        (b"", &["h"]),
+        (ENTER, &[]),
+        (b"\r\r\r", &[]),
+        (down_enter.as_bytes(), &[]),
+        (b"later\r", &[]),
     ];
-    for (n, typed) in typed.into_iter().enumerate() {
-        let denied = ask(&chat, 10 + n);
+    for (n, (typed, pressed)) in denials.into_iter().enumerate() {
+        let denied = ask(&chat, 10 * n);
         chat.raise(turn, &denied, typed, question);
-        chat.press(ENTER);
+        chat.choose(pressed);
         turn = chat.next_turn();
         assert!(
             !(denied.ran)(),
-            "Enter alone approved a call, after {typed:?} was typed: {}",
+            "{pressed:?} and Enter approved a call, after {typed:?} was typed: {}",
             chat.shown()
         );
-        // Halfway, because the sixth refusal in a row is the last call that asks at all.
-        if n == 2 {
-            let allowed = ask(&chat, 3);
+        // In between, because the sixth refusal in a row is the last call that asks at all.
+        if n % 3 == 2 {
+            let allowed = ask(&chat, 10 * n + 5);
             chat.raise(turn, &allowed, b"", question);
-            chat.choose(allow);
+            chat.choose(&[DOWN]);
             turn = chat.next_turn();
             assert!((allowed.ran)(), "Allow did not run it: {}", chat.shown());
         }
     }
 
     // Ctrl+C, then Esc: each ends the turn and the chat asks for the next message.
-    for (n, key) in [(20, b"\x03"), (21, b"\x1b")] {
+    for (n, key) in [(100, b"\x03"), (101, b"\x1b")] {
         let left = ask(&chat, n);
         chat.raise(turn, &left, b"", question);
         chat.press(key);
@@ -488,7 +511,7 @@ fn touches(path: PathBuf) -> Box<dyn Fn() -> bool> {
 #[test]
 fn a_tool_call_in_the_ordinary_chat() {
     let question = "Biorouter would like to call the above tool, do you allow?";
-    ordinary_chat("approve", question, &[UP, UP], |chat, n| Ask {
+    ordinary_chat("approve", question, |chat, n| Ask {
         tool: "developer__shell",
         input: json!({"command": format!("touch ran-{n}")}),
         ran: touches(chat.root.path().join(format!("work/ran-{n}"))),
@@ -498,7 +521,7 @@ fn a_tool_call_in_the_ordinary_chat() {
 /// A card that says why it asks, so it offers no "Always allow".
 #[test]
 fn a_tool_call_with_a_warning_in_the_ordinary_chat() {
-    ordinary_chat("auto", "Do you allow this tool call?", &[UP], |chat, n| {
+    ordinary_chat("auto", "Do you allow this tool call?", |chat, n| {
         let file = chat.root.path().join(format!("home/.mozilla/ran-{n}"));
         Ask {
             tool: "developer__shell",
@@ -510,28 +533,23 @@ fn a_tool_call_with_a_warning_in_the_ordinary_chat() {
 
 #[test]
 fn a_folder_outside_the_working_folder_in_the_ordinary_chat() {
-    ordinary_chat(
-        "auto",
-        "Do you allow this tool call?",
-        &[DOWN],
-        |chat, n| {
-            // A folder of its own: a refused one stays refused for the turn.
-            let folder = chat.root.path().join(format!("outside-{n}"));
-            std::fs::create_dir_all(&folder).expect("outside folder");
-            let file = folder.join("ran.txt");
-            Ask {
-                tool: "developer__text_editor",
-                input: json!({"command": "write", "path": file, "file_text": "ran"}),
-                ran: touches(file),
-            }
-        },
-    );
+    ordinary_chat("auto", "Do you allow this tool call?", |chat, n| {
+        // A folder of its own: a refused one stays refused for the turn.
+        let folder = chat.root.path().join(format!("outside-{n}"));
+        std::fs::create_dir_all(&folder).expect("outside folder");
+        let file = folder.join("ran.txt");
+        Ask {
+            tool: "developer__text_editor",
+            input: json!({"command": "write", "path": file, "file_text": "ran"}),
+            ran: touches(file),
+        }
+    });
 }
 
 /// Raising the turn limit asks; every raise here is above the last.
 #[test]
 fn a_settings_card_in_the_ordinary_chat() {
-    ordinary_chat("auto", "Make this change?", &[UP], |chat, n| {
+    ordinary_chat("auto", "Make this change?", |chat, n| {
         let config = chat.root.path().join("config/config.yaml");
         let turns = 2000 + n;
         Ask {
@@ -558,7 +576,7 @@ fn a_tool_call_while_keys_keep_arriving_in_the_ordinary_chat() {
         refused = chat.refused_while_typing(
             || turn.call(&format!("toolu_{n}"), "developer__shell", &call),
             "◆  Biorouter would like to call the above tool",
-            "Not allowed: keys were still arriving when the question opened.",
+            &format!("Not allowed: {NOT_ASKED}"),
         );
         turn = chat.next_turn();
         assert!(
@@ -592,7 +610,7 @@ fn a_plan_while_keys_keep_arriving_in_the_ordinary_chat() {
         let refused = chat.refused_while_typing(
             || planner.say_at_once("1. Write the file."),
             "◆  Do you want to clear message history & act on this plan?",
-            "The plan was not started: keys were still arriving when the question opened.",
+            &format!("The plan was not started: {NOT_ASKED}"),
         );
         chat.wait_for(PROMPT);
         assert!(chat.turns.try_recv().is_err(), "started: {}", chat.shown());
@@ -609,29 +627,30 @@ fn a_plan_while_keys_keep_arriving_in_the_ordinary_chat() {
 fn a_plan_in_the_ordinary_chat() {
     let mut chat = Chat::start("approve", true);
     let down_enter = format!("{DOWN}\r");
-    let typed: [&[u8]; 6] = [
-        b"",
-        ENTER,
-        b"\r\r\r",
-        down_enter.as_bytes(),
-        // cliclack takes y as the answer Yes.
-        b"y",
-        b"look, ok yes\r",
+    // Typed before the question opened, and pressed before Enter once it waits.
+    let refusals: [(&[u8], &[&str]); 9] = [
+        (b"", &[]),
+        (ENTER, &[]),
+        (b"\r\r\r", &[]),
+        (down_enter.as_bytes(), &[]),
+        (b"later, yes\r", &[]),
+        // A y that ends what the person was typing starts nothing.
+        (b"", &["y"]),
+        (b"", &[UP]),
+        (b"", &["h"]),
+        (b"", &["o", "k"]),
     ];
-    for (n, typed) in typed.into_iter().enumerate() {
+    for (typed, pressed) in refusals {
         chat.plan(typed);
-        chat.press(if n == 0 { b"\x1b" } else { ENTER });
-        chat.wait_for(PROMPT);
-        assert!(
-            chat.turns.try_recv().is_err(),
-            "the plan was started without a Yes, after {typed:?} was typed: {}",
-            chat.shown()
-        );
-        assert_eq!(chat.saved_mode(), "approve", "after {typed:?} was typed");
+        chat.choose(pressed);
+        chat.no_plan_started();
     }
+    chat.plan(b"");
+    chat.press(b"\x1b");
+    chat.no_plan_started();
 
     chat.plan(b"");
-    chat.choose(&[UP]);
+    chat.choose(&[DOWN]);
     let act = chat.next_turn();
     assert!(act.request.contains("1. Write the file."));
     assert_eq!(chat.saved_mode(), "auto", "while the plan is carried out");
@@ -646,7 +665,7 @@ fn a_plan_in_the_ordinary_chat() {
 fn a_plan_that_fails_in_the_ordinary_chat() {
     let mut chat = Chat::start("approve", true);
     chat.plan(b"");
-    chat.choose(&[UP]);
+    chat.choose(&[DOWN]);
     let act = chat.next_turn();
     let ask = Ask {
         tool: "developer__shell",
@@ -671,7 +690,7 @@ fn a_tool_call_in_the_full_screen_chat() {
     let mut chat = Chat::start("approve", false);
     chat.press(b"go\r");
     let mut turn = chat.next_turn();
-    let answers: [(&[&str], bool); 2] = [(&[], false), (&[UP, UP], true)];
+    let answers: [(&[&str], bool); 2] = [(&[], false), (&[DOWN], true)];
     for (n, (moves, runs)) in answers.into_iter().enumerate() {
         let file = chat.root.path().join(format!("work/ran-{n}"));
         let ask = Ask {
