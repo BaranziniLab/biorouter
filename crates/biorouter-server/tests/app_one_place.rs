@@ -2732,6 +2732,42 @@ fn an_older_conversation_is_judged_by_a_model_that_cannot_be_built() {
     });
 }
 
+/// An older conversation with a private profile holds what the profile said in the main chat too.
+/// Once its page was opened, the main chat is read and answered as a private one: without the
+/// person's proof nobody reads it, and a message of the desktop does not send its words to the
+/// public model it had.
+#[test]
+fn an_older_conversation_that_is_judged_private_is_private_in_the_desktop() {
+    with_the_daemon(|daemon| async move {
+        const SAID: &str = "bed eleven, 40.2 degrees";
+        let app = App::new(
+            daemon,
+            "one-place-1960-critic",
+            json!({
+                "model": ollama(CLOUD),
+                "orchestration": {"agents": {"critic": {"model": ollama(HOME)}}},
+            }),
+        );
+        let main = app
+            .has_an_older_chat("one-browser", "Ward round", CLOUD, says(SAID))
+            .await;
+        app.has_an_older_chat("one-browser:critic", "Bed eleven", HOME, says(SAID))
+            .await;
+
+        let page = app.opens().await;
+        assert_eq!(page.main(), main);
+        assert_eq!(app.place(&main).await, (true, true));
+        assert_eq!(app.row(&main).await, (CLOUD.to_string(), true));
+        let read = client()
+            .get(format!("http://{}/sessions/{main}", daemon.addr))
+            .header("X-Secret-Key", SECRET);
+        assert_eq!(read.send().await.unwrap().status(), 403);
+        app.is_told(&main, "and bed twelve?").await;
+        no_public_model_was_sent(SAID);
+        no_public_model_was_sent("and bed twelve?");
+    });
+}
+
 /// Nobody can tell what the model of an older conversation was when its provider is not set up
 /// any more. The page does not open, it says what to do, and nothing is decided for good.
 #[test]
