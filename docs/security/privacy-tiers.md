@@ -676,7 +676,10 @@ shared state.
     tool that names `workspace/`. An application can have such tools. A shell and `text_editor` work
     in the folder that Biorouter was started in, which can be `workspace` itself, so their calls
     count whatever they name.
-  - The chat that built the application counts by a call that names `workspace/`.
+  - The chat that built the application counts by a call that names `workspace/`. A call of a shell
+    or of `text_editor` counts there when its text contains the word `workspace` at all, with or
+    without a slash, in capitals or not: `cd workspace && cp a b`. Its other calls of these two do
+    not count.
   - Every other chat counts by an `update_app` or `create_app` of this application with a file of
     `workspace`. A script with one of the two and the word `workspace` counts for every application.
   - A script that names one of the other tools counts like a call of it.
@@ -691,7 +694,7 @@ shared state.
   used `files_write` or `compute` and says nothing about its application, because its page sent no
   client id or because it is a copy. Such a chat counts for every application, and a script in it
   that only names `files_write` or a tool of `compute` is enough. A shell, `text_editor` and the
-  name `workspace/` do not count there. Many private chats of a person have them, and each would
+  word `workspace` do not count there. Many private chats of a person have them, and each would
   count for every application.
 - **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
   saved state is sent to the page: it is private when one of its rows is, or when it has a saved
@@ -714,9 +717,13 @@ What this does not cover:
   page's source imports into the page.
 - What the page's code keeps in the browser or hands to another open page, and what a person types.
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
-- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since,
-  or when it wrote them with a shell or `text_editor` and its row does not say of which application
-  it is. The row of a sub-agent does not.
+- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since.
+- Some files a private chat wrote in those versions with a command or `text_editor`. They did not
+  record where a command ran. So a file may not be recognized when a sub-agent, a copied chat or the
+  chat that built the application wrote it with a call whose text does not name the folder. The row
+  of a sub-agent does not say whose it is. Its calls of these tools do not count even when they name
+  the folder, and neither do those of any other private chat that says nothing about the
+  application.
 - Bases that were recorded as public although they hold private text.
 - Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
   the application, when a person goes back to the older version and updates again.
