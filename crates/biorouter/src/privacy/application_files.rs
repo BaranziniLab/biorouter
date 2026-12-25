@@ -116,7 +116,7 @@ fn names_the_files_of(call: &CallToolRequestParams, app: &Manifest) -> bool {
     let (text, id) = (text_of(call).to_lowercase(), app.id.to_lowercase());
     let mut after = text
         .rmatch_indices(&id)
-        .map(|(at, _)| &text[at + id.len()..]);
+        .filter_map(|(at, _)| text.get(at + id.len()..));
     if uses(call, &OF_THE_COMPUTER) {
         // `notes-2` is another application than `notes`. What stands before the id is not asked: it
         // can be an option, `-Cnotes/workspace`.
