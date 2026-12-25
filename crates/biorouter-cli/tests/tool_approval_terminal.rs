@@ -1,10 +1,12 @@
-//! The question that asks before a tool runs, answered at a real pseudo terminal: the real
-//! `biorouter session` against a scripted model on loopback, in a fresh root.
+//! The questions that ask before a tool runs and before a plan is carried out, answered at a
+//! real pseudo terminal: the real `biorouter session` against a scripted model on loopback, in a
+//! fresh root.
 //!
-//! Enter alone never approves. The question opens on Deny, and what was typed while the reply
-//! was still running (an Enter held, or one that ends a sentence) neither answers it nor moves
-//! its choice. The full screen chat's own loop is tested key by key beside it, in
-//! `session::tui::tests`; here it answers one real card.
+//! Enter alone never approves. A question opens on Deny or No, and what was typed while the
+//! reply was still running (an Enter held, or one that ends a sentence) neither answers it nor
+//! moves its choice. The full screen chat's own loop is tested key by key beside it, in
+//! `session::tui::tests`; here it answers one real card. The Biorouter Copilot question is
+//! tested in `session::tests`, where nothing can start Copilot.
 #![cfg(unix)]
 
 #[path = "../src/test_sandbox.rs"]
@@ -15,7 +17,9 @@ use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -28,12 +32,30 @@ const STILL: Duration = Duration::from_millis(600);
 const ENTER: &[u8] = b"\r";
 const UP: &str = "\x1b[A";
 const DOWN: &str = "\x1b[B";
+/// The key that `refused_while_typing` types over and over. The terminal's echo of it, and the
+/// bell it rings when its line is full, are left out of what a chat shows.
+const FLOOD: u8 = b'~';
+/// What the ordinary chat writes when it reads the next message.
+const PROMPT: &str = "\x1b[?2004h";
 
-/// One request of the chat's turn, waiting for its reply.
-struct ModelTurn(TcpStream);
+/// One request of the chat's turn, or of its planner, waiting for its reply.
+struct ModelTurn {
+    connection: TcpStream,
+    request: String,
+}
 
 impl ModelTurn {
-    fn reply(mut self, block: Value, delta: Value, stop: &str) {
+    fn send(mut self, kind: &str, body: &str) {
+        // The chat may be gone by now (a cancelled turn); its own checks say so.
+        let _ = write!(
+            self.connection,
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
+
+    fn reply(self, block: Value, delta: Value, stop: &str) {
         let events = [
             json!({"type": "message_start", "message": {"id": "msg", "model": "claude-sonnet-4-5",
                 "usage": {"input_tokens": 3, "output_tokens": 1}}}),
@@ -48,13 +70,15 @@ impl ModelTurn {
             .iter()
             .map(|event| format!("data: {event}\n\n"))
             .collect();
-        // The chat may be gone by now (a cancelled turn); its own checks say so.
-        let _ = write!(
-            self.0,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\
-             Connection: close\r\n\r\n{body}",
-            body.len()
-        );
+        self.send("text/event-stream", &body);
+    }
+
+    /// The answer to a request that does not stream, as the planner's does not.
+    fn say_at_once(self, text: &str) {
+        let message = json!({"id": "msg", "type": "message", "role": "assistant",
+            "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 1}});
+        self.send("application/json", &message.to_string());
     }
 
     fn say(self, text: &str) {
@@ -74,8 +98,9 @@ impl ModelTurn {
     }
 }
 
-/// A model on loopback. A request that offers tools is a turn of the chat, handed to the test;
-/// any other (a title) is answered at once.
+/// A model on loopback. A request that offers tools is a turn of the chat, handed to the test,
+/// and so is one to the planner. Whether the planner's answer is a plan is always answered yes,
+/// and any other request (a title) is answered at once.
 fn scripted_model() -> (String, mpsc::Receiver<ModelTurn>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback model");
     let host = format!("http://{}", listener.local_addr().unwrap());
@@ -104,9 +129,17 @@ fn scripted_model() -> (String, mpsc::Receiver<ModelTurn>) {
                     break Some(body.to_string());
                 }
             };
-            let Some(body) = body else { continue };
-            let turn = ModelTurn(stream);
-            if !body.contains("\"tools\":[") {
+            let Some(request) = body else { continue };
+            let is_a_turn =
+                request.contains("\"tools\":[") || request.contains("You are a specialized");
+            let is_it_a_plan = request.contains("Reply only with the classification label");
+            let turn = ModelTurn {
+                connection: stream,
+                request,
+            };
+            if is_it_a_plan {
+                turn.say_at_once("plan");
+            } else if !is_a_turn {
                 turn.say("ok");
             } else if turns.send(turn).is_err() {
                 return;
@@ -127,6 +160,9 @@ struct Chat {
     child: Child,
     keyboard: std::fs::File,
     screen: Arc<Mutex<Vec<u8>>>,
+    /// Reads the terminal into `screen` until `closing`, which it looks at after each read.
+    reader: Option<JoinHandle<()>>,
+    closing: Arc<AtomicBool>,
     seen: usize,
     turns: mpsc::Receiver<ModelTurn>,
     root: tempfile::TempDir,
@@ -143,14 +179,19 @@ impl Chat {
         std::fs::write(
             root.path().join("config/config.yaml"),
             format!(
-                "BIOROUTER_MODE: {mode}\nBIOROUTER_MAX_TURNS: 100\nextensions:\n  code_execution:\n    enabled: false\n    \
-                 type: platform\n    name: code_execution\n    description: ''\n    bundled: \
-                 true\n    available_tools: []\n"
+                "BIOROUTER_MODE: {mode}\nBIOROUTER_MAX_TURNS: 100\nBIOROUTER_PLANNER_PROVIDER: \
+                 anthropic\nBIOROUTER_PLANNER_MODEL: claude-sonnet-4-5\nextensions:\n  \
+                 code_execution:\n    enabled: false\n    type: platform\n    name: \
+                 code_execution\n    description: ''\n    bundled: true\n    available_tools: []\n"
             ),
         )
         .expect("config");
         let (host, turns) = scripted_model();
 
+        // Terminals and chats are made one at a time, so that no chat inherits the keyboard end
+        // of a terminal, its own or another test's: only then does closing it end the terminal.
+        static STARTING: Mutex<()> = Mutex::new(());
+        let starting = STARTING.lock().unwrap();
         let (mut master, mut slave) = (-1, -1);
         let size = libc::winsize {
             ws_row: 40,
@@ -173,6 +214,9 @@ impl Chat {
         // SAFETY: both descriptors are new and owned by nothing else.
         let (master, slave) =
             unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        // SAFETY: `master` is open.
+        let rc = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        assert_eq!(rc, 0, "close on exec: {}", std::io::Error::last_os_error());
         // SAFETY: `slave` is open and `size` outlives the call.
         let rc = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &size) };
         assert_eq!(rc, 0, "winsize: {}", std::io::Error::last_os_error());
@@ -197,31 +241,36 @@ impl Chat {
         }
         let child = command.spawn().expect("session process");
         drop(command);
+        drop(starting);
 
         let keyboard = std::fs::File::from(master);
         let mut reader = keyboard.try_clone().expect("reader");
         let screen = Arc::new(Mutex::new(Vec::new()));
         let shown = Arc::clone(&screen);
-        std::thread::spawn(move || {
+        let closing = Arc::new(AtomicBool::new(false));
+        let closed = Arc::clone(&closing);
+        let reader = std::thread::spawn(move || {
             let mut bytes = [0u8; 4096];
             while let Ok(count @ 1..) = reader.read(&mut bytes) {
-                shown.lock().unwrap().extend_from_slice(&bytes[..count]);
+                let drawn = bytes[..count].iter().filter(|b| ![FLOOD, 7].contains(b));
+                shown.lock().unwrap().extend(drawn);
+                if closed.load(Ordering::SeqCst) {
+                    break;
+                }
             }
         });
         let mut chat = Self {
             child,
             keyboard,
             screen,
+            reader: Some(reader),
+            closing,
             seen: 0,
             turns,
             root,
             calls: 0,
         };
-        chat.wait_for(if classic {
-            "\x1b[?2004h"
-        } else {
-            "Send a message"
-        });
+        chat.wait_for(if classic { PROMPT } else { "Send a message" });
         chat
     }
 
@@ -292,6 +341,86 @@ impl Chat {
         );
         assert!(!(ask.ran)(), "it ran before it was answered");
     }
+
+    /// Asks for a plan with `typed` typed while the planner works, and waits for the question
+    /// whether to carry it out. The question must then still be waiting.
+    fn plan(&mut self, typed: &[u8]) {
+        self.press(b"/plan write the file\r");
+        let planner = self.next_turn();
+        self.press(typed);
+        std::thread::sleep(Duration::from_millis(200));
+        planner.say_at_once("1. Write the file.");
+        self.wait_for("◆  Do you want to clear message history & act on this plan?");
+        let started = self.turns.recv_timeout(STILL).is_ok();
+        let answered =
+            String::from_utf8_lossy(&self.screen.lock().unwrap()[self.seen..]).contains(PROMPT);
+        assert!(
+            !started && !answered,
+            "{typed:?}, typed before the question, answered it (started: {started}, saved mode: \
+             {}): {}",
+            self.saved_mode(),
+            self.shown()
+        );
+    }
+
+    /// The permission mode that `config.yaml` holds.
+    fn saved_mode(&self) -> String {
+        let yaml = std::fs::read_to_string(self.root.path().join("config/config.yaml"))
+            .expect("read the config");
+        yaml.lines()
+            .find_map(|line| line.strip_prefix("BIOROUTER_MODE: "))
+            .unwrap_or_else(|| panic!("no saved mode: {yaml}"))
+            .to_string()
+    }
+
+    /// Closes the terminal under a question that waits, so its answer cannot be read, and waits
+    /// for the chat to end.
+    fn close_terminal(&mut self) {
+        self.closing.store(true, Ordering::SeqCst);
+        // The choice moves, and drawing that ends the reader's last read.
+        self.press(UP.as_bytes());
+        self.reader.take().unwrap().join().expect("reader");
+        self.keyboard = std::fs::File::open("/dev/null").expect("null");
+        let deadline = Instant::now() + PATIENCE;
+        while self.child.try_wait().expect("wait").is_none() {
+            assert!(Instant::now() < deadline, "the chat outlived its terminal");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Raises `question` with keys that keep arriving, as a large paste does. True when it was
+    /// not asked, which the line `why` says. The keys may pause just as it opens: it is then
+    /// asked, and Enter says no to it.
+    fn refused_while_typing(&mut self, raise: impl FnOnce(), question: &str, why: &str) -> bool {
+        let mut keyboard = self.keyboard.try_clone().expect("keyboard");
+        let typing = Arc::new(AtomicBool::new(true));
+        let still = Arc::clone(&typing);
+        std::thread::spawn(move || {
+            while still.load(Ordering::SeqCst) && keyboard.write_all(&[FLOOD; 1024]).is_ok() {}
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        raise();
+        let deadline = Instant::now() + PATIENCE;
+        let refused = loop {
+            let shown =
+                String::from_utf8_lossy(&self.screen.lock().unwrap()[self.seen..]).into_owned();
+            if shown.contains(why) || shown.contains(question) {
+                break shown.contains(why);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "neither asked nor refused: {}",
+                self.shown()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        typing.store(false, Ordering::SeqCst);
+        self.wait_for(if refused { why } else { question });
+        if !refused {
+            self.press(ENTER);
+        }
+        refused
+    }
 }
 
 impl Drop for Chat {
@@ -345,7 +474,7 @@ fn ordinary_chat(mode: &str, question: &str, allow: &[&str], ask: impl Fn(&Chat,
         let left = ask(&chat, n);
         chat.raise(turn, &left, b"", question);
         chat.press(key);
-        chat.wait_for("\x1b[?2004h");
+        chat.wait_for(PROMPT);
         assert!(!(left.ran)(), "{key:?} ran it: {}", chat.shown());
         chat.press(b"go on\r");
         turn = chat.next_turn();
@@ -414,6 +543,126 @@ fn a_settings_card_in_the_ordinary_chat() {
             }),
         }
     });
+}
+
+/// A question that opens while a large paste still arrives is not asked: the call is denied, one
+/// line says why, and the chat goes on.
+#[test]
+fn a_tool_call_while_keys_keep_arriving_in_the_ordinary_chat() {
+    let mut chat = Chat::start("approve", true);
+    chat.press(b"go\r");
+    let mut turn = chat.next_turn();
+    let mut refused = false;
+    for n in 1..=20 {
+        let call = json!({"command": format!("touch ran{n}")});
+        refused = chat.refused_while_typing(
+            || turn.call(&format!("toolu_{n}"), "developer__shell", &call),
+            "◆  Biorouter would like to call the above tool",
+            "Not allowed: keys were still arriving when the question opened.",
+        );
+        turn = chat.next_turn();
+        assert!(
+            !chat.root.path().join(format!("work/ran{n}")).exists(),
+            "it ran: {}",
+            chat.shown()
+        );
+        if refused {
+            break;
+        }
+    }
+    assert!(refused, "every question was asked: {}", chat.shown());
+    assert!(
+        turn.request.contains("Nobody allowed this tool call"),
+        "the model was told something else: {}",
+        turn.request
+    );
+    turn.say("Then not.");
+    chat.wait_for(PROMPT);
+    chat.press(b"go on\r");
+    chat.next_turn();
+}
+
+/// The same for a plan: it is not started, and the saved mode stays as it was.
+#[test]
+fn a_plan_while_keys_keep_arriving_in_the_ordinary_chat() {
+    let mut chat = Chat::start("approve", true);
+    chat.press(b"/plan write the file\r");
+    let refused = (1..=20).any(|_| {
+        let planner = chat.next_turn();
+        let refused = chat.refused_while_typing(
+            || planner.say_at_once("1. Write the file."),
+            "◆  Do you want to clear message history & act on this plan?",
+            "The plan was not started: keys were still arriving when the question opened.",
+        );
+        chat.wait_for(PROMPT);
+        assert!(chat.turns.try_recv().is_err(), "started: {}", chat.shown());
+        assert_eq!(chat.saved_mode(), "approve");
+        // Plan mode holds, so the next message asks the planner again.
+        chat.press(b"again\r");
+        refused
+    });
+    assert!(refused, "every question was asked: {}", chat.shown());
+    chat.next_turn();
+}
+
+#[test]
+fn a_plan_in_the_ordinary_chat() {
+    let mut chat = Chat::start("approve", true);
+    let down_enter = format!("{DOWN}\r");
+    let typed: [&[u8]; 6] = [
+        b"",
+        ENTER,
+        b"\r\r\r",
+        down_enter.as_bytes(),
+        // cliclack takes y as the answer Yes.
+        b"y",
+        b"look, ok yes\r",
+    ];
+    for (n, typed) in typed.into_iter().enumerate() {
+        chat.plan(typed);
+        chat.press(if n == 0 { b"\x1b" } else { ENTER });
+        chat.wait_for(PROMPT);
+        assert!(
+            chat.turns.try_recv().is_err(),
+            "the plan was started without a Yes, after {typed:?} was typed: {}",
+            chat.shown()
+        );
+        assert_eq!(chat.saved_mode(), "approve", "after {typed:?} was typed");
+    }
+
+    chat.plan(b"");
+    chat.choose(&[UP]);
+    let act = chat.next_turn();
+    assert!(act.request.contains("1. Write the file."));
+    assert_eq!(chat.saved_mode(), "auto", "while the plan is carried out");
+    act.say("Done.");
+    chat.wait_for(PROMPT);
+    assert_eq!(chat.saved_mode(), "approve");
+}
+
+/// The saved mode is put back when the step that carries out the plan ends with an error too,
+/// here because the terminal is gone while a call of that step asks.
+#[test]
+fn a_plan_that_fails_in_the_ordinary_chat() {
+    let mut chat = Chat::start("approve", true);
+    chat.plan(b"");
+    chat.choose(&[UP]);
+    let act = chat.next_turn();
+    let ask = Ask {
+        tool: "developer__shell",
+        input: json!({"command": "touch ran"}),
+        ran: touches(chat.root.path().join("work/ran")),
+    };
+    chat.raise(
+        act,
+        &ask,
+        b"",
+        "◆  Biorouter would like to call the above tool",
+    );
+    assert_eq!(chat.saved_mode(), "auto", "while the plan is carried out");
+    chat.close_terminal();
+    assert!(!(ask.ran)(), "it ran without an answer");
+    assert_eq!(chat.saved_mode(), "approve");
 }
 
 /// The full screen chat at a real terminal: Enter alone denies, and the arrows still allow.

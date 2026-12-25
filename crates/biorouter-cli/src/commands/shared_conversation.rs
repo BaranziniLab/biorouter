@@ -2036,17 +2036,14 @@ pub(crate) fn discard_terminal_input() -> Result<()> {
             std::io::Error::last_os_error()
         );
         // The loop below stops at the first record that is no event (Shift pressed alone), so
-        // the console's own queue is emptied first.
+        // the console's own queue is emptied first. That only helps the loop, so its failure
+        // is no failure here.
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
             let console = std::io::stdin().as_raw_handle();
             // SAFETY: stdin is a console; the call discards pending input only.
-            ensure!(
-                unsafe { winapi::um::wincon::FlushConsoleInputBuffer(console.cast()) } != 0,
-                "Couldn't discard terminal input: {}",
-                std::io::Error::last_os_error()
-            );
+            let _ = unsafe { winapi::um::wincon::FlushConsoleInputBuffer(console.cast()) };
         }
         for _ in 0..1024 {
             if !crossterm::event::poll(std::time::Duration::ZERO)? {

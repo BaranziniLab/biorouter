@@ -1740,10 +1740,27 @@ async fn run_choice_modal(
     rx: &mut Events,
     modal: PermissionModal,
 ) -> Result<Option<usize>> {
+    answer_choice_modal(app, rx, modal, |app| tui.draw(app)).await
+}
+
+/// [`run_choice_modal`] with the screen as `draw`, so a test answers it without a terminal.
+async fn answer_choice_modal(
+    app: &mut App,
+    rx: &mut Events,
+    modal: PermissionModal,
+    mut draw: impl FnMut(&mut App) -> Result<()>,
+) -> Result<Option<usize>> {
     let len = modal.options.len().max(1);
     app.modal = Some(modal);
+    // What was typed before the modal was drawn neither answers it nor moves its choice. Ctrl+C
+    // still cancels.
+    draw(app)?;
+    if discard_typed_ahead(rx) {
+        app.modal = None;
+        return Ok(None);
+    }
     let chosen = loop {
-        tui.draw(app)?;
+        draw(app)?;
         let key = match rx.recv().await {
             Some(Event::Key(key)) => key,
             Some(_) => continue,
@@ -4330,6 +4347,67 @@ mod tests {
             let (answer, _) = answer_card(card.clone(), &[], &[press(KeyCode::Esc)]).await;
             assert_eq!(answer, left, "{card:?}");
         }
+    }
+
+    /// Answers one modal as [`answer_card`] does: `typed` waits when it opens, `pressed` comes
+    /// once it waits for an answer, and then the keyboard goes away, which reads as None.
+    async fn answer_choice(
+        modal: PermissionModal,
+        typed: &[KeyEvent],
+        pressed: &[KeyEvent],
+    ) -> Option<usize> {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+        for key in typed {
+            tx.send(Event::Key(*key)).unwrap();
+        }
+        let mut app = App::new(StatusInfo::default());
+        let keyboard = async move {
+            for key in pressed {
+                let _ = tx.send(Event::Key(*key));
+            }
+        };
+        let modal = answer_choice_modal(&mut app, &mut rx, modal, |_| Ok(()));
+        let (answer, ()) = tokio::join!(biased; modal, keyboard);
+        assert!(app.modal.is_none(), "an answered modal is closed");
+        answer.unwrap()
+    }
+
+    /// Biorouter Copilot's card and the question of `/compact`.
+    #[tokio::test]
+    async fn keys_typed_before_a_choice_opens_never_answer_it_or_move_it() {
+        let (up, down) = (press(KeyCode::Up), press(KeyCode::Down));
+        let (enter, esc) = (press(KeyCode::Enter), press(KeyCode::Esc));
+        let typed: [&[KeyEvent]; 6] = [
+            &[up, up, enter],
+            &[up, up],
+            &[up, enter],
+            &[enter],
+            &[down],
+            &[esc],
+        ];
+        let choices: [fn() -> PermissionModal; 2] = [
+            || computer_use_modal("It can see your apps."),
+            || compact_modal("anthropic").expect("a chat that compacts"),
+        ];
+        for choice in choices {
+            let opens_on = choice().selected;
+            for typed in typed {
+                // Nothing pressed since: it still waited when the keyboard went away.
+                assert_eq!(answer_choice(choice(), typed, &[]).await, None, "{typed:?}");
+                let answer = answer_choice(choice(), typed, &[enter]).await;
+                assert_eq!(answer, Some(opens_on), "after {typed:?}");
+            }
+            // Ctrl+C is the one key that still counts.
+            let typed = [press(KeyCode::Char('x')), ctrl('c'), enter];
+            assert_eq!(answer_choice(choice(), &typed, &[enter]).await, None);
+        }
+        // Enter alone keeps Copilot off, and the arrows still allow it.
+        let copilot = || computer_use_modal("It can see your apps.");
+        let granted = |answer: Option<usize>| super::super::COMPUTER_USE_CHOICES[answer.unwrap()].0;
+        let answer = answer_choice(copilot(), &[up, up, enter], &[enter]).await;
+        assert_eq!(granted(answer), None);
+        let answer = answer_choice(copilot(), &[], &[up, up, enter]).await;
+        assert!(granted(answer).is_some());
     }
 
     /// `/dictionary review` is not a tool approval, so its frame says what it is.
