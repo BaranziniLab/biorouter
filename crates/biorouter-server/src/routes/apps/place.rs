@@ -994,6 +994,9 @@ mod tests {
                 own: reader(true),
             };
             let starts = async {
+                if round % 4 == 1 {
+                    tokio::time::sleep(Duration::from_micros(200 * round)).await;
+                }
                 let cancel = CancellationToken::new();
                 let locks = place.try_lock(None, &cancel)?;
                 let model = a_public_model();
@@ -1015,6 +1018,8 @@ mod tests {
             // The other one gets its turn, and the rule holds again.
             let public = place.turn(&bridge, a_public_model()).await;
             assert_eq!(public.is_err(), taken.is_ok(), "round {round}");
+            door.take("base").await.unwrap();
+            place.says_so_twice().await;
         }
     }
 
@@ -1126,10 +1131,11 @@ mod tests {
         let cancel = CancellationToken::new();
         let locks = place.try_lock(None, &cancel).unwrap();
         let started = place.start(locks, &place.main, None, a_public_model(), &bridge, cancel);
-        let (turn, mut consults) = started.await.unwrap();
+        let (turn, consults) = started.await.unwrap();
         bridge.set_pending_output("the-call".into(), None);
+        assert!(!consults.is_closed());
         drop(turn);
-        assert!(consults.recv().await.is_none());
+        assert!(consults.is_closed());
         assert!(bridge.take_pending_output().is_none());
     }
 

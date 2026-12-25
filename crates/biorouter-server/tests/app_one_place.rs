@@ -1430,11 +1430,14 @@ fn a_stop_reaches_the_profile_that_is_consulted() {
         loader.goes_on();
         assert_eq!(models_sent("twelve beds, too late").len(), 0);
         let sent = SENT.lock().unwrap().clone();
-        let next = sent
-            .iter()
-            .find(|(_, body)| body.contains("and the chairs, loader"));
-        let (_, body) = next.unwrap();
-        assert!(!body.contains("Biorouter stopped"), "{body}");
+        let mut answers = 0;
+        for (_, body) in sent {
+            if body.contains("and the chairs, loader") && body.contains("\"tools\":[{") {
+                answers += 1;
+                assert!(!body.contains("Biorouter stopped"), "{body}");
+            }
+        }
+        assert_eq!(answers, 1);
     });
 }
 

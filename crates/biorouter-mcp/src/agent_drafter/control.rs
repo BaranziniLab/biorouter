@@ -7689,6 +7689,19 @@ mod tests {
         assert!(!bridge.emit_frame(json!({ "x": 1 })));
     }
 
+    #[test]
+    fn a_window_gets_its_answer_and_after_a_reload_the_next_one_does() {
+        let bridge = UiBridge::new();
+        let (mut first, _, window) = bridge.attach_window();
+        let (mut second, _) = bridge.attach();
+        window.answer(json!({ "n": 1 }));
+        assert_eq!(first.try_recv().unwrap()["n"], 1);
+        assert!(second.try_recv().is_err());
+        drop(first);
+        window.answer(json!({ "n": 2 }));
+        assert_eq!(second.try_recv().unwrap()["n"], 2);
+    }
+
     /// The report is a line of the log.
     #[test]
     fn an_uncompilable_state_schema_is_reported_without_what_it_says() {
