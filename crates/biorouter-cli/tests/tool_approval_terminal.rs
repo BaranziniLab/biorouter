@@ -684,13 +684,15 @@ fn a_plan_that_fails_in_the_ordinary_chat() {
     assert_eq!(chat.saved_mode(), "approve");
 }
 
-/// The full screen chat at a real terminal: Enter alone denies, and the arrows still allow.
+/// The full screen chat at a real terminal: Enter alone denies, and so do two Ups and Enter, the
+/// keys that bring back an earlier message. Neither saves a permission. Down still allows.
 #[test]
 fn a_tool_call_in_the_full_screen_chat() {
     let mut chat = Chat::start("approve", false);
     chat.press(b"go\r");
     let mut turn = chat.next_turn();
-    let answers: [(&[&str], bool); 2] = [(&[], false), (&[DOWN], true)];
+    let permissions = chat.root.path().join("config/permission.yaml");
+    let answers: [(&[&str], bool); 3] = [(&[], false), (&[UP, UP], false), (&[DOWN], true)];
     for (n, (moves, runs)) in answers.into_iter().enumerate() {
         let file = chat.root.path().join(format!("work/ran-{n}"));
         let ask = Ask {
@@ -702,5 +704,7 @@ fn a_tool_call_in_the_full_screen_chat() {
         chat.choose(moves);
         turn = chat.next_turn();
         assert_eq!((ask.ran)(), runs, "{moves:?} and Enter: {}", chat.shown());
+        let saved = std::fs::read_to_string(&permissions).unwrap_or_default();
+        assert!(!saved.contains(ask.tool), "{moves:?} and Enter: {saved}");
     }
 }
