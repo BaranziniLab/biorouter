@@ -2429,6 +2429,13 @@ const REGISTRY: &[Guard] = &[
                        classification and the actual provider in its slot",
             },
             Site {
+                file: "crates/biorouter/src/context_mgmt/mod.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Gate B' on a background summary: `run_eager_compaction` reads the chat \
+                       row's classification again after the messages it is about to send",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/background_tool_job.rs",
                 counts: c(1, 0, 1),
                 kind: SiteKind::Guard,
