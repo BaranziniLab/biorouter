@@ -649,6 +649,8 @@ shared state.
 - **A save from a private place makes the base private**, also when the main agent is public.
 - **One load of a page has one conversation.** The socket token of a page carries a value for that
   load. A later connection of the load gets the same chat, whatever client id it sends.
+- **A deleted conversation is over for its profiles too.** The next one in the same browser begins
+  with new profile chats. The old ones stay in the store with their words and their level.
 - **Files.** All conversations of an application work in `workspace` until the first private call
   that can write there: `files_write`, `compute`, or a file that a private chat adds with
   `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without

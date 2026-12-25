@@ -23514,6 +23514,9 @@ mod deleted_chat_side_rows_tests {
             // LANE-594: a deleted chat's install-retry grant is not the next chat's under the
             // id: `install_retry_wiring_tests`
             "biorouter/src/agents/extension_manager_extension.rs",
+            // A deleted conversation of an application, its page and the page tools its agent
+            // holds are not those of the next chat under the id
+            "biorouter-server/tests/app_one_place.rs",
         ];
         let seam = "forget_minted_session_ids_for_test";
         let mut offenders = Vec::new();

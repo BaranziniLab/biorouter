@@ -1802,6 +1802,13 @@ fn forget_ui_bridge(session_id: &str) {
         .remove(session_id);
 }
 
+/// A new chat begins. The id of a deleted one can be given out again. What the page of that chat
+/// showed was not deleted with it, and neither was its agent, whose tools draw on that page.
+async fn forget_the_last_chat(state: &AppState, session_id: &str) {
+    forget_ui_bridge(session_id);
+    let _ = state.agent_manager.remove_session(session_id).await;
+}
+
 /// Per-app agent-socket tokens, minted lazily and cached for the daemon's
 /// lifetime. The token gives the WebSocket real authority (in v2 it can drive
 /// state and call app actions), so "same machine" is no longer enough — a page
@@ -2623,13 +2630,13 @@ mod app_provider_bind {
     }
 
     /// The main agent's own model as the reader and writer of a knowledge base.
-    /// One that cannot be read is the least privileged reader.
-    pub(super) async fn own_reader(agent: &Agent, session_id: &str) -> KbCaller {
+    /// `None` when it has none that can be built.
+    pub(super) async fn own_reader(agent: &Agent, session_id: &str) -> Option<KbCaller> {
         let own = own_model(agent, session_id).await;
         let row = agent.config.session_manager.get_session(session_id, false);
         match (own, row.await) {
-            (Some(own), Ok(row)) => own.reader(own.is_private_in(&row)),
-            _ => KbCaller::restricted(),
+            (Some(own), Ok(row)) => Some(own.reader(own.is_private_in(&row))),
+            _ => None,
         }
     }
 
@@ -3789,7 +3796,9 @@ async fn configure_agent_for_connection(
     // affiliation off ONE instance and hands CP5 the same value CP3 gets. Two
     // separate reads here would let the catalogue be built from one model's tier
     // and the barrier consulted with another's institution.
-    let caller = app_provider_bind::own_reader(agent, session_id).await;
+    let caller = app_provider_bind::own_reader(agent, session_id)
+        .await
+        .unwrap_or_else(KbCaller::restricted);
     let mut report = capability_report(cfg, &caller);
 
     configure_main_extensions(agent, manifest, cfg, &report).await;
@@ -4561,28 +4570,41 @@ async fn build_worker(
     let cfg = valid.get(profile_name)?;
     let workdir = std::env::current_dir().unwrap_or_default();
     let name = format!("app:{}:{}", manifest.id, profile_name);
-    let session = match (
+    let sessions = state.session_manager();
+    let found = match (
         place.profile_chat(profile_name).await,
         durable,
         worker_session_key(&app_session_scope(manifest), client_id, profile_name),
     ) {
         // The page lost its connection. The profile goes on where it was.
-        (Some(chat), _, _) => chat,
+        (Some(chat), _, _) => Some((chat, true)),
         (None, true, Some(key)) => {
-            state
-                .session_manager()
-                .get_or_create_by_external_key(&key, workdir, name, SessionType::User)
+            let of_the_browser = sessions
+                .get_or_create_by_external_key(
+                    &key,
+                    workdir.clone(),
+                    name.clone(),
+                    SessionType::User,
+                )
                 .await
-                .ok()?
-                .0
+                .ok()?;
+            // After the main chat was deleted it is still the one of that conversation, with its
+            // words and its level, and the profile begins again.
+            Some(of_the_browser).filter(|(chat, _)| place.can_take(chat))
         }
-        _ => state
-            .session_manager()
-            .create_session(workdir, name, SessionType::User)
-            .await
-            .ok()?,
+        _ => None,
+    };
+    let (session, resumed) = match found {
+        Some(found) => found,
+        None => {
+            let new = sessions.create_session(workdir, name, SessionType::User);
+            (new.await.ok()?, false)
+        }
     };
     let session_id = session.id.clone();
+    if !resumed {
+        forget_the_last_chat(state, &session_id).await;
+    }
     // Before the profile can answer: its row counts for the level of the place.
     if let Err(e) = place.join(profile_name, &session_id).await {
         warn!(app = %manifest.id, profile = %profile_name, "the profile's chat was not recorded: {}", biorouter::logging::error_kind(&e));
@@ -7255,9 +7277,7 @@ async fn handle_agent_socket_inner(
     let session_id = session.id.clone();
     let message_count = session.message_count;
     if !resumed {
-        // The id of a deleted chat can be given out again. What its page showed was not deleted
-        // with it.
-        forget_ui_bridge(&session_id);
+        forget_the_last_chat(&state, &session_id).await;
     }
 
     let agent = match state.get_agent(session_id.clone()).await {
@@ -7837,6 +7857,11 @@ async fn handle_agent_socket_inner(
                                     // reads to the page like an unavailable
                                     // model, which is a different thing and
                                     // invites a retry loop.
+                                    // A person reads it on the page.
+                                    Err(app_provider_bind::AppBindError::TierFixed(_)) => {
+                                        refused = Some(place::MODEL_STAYS_PUBLIC.to_string());
+                                        false
+                                    }
                                     Err(e) => {
                                         refused = Some(e.to_string());
                                         false
@@ -12862,7 +12887,7 @@ mod tests {
             super::super::place::KbDoor {
                 place: super::super::place::Place::new(&state, &chat.id),
                 running: None,
-                own: KbCaller::new(private, Default::default()),
+                own: Some(KbCaller::new(private, Default::default())),
             }
         }
 

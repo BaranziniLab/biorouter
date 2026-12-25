@@ -334,6 +334,16 @@ impl Window {
     fn main(&self) -> String {
         self.ready["sessionId"].as_str().unwrap().to_string()
     }
+
+    /// Close the page, and wait until the daemon has saved its state and let it go.
+    async fn closes(mut self) {
+        let closed = async {
+            let _ = self.socket.close(None).await;
+            while let Some(Ok(_)) = self.socket.next().await {}
+        };
+        let closed = tokio::time::timeout(PATIENCE, closed).await;
+        assert!(closed.is_ok(), "the daemon kept the page");
+    }
 }
 
 /// An application of one test. `id` is also the mark of its main agent; the mark of a profile is
@@ -1954,6 +1964,134 @@ fn a_page_ends_with_its_deleted_conversation() {
     });
 }
 
+/// The person deletes the main chat of a conversation. In the next one the profile begins again:
+/// it draws on the new page and knows nothing of what the old one was told.
+#[test]
+fn a_profile_begins_again_after_its_conversation_was_deleted() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-deleted-main",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"agents": {"critic": {
+                    "model": ollama(HOME), "capabilities": {"ui": {"worker_ui": true}},
+                }}},
+            }),
+        );
+        let mut page = app.opens().await;
+        let first = page.main();
+        app.model("critic").then(paints("bed thirteen is dry"));
+        page.asks("critic", "draw it").await;
+        let old = app.profile_chat(&first, "critic").await;
+        page.closes().await;
+        let sessions = daemon.state.session_manager();
+        sessions.delete_session(&first).await.unwrap();
+
+        let mut page = app.opens().await;
+        let main = page.main();
+        app.model("critic").then(paints("bed fourteen is dry"));
+        let frames = page.asks("critic", "draw the next one").await;
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["cmd"] == "state" && f.to_string().contains("bed fourteen is dry")),
+            "{frames:?}"
+        );
+        let new = app.profile_chat(&main, "critic").await;
+        assert_ne!(new, old);
+        let sent = SENT.lock().unwrap().clone();
+        let knows =
+            |body: &str| body.contains("draw the next one") && body.contains("bed thirteen");
+        assert!(!sent.iter().any(|(_, body)| knows(body)));
+
+        // It goes on there when the page is loaded again.
+        page.closes().await;
+        let mut page = app.opens().await;
+        page.asks("critic", "and the one after").await;
+        assert_eq!(page.main(), main);
+        assert_eq!(app.profile_chat(&main, "critic").await, new);
+    });
+}
+
+/// A chat's id can be given out again after the chat was deleted, as in a store that an older
+/// Biorouter writes to as well. Neither the old page nor what it showed goes over to the chat
+/// that has the id now.
+#[test]
+fn an_id_that_is_given_out_again_brings_nothing_along() {
+    if !test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-id-again",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"agents": {"critic": {
+                    "model": ollama(HOME), "capabilities": {"ui": {"worker_ui": true}},
+                }}},
+            }),
+        );
+        let load = app.loads().await;
+        let mut page = app.connects(&load, "first-browser").await.unwrap();
+        app.model("main").then(paints("bed fifteen is dry"));
+        page.says("draw it").await;
+        app.model("critic").then(paints("bed eighteen is dry"));
+        page.asks("critic", "draw another").await;
+        let id = page.main();
+        let of_the_critic = app.profile_chat(&id, "critic").await;
+        page.closes().await;
+
+        let sessions = daemon.state.session_manager();
+        let is_free_again = async || {
+            sessions.delete_session(&id).await.unwrap();
+            sessions.forget_minted_session_ids_for_test().await.unwrap();
+        };
+        sessions.delete_session(&of_the_critic).await.unwrap();
+        is_free_again().await;
+        let kind = biorouter::session::SessionType::User;
+        let ordinary = sessions.create_session(std::env::temp_dir(), "ordinary".into(), kind);
+        assert_eq!(ordinary.await.unwrap().id, id, "the premise");
+        let mut page = app.dials(&load, "first-browser").await.unwrap();
+        let opened = page
+            .until("an answer", |f| {
+                f["type"] == "ready" || f["type"] == "error"
+            })
+            .await;
+        assert!(refusal(&opened).contains("Reload the page"), "{opened:?}");
+
+        is_free_again().await;
+        let load = app.loads().await;
+        let mut page = app.connects(&load, "second-browser").await.unwrap();
+        assert_eq!(page.main(), id, "the premise");
+        app.model("main")
+            .then(reads_the_page())
+            .then(paints("bed sixteen is dry"));
+        let mut frames = page.says("draw the next one").await;
+        frames.append(&mut page.seen);
+        let shows = |text: &str| {
+            let mut states = frames.iter().filter(|f| f["cmd"] == "state");
+            states.any(|f| f.to_string().contains(text))
+        };
+        assert!(shows("bed sixteen is dry"), "{frames:?}");
+        assert!(!shows("bed fifteen"), "{frames:?}");
+        let sent = SENT.lock().unwrap().clone();
+        let knows = |body: &str| body.contains("draw the next one") && body.contains("bed fifteen");
+        assert!(!sent.iter().any(|(_, body)| knows(body)));
+
+        app.model("critic").then(paints("bed nineteen is dry"));
+        let frames = page.asks("critic", "and yours").await;
+        let critic = app.profile_chat(&id, "critic").await;
+        assert_eq!(critic, of_the_critic, "the premise");
+        let mut states = frames.iter().filter(|f| f["cmd"] == "state");
+        assert!(
+            states.any(|f| f.to_string().contains("bed nineteen is dry")),
+            "{frames:?}"
+        );
+    });
+}
+
 /// A page that comes back with the id of another browser, as after New conversation in another
 /// tab, stays in its own conversation, and so does a profile that is asked there for the first
 /// time.
@@ -2020,5 +2158,61 @@ fn an_application_with_private_text_on_its_page_is_not_public() {
         app.is_made_public(&main).await;
         // Private text behind a public model is neither one.
         assert_eq!(is_private().await, Value::Null);
+    });
+}
+
+/// The provider of the main agent is not set up any more. That is what the page is told, and not
+/// that the model is a public one.
+#[test]
+fn a_page_whose_agent_has_no_model_is_told_so() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-no-model",
+            json!({
+                "model": ollama(HOME),
+                "knowledge_base": "one-place-no-model",
+                "capabilities": with_a_base("one-place-no-model"),
+            }),
+        );
+        app.has_a_base("one-place-no-model", true, "a private note");
+        let mut page = app.opens().await;
+        let sessions = daemon.state.session_manager();
+        let row = sessions.update(&page.main()).provider_name("removed");
+        row.apply().await.unwrap();
+        let read = page.reads_the_note().await;
+        let why = read["error"].as_str().unwrap_or_else(|| panic!("{read}"));
+        assert!(why.contains("no model that Biorouter can use"), "{why}");
+    });
+}
+
+/// A page cannot give a public conversation a private model. A person reads why, so the reason
+/// is short and names a way that works.
+#[test]
+fn a_page_does_not_choose_a_private_model() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-chooses-up",
+            json!({"model": ollama(CLOUD)}),
+        );
+        let mut page = app.opens().await;
+        let main = page.main();
+        page.sends(json!({"type": "modelselect", "provider": "ollama", "model": HOME}))
+            .await;
+        let frames = page
+            .until("the choice", |frame| frame["type"] == "model")
+            .await;
+        let choice = frames.last().unwrap();
+        assert_eq!(choice["ok"], false, "{choice}");
+        let why = choice["error"].as_str().unwrap();
+        assert!(
+            why.contains("open this conversation in Biorouter") && why.len() < 200,
+            "{why}"
+        );
+        assert_eq!(app.row(&main).await, (CLOUD.to_string(), false));
+        app.is_given(&main, HOME).await.unwrap();
+        page.says("bed seventeen").await;
+        no_public_model_was_sent("bed seventeen");
     });
 }

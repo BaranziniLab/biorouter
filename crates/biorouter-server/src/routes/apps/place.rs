@@ -54,8 +54,14 @@ const BASE_WHILE_BUSY: &str =
 const BASE_NEEDS_A_PRIVATE_MODEL: &str = "This knowledge base is private and the main agent uses \
      a public model, so the page cannot use the base. To use it here, give the main agent a \
      private model.";
+const BASE_NEEDS_A_MODEL: &str = "This knowledge base is private and the main agent has no model \
+     that Biorouter can use, so the page cannot use the base. Open this conversation in Biorouter, \
+     choose a private model, then try again.";
 pub(super) const MODEL_STAYS_PRIVATE: &str = "This conversation holds private text, so its model \
      was not changed to a public one. Start a new conversation to use that model.";
+pub(super) const MODEL_STAYS_PUBLIC: &str = "This conversation is on a public model, so the page \
+     cannot change it to a private one. To use a private model, open this conversation in \
+     Biorouter and choose it there.";
 const PAGE_IS_PRIVATE: &str = "The page of this application holds private text and this model is \
      public, so the page was not used.";
 const NOT_OF_THIS_PAGE: &str =
@@ -325,6 +331,11 @@ impl Place {
         Record::of(&row)
             .is_some_and(|record| *record.main == *self.main)
             .then_some(row)
+    }
+
+    /// Whether `chat` can become one of this place: it is of no other conversation.
+    pub(super) fn can_take(&self, chat: &Session) -> bool {
+        Record::of(chat).is_none_or(|record| *record.main == *self.main)
     }
 
     /// Make `chat` the chat of `profile` in this place.
@@ -731,24 +742,30 @@ pub(super) struct KbDoor {
     pub(super) place: Place,
     /// The model of the turn this page runs right now, if it runs one.
     pub(super) running: Option<KbCaller>,
-    /// The main agent's own model.
-    pub(super) own: KbCaller,
+    /// The main agent's own model, if it has one.
+    pub(super) own: Option<KbCaller>,
 }
 
 impl KbDoor {
+    /// Without a model the main agent reads and writes as a public one.
+    fn own(&self) -> KbCaller {
+        self.own.clone().unwrap_or_else(KbCaller::restricted)
+    }
+
     /// Whether the base may be read and written here at all: by the agent that answers right now
     /// or by the main agent. A person reads the refusal on the page, so a public model gets
     /// other words than the ones an agent is told.
     pub(super) fn reaches(&self, root: &std::path::Path, base: &str) -> Result<()> {
         match &self.running {
             Some(running) if running.can_reach(root, base) => Ok(()),
-            _ => self.own.assert_reachable(root, base).map_err(|refused| {
-                if self.own.is_private() {
-                    refused
-                } else {
-                    anyhow!(BASE_NEEDS_A_PRIVATE_MODEL)
-                }
-            }),
+            _ => self
+                .own()
+                .assert_reachable(root, base)
+                .map_err(|refused| match &self.own {
+                    Some(own) if own.is_private() => refused,
+                    Some(_) => anyhow!(BASE_NEEDS_A_PRIVATE_MODEL),
+                    None => anyhow!(BASE_NEEDS_A_MODEL),
+                }),
         }
     }
 
@@ -806,7 +823,7 @@ impl KbDoor {
         base: &str,
     ) -> Result<()> {
         let running = self.running.as_ref().filter(|running| running.is_private());
-        let writer = running.unwrap_or(&self.own);
+        let writer = running.cloned().unwrap_or_else(|| self.own());
         let private = writer.is_private() || self.place.is_private().await.context(NOT_STORED)?;
         knowledge
             .raise_tier_and_affiliation_async(base, private, writer.affiliation())
@@ -992,7 +1009,7 @@ mod tests {
             let door = KbDoor {
                 place: place.clone(),
                 running: None,
-                own: reader(true),
+                own: Some(reader(true)),
             };
             let starts = async {
                 if round % 4 == 1 {
@@ -1268,7 +1285,7 @@ mod tests {
         let door = |running: Option<bool>, own: bool| KbDoor {
             place: place.clone(),
             running: running.map(reader),
-            own: reader(own),
+            own: Some(reader(own)),
         };
         let cancel = CancellationToken::new();
         let locks = place.try_lock(None, &cancel).unwrap();
@@ -1321,7 +1338,7 @@ mod tests {
             let door = KbDoor {
                 place: place.clone(),
                 running,
-                own: reader(false),
+                own: Some(reader(false)),
             };
             let knowledge = &knowledge;
             async move { door.records_the_writer(knowledge, base).await.unwrap() }
