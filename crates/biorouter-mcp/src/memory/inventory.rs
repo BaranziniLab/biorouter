@@ -32,7 +32,8 @@
 //!
 //! A category is a flat text file, `<store>/<category>.txt`, appended to by
 //! [`MemoryServer::remember`] as an optional `# tags` line, the body, and a
-//! blank line. So the provenance that genuinely exists is:
+//! blank line ([`super::category_file`] reads and writes it). So the provenance
+//! that genuinely exists is:
 //!
 //! * the category name (the filename),
 //! * the scope — which of the two directories it is in — and that directory's
@@ -65,7 +66,7 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{validated_category, MemoryServer};
+use super::{category_file, validated_category, MemoryServer};
 
 /// A content digest, used two ways: over one serialized entry (which row is
 /// this?) and over a whole category file (which state of the category is this?).
@@ -75,7 +76,7 @@ use super::{validated_category, MemoryServer};
 /// and `patient A` are two rows a user must be able to tell apart, and a guard
 /// that compared bodies alone would happily satisfy itself against the wrong one
 /// (#63 review, finding 6).
-fn digest_of(text: &str) -> String {
+pub(super) fn digest_of(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
@@ -204,71 +205,6 @@ pub enum CategoryDeletion {
     CategoryChanged,
 }
 
-/// Split a category file into entries the way [`MemoryServer::retrieve`] splits
-/// it — on a blank line — but keeping order, duplicates, and the difference
-/// between "no tag line" and "an empty tag line".
-///
-/// The blank-line split is inherited from the file format
-/// [`MemoryServer::remember`] writes and is not a choice made here: a memory
-/// body that itself contains a blank line was already two entries as far as
-/// every existing reader is concerned, and a management view that silently
-/// re-joined them would show the user something the store does not contain.
-pub(super) fn parse_entries(content: &str) -> Vec<MemoryEntry> {
-    let mut entries = Vec::new();
-    for chunk in content.split("\n\n") {
-        let mut lines = chunk.lines();
-        let Some(first) = lines.next() else {
-            // The trailing blank line every write leaves behind.
-            continue;
-        };
-        let (tags, body) = match first.strip_prefix('#') {
-            Some(tag_line) => (
-                tag_line.split_whitespace().map(String::from).collect(),
-                lines.collect::<Vec<_>>().join("\n"),
-            ),
-            None => (
-                Vec::new(),
-                std::iter::once(first)
-                    .chain(lines)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-        };
-        entries.push(MemoryEntry {
-            index: entries.len(),
-            digest: digest_of(&render_entry(&tags, &body)),
-            tags,
-            content: body,
-        });
-    }
-    entries
-}
-
-/// One entry in the on-disk format. The unit both [`render_entries`] and
-/// [`MemoryEntry::digest`] are built from, so a row's identity is by
-/// construction a digest of what a rewrite would put back on disk.
-fn render_entry(tags: &[String], content: &str) -> String {
-    let mut out = String::new();
-    if !tags.is_empty() {
-        out.push('#');
-        out.push(' ');
-        out.push_str(&tags.join(" "));
-        out.push('\n');
-    }
-    out.push_str(content);
-    out.push_str("\n\n");
-    out
-}
-
-/// Re-serialize entries into the on-disk format, so a delete leaves a file the
-/// memory tools still parse identically.
-pub(super) fn render_entries(entries: &[MemoryEntry]) -> String {
-    entries
-        .iter()
-        .map(|entry| render_entry(&entry.tags, &entry.content))
-        .collect()
-}
-
 fn modified_secs(meta: &fs::Metadata) -> Option<i64> {
     meta.modified()
         .ok()?
@@ -302,7 +238,7 @@ impl MemoryServer {
             return Ok((Vec::new(), NO_SUCH_CATEGORY.to_string()));
         }
         let raw = fs::read_to_string(path)?;
-        Ok((parse_entries(&raw), digest_of(&raw)))
+        Ok((category_file::read(&raw), digest_of(&raw)))
     }
 
     /// Every entry in one category, in file order.
@@ -406,7 +342,7 @@ impl MemoryServer {
         }
         let raw = fs::read_to_string(&path)?;
         let revision = digest_of(&raw);
-        let mut entries = parse_entries(&raw);
+        let mut entries = category_file::read(&raw);
         let Some(found) = entries.get(index) else {
             return Ok(EntryDeletion::OutOfRange);
         };
@@ -420,25 +356,10 @@ impl MemoryServer {
         }
 
         entries.remove(index);
-        if entries.is_empty() {
-            // An emptied category file would keep its name in the system prompt
-            // for every future session — the category index #58 kept is exactly
-            // what a global category name still leaks. Deleting the last memory
-            // in a category has to take the category with it.
-            fs::remove_file(&path)?;
-            return Ok(EntryDeletion::Deleted {
-                remaining: 0,
-                category_removed: true,
-            });
-        }
-
-        for (position, entry) in entries.iter_mut().enumerate() {
-            entry.index = position;
-        }
-        super::replace_category_file(&path, &render_entries(&entries))?;
+        category_file::rewrite(&path, &entries)?;
         Ok(EntryDeletion::Deleted {
             remaining: entries.len(),
-            category_removed: false,
+            category_removed: entries.is_empty(),
         })
     }
 
@@ -468,7 +389,7 @@ impl MemoryServer {
         if digest_of(&raw) != expected_revision {
             return Ok(CategoryDeletion::CategoryChanged);
         }
-        let removed_entries = parse_entries(&raw).len();
+        let removed_entries = category_file::read(&raw).len();
         fs::remove_file(&path)?;
         Ok(CategoryDeletion::Deleted { removed_entries })
     }

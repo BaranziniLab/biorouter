@@ -27,6 +27,17 @@ pub use inventory::{
     MemoryStoreInventory,
 };
 
+/// The text of a category file, and the rule that keeps private text marked in it.
+mod category_file;
+
+#[cfg(test)]
+mod generated_file_tests;
+
+/// The words in a category file that say whether a saved memory is private.
+mod whose;
+
+use whose::{has_reserved_words, is_blank, split_origin};
+
 /// Parameters for the remember_memory tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RememberMemoryParams {
@@ -555,12 +566,10 @@ impl CallerCapability {
 ///
 /// The on-disk record is `# {tags}\n{body}\n\n` and has no other metadata slot.
 /// A new sidecar file would go stale the moment anything rewrote a category; a
-/// new *line* would be read as body by every existing parser, including
-/// `inventory::parse_entries`, which round-trips entries through a delete. A
-/// reserved token in the tag line survives that round-trip untouched (the
-/// inventory keeps tag order and re-renders `# tok…`), is visible to a user who
-/// opens the file in an editor, and is inert to every older reader — which sees
-/// one more tag.
+/// new *line* would be read as body by every older reader. A reserved token in
+/// the tag line is visible to a user who opens the file in an editor, and is
+/// inert to an older reader, which sees one more tag. [`category_file`] has the
+/// rule that keeps it with its text through every read, save and rewrite.
 ///
 /// The colon is what keeps it out of the model's tag namespace: tags are
 /// whitespace-split words a model supplies, and this is not a word one produces
@@ -568,30 +577,8 @@ impl CallerCapability {
 /// any caller-supplied copy and re-adds it only when the write really is
 /// private, so a model can neither forge the mark nor remove it.
 ///
-/// Recognised **anywhere** in the tag line, not only in position 0. A marker
-/// that only counts when it is first is a marker a future re-render can silently
-/// drop.
+/// Recognised **anywhere** in the file, not only first in a tag line.
 pub const PRIVATE_ORIGIN_TAG: &str = "biorouter:private-origin";
-
-/// Split a record's raw tag tokens into the origin they encode and the tags a
-/// reader should actually see.
-///
-/// Absence of the mark is [`CallerCapability::Public`]: every memory written
-/// before this shipped is unmarked, and Biorouter cannot retro-classify what it
-/// did not record. That is a stated fail-open on *legacy* data only — see the
-/// migration note on [`MemoryServer::compose_instructions`].
-fn split_origin(tokens: &[String]) -> (CallerCapability, Vec<String>) {
-    let mut origin = CallerCapability::Public;
-    let mut tags = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        if token == PRIVATE_ORIGIN_TAG {
-            origin = CallerCapability::Private;
-        } else {
-            tags.push(token.clone());
-        }
-    }
-    (origin, tags)
-}
 
 /// The one line the system prompt says about private-origin local memories.
 ///
@@ -977,7 +964,8 @@ impl MemoryServer {
     ///
     /// **Migration / fail-open on legacy data.** The mark is
     /// [`PRIVATE_ORIGIN_TAG`], written at the moment of the write; a memory
-    /// stored before this shipped carries no mark and reads as public. Biorouter
+    /// stored before this shipped carries no mark and reads as public, unless a
+    /// marked one stands above it in its file ([`category_file`]). Biorouter
     /// cannot retro-classify what it never recorded, and the alternative —
     /// treating every existing local memory as private — would empty this
     /// section for every user on upgrade. This matches the tier store's own
@@ -1307,6 +1295,10 @@ impl MemoryServer {
     /// A [`CallerCapability::Private`] write is marked on disk with
     /// [`PRIVATE_ORIGIN_TAG`]; see that constant for the format argument, and
     /// [`MemoryServer::compose_instructions`] for what the mark then buys.
+    ///
+    /// The text goes through [`category_file`], as every read and rewrite does: lines that show
+    /// nothing are stored as one blank line, and not at either end. Text that has nothing else, or
+    /// one of the words that mark a memory, is refused.
     pub fn remember(
         &self,
         origin: CallerCapability,
@@ -1316,6 +1308,16 @@ impl MemoryServer {
         is_global: bool,
     ) -> io::Result<()> {
         validated_category(category)?;
+        let refused = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        if is_blank(data) {
+            return refused("Data must not be empty when remembering a memory");
+        }
+        if has_reserved_words(data) {
+            return refused(
+                "This text has one of the words that Biorouter marks a memory with. Leave that \
+                 word out.",
+            );
+        }
 
         // Held until this function returns: an append is one record, and a
         // delete rewriting the same category must not interleave with it. See
@@ -1326,24 +1328,18 @@ impl MemoryServer {
         // the leaf between its existence check and canonicalization.
         let memory_file_path = self.get_memory_file(category, is_global)?;
 
-        // The mark is the SERVER's to set. A caller-supplied copy is dropped
-        // first and re-added only when the write really is private, so a model
-        // can neither forge the mark onto a public note nor strip it off its
-        // own private one.
-        let mut tag_line: Vec<&str> = Vec::with_capacity(tags.len() + 1);
-        if origin == CallerCapability::Private {
-            tag_line.push(PRIVATE_ORIGIN_TAG);
-        }
-        tag_line.extend(tags.iter().copied().filter(|t| *t != PRIVATE_ORIGIN_TAG));
-
-        let mut record = String::new();
-        if !tag_line.is_empty() {
-            record.push_str("# ");
-            record.push_str(&tag_line.join(" "));
-            record.push('\n');
-        }
-        record.push_str(data);
-        record.push_str("\n\n");
+        let above =
+            match fs::read_to_string(&memory_file_path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+                // Nobody can read it, so nobody could read what is added to it.
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => return refused(
+                    "The file of this category is not UTF-8 text any more, so nothing was saved. \
+                     The user can save it as UTF-8 again, or remove it.",
+                ),
+                read => read?,
+            };
+        let entries = category_file::entries_of(origin, tags, data);
+        let record = category_file::write(&above, &entries);
 
         let mut file = fs::OpenOptions::new()
             .append(true)
@@ -1400,35 +1396,14 @@ impl MemoryServer {
         let content = fs::read_to_string(path)?;
         let mut entries = Vec::new();
         let mut withheld = 0;
-        for chunk in content.split("\n\n") {
-            let mut lines = chunk.lines();
-            let Some(first) = lines.next() else {
+        for entry in category_file::read(&content) {
+            let (origin, tags) = split_origin(&entry.tags);
+            if !audience.may_read(origin) {
+                withheld += 1;
                 continue;
-            };
-            let entry = if let Some(tag_line) = first.strip_prefix('#') {
-                let raw = tag_line
-                    .split_whitespace()
-                    .map(String::from)
-                    .collect::<Vec<_>>();
-                let (origin, tags) = split_origin(&raw);
-                if !audience.may_read(origin) {
-                    withheld += 1;
-                    continue;
-                }
-                VisibleMemoryEntry {
-                    tags,
-                    lines: lines.map(String::from).collect(),
-                }
-            } else {
-                VisibleMemoryEntry {
-                    tags: Vec::new(),
-                    lines: std::iter::once(first)
-                        .chain(lines)
-                        .map(String::from)
-                        .collect(),
-                }
-            };
-            entries.push(entry);
+            }
+            let lines = entry.content.lines().map(String::from).collect();
+            entries.push(VisibleMemoryEntry { tags, lines });
         }
         Ok((entries, withheld))
     }
@@ -1536,7 +1511,7 @@ impl MemoryServer {
         let mut content = String::new();
         file.read_to_string(&mut content)?;
 
-        let mut entries = inventory::parse_entries(&content);
+        let mut entries = category_file::read(&content);
         let wanted = memory_content.trim();
         let Some(found) = entries
             .iter()
@@ -1545,14 +1520,7 @@ impl MemoryServer {
             return no_such_memory();
         };
         entries.remove(found);
-
-        if entries.is_empty() {
-            fs::remove_file(&memory_file_path)?;
-            return Ok(());
-        }
-        replace_category_file(&memory_file_path, &inventory::render_entries(&entries))?;
-
-        Ok(())
+        category_file::rewrite(&memory_file_path, &entries)
     }
 
     pub fn clear_memory(&self, category: &str, is_global: bool) -> io::Result<()> {
@@ -1659,14 +1627,6 @@ impl MemoryServer {
                  local memory instead (is_global=false), or ask the user to repeat it in \
                  a public chat if it genuinely belongs to every project."
                     .to_string(),
-                None,
-            ));
-        }
-
-        if params.data.is_empty() {
-            return Err(ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                "Data must not be empty when remembering a memory".to_string(),
                 None,
             ));
         }
@@ -2441,6 +2401,161 @@ mod tests {
         );
     }
 
+    /// A memory is all of its paragraphs. Every way a chat on a public model gets at saved
+    /// memories is asked, and what it answers with is listed.
+    #[tokio::test]
+    async fn a_private_memory_of_several_paragraphs_is_private_in_each_of_them() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        let paragraphs = [
+            "heron one: the plan of the made-up study",
+            "heron two: its made-up site\nheron three: and a second line",
+            "# heron four\nheron five: under a line that begins like tags",
+        ];
+        let tagged = RememberMemoryParams {
+            tags: vec!["study".into()],
+            ..remember_params("notes", &paragraphs.join("\n\n"), false)
+        };
+        remember_memory_as(&server, true, tagged).await.unwrap();
+        let public = "otter: a public chat saved this";
+        remember_memory_as(&server, false, remember_params("notes", public, false))
+            .await
+            .unwrap();
+
+        let ask = |category: &str, query: Option<&str>, is_private: bool| {
+            let params = RetrieveMemoriesParams {
+                category: category.into(),
+                query: query.map(String::from),
+                is_global: false,
+            };
+            let server = server.clone();
+            async move {
+                let answer = server
+                    .retrieve_memories(Parameters(params), meta_for(is_private))
+                    .await;
+                result_text(&answer.unwrap())
+            }
+        };
+        let answers = [
+            ("its instructions", server.compose_instructions("")),
+            ("the category", ask("notes", None, false).await),
+            ("every category", ask("*", None, false).await),
+            ("a search", ask("*", Some("HERON"), false).await),
+            (
+                "a search by category",
+                ask("notes", Some("note"), false).await,
+            ),
+        ];
+        let words = ["one", "two", "three", "four", "five"].map(|word| format!("heron {word}"));
+        let mut shown = Vec::new();
+        for (door, answer) in &answers {
+            for word in words.iter().filter(|word| answer.contains(*word)) {
+                shown.push(format!("{door} has {word:?}"));
+            }
+        }
+        assert!(
+            shown.is_empty(),
+            "a public chat was given:\n{}\n\n{answers:#?}",
+            shown.join("\n")
+        );
+        for (door, answer) in &answers {
+            let is_public_there = answer.contains(public);
+            assert_eq!(is_public_there, *door != "a search", "{door}: {answer}");
+        }
+
+        let private = ask("notes", None, true).await;
+        for word in &words {
+            assert!(private.contains(word), "{word} is missing: {private}");
+        }
+    }
+
+    /// A file of an older Biorouter has the mark at the first paragraph only. What stands below
+    /// it is private until something says otherwise, before and after one memory is deleted, and
+    /// reading leaves the file as it is.
+    #[test]
+    fn an_older_file_keeps_its_private_paragraphs_when_one_memory_goes() {
+        let older = format!(
+            "otter one\n\n# {PRIVATE_ORIGIN_TAG} study\nheron one\n\nheron two\n\n# style\nheron three\n\n"
+        );
+        for (what, file) in [
+            ("as it was saved", older.clone()),
+            ("Windows line ends", older.replace('\n', "\r\n")),
+            ("a byte order mark", format!("\u{feff}{older}")),
+            ("lines of spaces", older.replace("\n\n", "\n  \n")),
+        ] {
+            for is_removed_by_text in [false, true] {
+                let temp = tempdir().unwrap();
+                let server = server_at(temp.path());
+                fs::create_dir_all(&server.local_memory_dir).unwrap();
+                let path = server.local_memory_dir.join("notes.txt");
+                fs::write(&path, &file).unwrap();
+                let public = || {
+                    let read = server.retrieve("notes", false, CallerCapability::Public);
+                    let prompt = server.compose_instructions("");
+                    format!("{:?} {prompt}", read.unwrap())
+                };
+                assert!(!public().contains("heron"), "{what}: {}", public());
+                assert!(public().contains("otter one"), "{what}: {}", public());
+                assert_eq!(fs::read_to_string(&path).unwrap(), file, "{what}");
+
+                if is_removed_by_text {
+                    server
+                        .remove_specific_memory_internal("notes", "heron one", false)
+                        .unwrap();
+                } else {
+                    let scope = MemoryScope::Local;
+                    let row = server.list_entries("notes", scope).unwrap().remove(1);
+                    let revision = server.category_revision("notes", scope).unwrap();
+                    let gone =
+                        server.delete_entry("notes", scope, row.index, &row.digest, &revision);
+                    assert!(
+                        matches!(gone, Ok(EntryDeletion::Deleted { .. })),
+                        "{gone:?}"
+                    );
+                }
+                assert!(!public().contains("heron"), "{what}: {}", public());
+                assert!(public().contains("otter one"), "{what}: {}", public());
+                let private = server.retrieve("notes", false, CallerCapability::Private);
+                let private = format!("{:?}", private.unwrap().memories);
+                assert!(!private.contains("heron one"), "{what}: {private}");
+                for left in ["heron two", "heron three"] {
+                    assert!(private.contains(left), "{what}: {private}");
+                }
+            }
+        }
+    }
+
+    /// What nobody could read again, or what would say of other text whose it is.
+    #[tokio::test]
+    async fn a_text_that_cannot_be_kept_right_is_refused_and_the_file_stays_as_it_is() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        for text in [
+            "".to_string(),
+            " \r\n\u{feff}\n".to_string(),
+            format!("one\n\n# {PRIVATE_ORIGIN_TAG}\ntwo"),
+            "one Biorouter:Public-Origin".to_string(),
+        ] {
+            let refused =
+                remember_memory_as(&server, false, remember_params("notes", &text, false));
+            let refused = refused.await.unwrap_err();
+            assert_eq!(
+                refused.code,
+                ErrorCode::INVALID_PARAMS,
+                "{text:?}: {refused:?}"
+            );
+        }
+        assert!(server.category_names(false).is_empty());
+
+        let path = server.local_memory_dir.join("notes.txt");
+        fs::create_dir_all(&server.local_memory_dir).unwrap();
+        fs::write(&path, b"caf\xe9\n\n").unwrap();
+        let refused = remember_memory_as(&server, true, remember_params("notes", "one", false));
+        let refused = refused.await.unwrap_err();
+        assert!(refused.message.contains("UTF-8"), "{refused:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"caf\xe9\n\n");
+    }
+
     /// The mark is the server's, not the model's. A model that passes the
     /// reserved word as a tag can neither mark a public note private (a nuisance
     /// it could use to hide notes from the user's other chats) nor — the half
@@ -2508,7 +2623,7 @@ mod tests {
     }
 
     /// The mark is recognised **anywhere** in the tag line, not only first. A
-    /// delete re-renders a category through `inventory::render_entries`, and a
+    /// delete re-renders a category through [`category_file::rewrite`], and a
     /// marker that only counts in position 0 is one a future re-render can drop
     /// without any test noticing.
     #[test]
