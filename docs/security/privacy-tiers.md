@@ -696,6 +696,8 @@ What this does not cover:
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
 - Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since,
   and bases that were recorded as public although they hold private text.
+- Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
+  the application, when a person goes back to the older version and updates again.
 - Two Biorouter services on one store. The turn lock is held in memory.
 
 Two waits stay as they are. Turns that wait for the lock look at it ten times a second, so the one
@@ -1937,7 +1939,7 @@ Every path terminates here, because `update_provider` is the sole writer:
 | Scheduler | `crates/biorouter/src/scheduler.rs:866` |
 | Subagent spawn (inherit and override) | `subagent_handler.rs` |
 | **Application Drafter browser `ClientFrame::ModelSelect`** | `routes/apps.rs:3409-3428` — fixed with zero new code |
-| Application Drafter per-turn route + restore, worker profiles | `apps.rs` |
+| Application Drafter worker profiles (a route is lent to one turn and binds nothing) | `apps.rs` |
 | ACP | `biorouter-acp/src/server.rs` |
 | **BR-71 `workspace_set_tools { provider, model }`** | required to call `Agent::update_provider`, not reimplement the persist |
 
