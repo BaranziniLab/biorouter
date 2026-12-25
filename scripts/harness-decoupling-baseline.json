@@ -10,7 +10,7 @@
     {
       "file": "crates/biorouter-cli/src/commands/crew/mod.rs",
       "name": "ucsfhpc",
-      "count": 62
+      "count": 59
     },
     {
       "file": "crates/biorouter-cli/src/commands/dictionary.rs",
