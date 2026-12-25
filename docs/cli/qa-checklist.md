@@ -140,11 +140,11 @@ Run `BIOROUTER_CLI_CLASSIC=1 biorouter session`.
   test of `session/mod.rs`). These tests type one key that no question takes, so they say nothing
   about the next point.
 - [known fault] In 1.96.1, keys that still arrive when a question opens can move the choice and
-  confirm it, also with Allow: a line the person is still typing, or a large paste, which usually
-  has short pauses. Measured on Linux on 2026-12-25 with a copy of the question code, for a plain
-  tool call, Biorouter Copilot and the plan. The folder and settings questions use the same code.
-  The [command reference](command-reference.md#keyboard-shortcuts) tells people not to type or
-  paste there while a reply runs.
+  confirm it, also with Allow: a line the person is still typing, or a large paste. Measured on
+  Linux on 2026-12-25 with a copy of the question code, for a plain tool call, Biorouter Copilot
+  and the plan. The folder and settings questions use the same code. The
+  [command reference](command-reference.md#keyboard-shortcuts) tells people not to type or paste
+  there while a reply runs.
 - [audited] `/bug` is in the completion list ahead of `/builtin`, so `/b` ghosts and
   Tab-completes to `/bug` and `/bui` still reaches `/builtin`; `/help` lists
   `/bug [description]`. `handle_slash_command("/bug x")` returns `None`, so the text goes to
