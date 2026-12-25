@@ -641,6 +641,11 @@ shared state.
 - **Routes and `modelselect`.** In a private place a public route is not used, and a private route
   is not used where the main agent's own model is public: that model answers, and the page says so.
   `modelselect` is refused in the same two cases.
+- **Which model a profile runs on**: its own, or the one the main agent's row names now, or the
+  person's default, the first that the application admits. An application with a clinical source or
+  a base it may write to admits only private models, so beside a public main agent such a profile
+  answers on the person's private default model and the conversation turns private. The page says so
+  when it opens.
 - **A save from a private place makes the base private**, also when the main agent is public.
 - **One load of a page has one conversation.** The socket token of a page carries a value for that
   load. A later connection of the load gets the same chat, whatever client id it sends.
@@ -648,9 +653,15 @@ shared state.
   that can write there: `files_write`, `compute`, or a file that a private chat adds with
   `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without
   `.vault`. From then on `workspace` belongs to private calls, and public calls of the file, data
-  and compute tools and of `read_app` and `update_app` use the copy. If a private chat of the
-  application held such a call before this version, the copy begins empty. A call that states no
-  level is refused, and an export leaves the copy out.
+  and compute tools and of `read_app` and `update_app` use the copy. A call that states no level is
+  refused, and an export leaves the copy out.
+- **The files of an older application.** The first call asks the store once whether a private chat
+  can have written them, and the copy begins empty if one can. Every private chat counts, a
+  sub-agent, a scheduled run or a terminal chat too, because any chat can change any application:
+  a chat of the application by a call of `files_write` or `compute`, the chat that built it by a
+  call that names `workspace/`, and every other chat by an `update_app` or `create_app` of this
+  application with a file of `workspace`. A script with such a call counts for every application. A
+  call that was refused, or whose tool the chat did not have, does not.
 - **An older conversation is judged when it is opened next**, before its saved state is sent to the
   page: it is private when one of its rows is, or when it has a saved state and the main agent's
   own model is private.
@@ -666,6 +677,10 @@ What this does not cover:
 - Files a private chat wrote before this version when that chat has been deleted since, and bases
   that were recorded as public although they hold private text.
 - Two Biorouter services on one store. The turn lock is held in memory.
+
+Two waits stay as they are. Turns that wait for the lock look at it ten times a second, so the one
+that waited longest is not always the next. And the first private call that can write a file waits
+until the public calls that run have ended, a public compute call with its whole time limit too.
 
 Tests: `cargo test -p biorouter-server --test app_one_place` drives applications over the real
 socket and reads what each model was sent. `a_turn_and_a_read_go_through_the_place` (a

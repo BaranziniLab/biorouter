@@ -653,12 +653,13 @@ An app "holds a sensitive data source" when it has an `omop`/`cdw` source **or**
 
 An application can have private and public models at once: the main agent's, one per worker profile and one per route. A private model is one on this computer or at the person's institution. One conversation of an application (its main agent, its profiles, its open pages and the shared state) has one level, because the page can pass what one agent said to another.
 
-- **One answer at a time.** The main agent, the routes and the profiles of a conversation answer one after the other, in every window. A call that has to wait shows a notice and is refused after two minutes.
+- **One answer at a time.** The main agent, the routes and the profiles of a conversation answer one after the other, in every window. A call that has to wait shows a notice and is refused after two minutes. When several wait, any of them can be the next.
 - **A conversation turns private** when a private model answers in it or the page reads a private knowledge base, and it stays private. From then on public profiles and a public main agent no longer answer in it, and the page says why. The person can start a new conversation.
 - **So a public main agent and a private profile do not work together for long.** Once the profile has answered, the main agent stops. Give all agents of an application models of one level, or none, so that they use the person's.
+- **A profile without a model uses the main agent's**, also after the page has changed it with `br.model.select`. The exception is an application that [holds a sensitive data source](#provider-classes): it admits only private models to its profiles, so beside a public main agent a profile without a model, or with a public one, answers on the person's private default model, and the main agent stops after it. The page says so when it opens.
 - **`consult`** reaches only profiles on the level of the turn that asks.
 - **`br.kb`** refuses the text of a private base while a public model is answering, and a save from a private conversation makes the base private.
-- **Files.** All conversations share `workspace/` until a private one, or a private chat that builds the application, writes a file there. From then on public conversations have their own copy in `.workspace-public/`, and neither sees what the other adds.
+- **Files.** All conversations share `workspace/` until a private one, or a private chat that builds the application, writes a file there. From then on public conversations have their own copy in `.workspace-public/`, and neither sees what the other adds. That first private write waits until public calls that are running have ended, a long compute call too. In an application from an earlier version the copy is empty when any private chat, not only one of the application, may have written its files.
 
 The full rule, and what it does not cover: [Privacy tiers, applications](../security/privacy-tiers.md#applications-one-conversation-is-one-place).
 

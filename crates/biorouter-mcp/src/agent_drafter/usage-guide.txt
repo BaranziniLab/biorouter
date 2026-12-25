@@ -145,7 +145,12 @@ knowledge base, it becomes private and stays so: a main agent, worker
 profile (`orchestration.agents`) or route on a public model no longer
 answers there, and `consult` reaches only profiles of the same level. So
 give the agents of one application models of one level, or leave a
-profile without a model to use the main agent's. When the user wants both
+profile without a model to use the main agent's. With a clinical source
+(OMOP, the data warehouse) or a knowledge base the application may write
+to, profiles run on private models only: beside a public main agent, one
+without a model or with a public one uses the user's private default
+model, so the main agent stops after its first answer. Give the main
+agent of such an application a private model. When the user wants both
 levels, tell them that the public ones stop after the first private
 answer. Conversations share `workspace/` until a private one writes a
 file; then public ones work on a copy of their own.
