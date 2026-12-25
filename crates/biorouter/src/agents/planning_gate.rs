@@ -1860,6 +1860,9 @@ mod agent_loop_tests {
     use crate::session::SessionManager;
     use rmcp::model::Tool;
 
+    /// The scripted reply that makes its provider call fail.
+    const REQUEST_FAILS: &str = "(the request fails)";
+
     /// One scripted reply per provider call; records what each call was shown.
     struct ScriptedProvider {
         script: Vec<Message>,
@@ -1943,6 +1946,9 @@ mod agent_loop_tests {
                 .get(n)
                 .cloned()
                 .unwrap_or_else(|| Message::assistant().with_text("(script exhausted)"));
+            if reply.as_concat_text() == REQUEST_FAILS {
+                return Err(ProviderError::RequestFailed("refused".to_string()));
+            }
             Ok((
                 reply,
                 ProviderUsage::new(
@@ -2731,6 +2737,40 @@ mod agent_loop_tests {
         for command in ["/effort", "/clear"] {
             mark_two_items_after_a_stop(Some(command)).await;
         }
+    }
+
+    /// A turn that ended on an error counts like a stopped one.
+    #[tokio::test]
+    async fn the_items_a_failed_turn_left_open_are_named_and_not_ordered() {
+        let provider = ScriptedProvider::new(vec![
+            call(
+                "plan",
+                "todo__todo_write",
+                serde_json::json!({"content": "- [ ] one\n- [ ] two"}),
+            ),
+            Message::assistant().with_text(REQUEST_FAILS),
+            // The next turn: 2 to 4.
+            call(
+                "tick",
+                "todo__todo_update",
+                serde_json::json!({"id": "1", "status": "completed"}),
+            ),
+            Message::assistant().with_text("Marked."),
+            Message::assistant().with_text("#2 is still open."),
+        ]);
+        let fixture = fixture(true, Arc::clone(&provider)).await;
+        turn(&fixture, FOUR_STEPS).await;
+        assert_eq!(provider.calls(), 2, "the failed request ended the turn");
+
+        turn(&fixture, "I did the first one myself. Mark it.").await;
+        assert_eq!(provider.calls(), 5);
+        let shown = provider.shown(4);
+        let asked = shown
+            .rsplit("Before you finish: ")
+            .next()
+            .expect("the last reminder");
+        assert!(asked.contains("left #2 open"), "{asked}");
+        assert!(!asked.contains("Finish"), "{asked}");
     }
 
     /// A person who pressed Stop is not asked to have the work finished, and neither
