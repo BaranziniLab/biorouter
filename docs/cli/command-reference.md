@@ -2436,7 +2436,13 @@ When a tool call or Biorouter Copilot needs your approval, the question opens on
 
 `Up` and `Down` move to another answer. `Up` stops at the first answer and `Down` at the last one, so `Up` from Deny stays on Deny. In the classic prompt `h` and `k` also move up, `j` and `l` down. `Esc` cancels the response. It only denies, and the reply goes on, at a change to a setting in the full screen chat and at the Biorouter Copilot question in the classic prompt.
 
-What you typed before the question opened does not answer it. In the classic prompt, a question that would open while a large paste is still arriving is not asked: the answer is Deny, one line says why, and the chat goes on. Part of the paste is dropped, and the rest goes to the chat as your next messages.
+A line you finished typing before the question opened does not answer it.
+
+**In the classic prompt, do not type or paste while a reply runs.** Biorouter also uses this prompt when its output is not a terminal. Keys that still arrive when a question opens, from your typing or from a large paste, can move the choice and confirm it, also with Allow. This is so for every question in the list above, and for the question whether to act on a plan. Stop typing when a question opens, and read which answer is marked before you press `Enter`.
+
+Only when the keys arrive without a pause does Biorouter not ask: the answer is Deny, one line says why, and the chat goes on. Part of the paste is dropped, and the rest goes to the chat as your next messages. When a very large paste arrives after the question is drawn, the question takes no other key until the paste is used up.
+
+The full screen chat takes no letters at a question, so typing there moves nothing and `Enter` alone still denies.
 
 A chat that runs on the shared daemon asks you to type `allow_once` or `deny` instead, and `Enter` alone approves nothing there.
 
