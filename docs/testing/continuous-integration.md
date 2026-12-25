@@ -7,7 +7,7 @@
 > website only changes run no Rust since 2026-12-03; the first-request budget on the macOS and
 > Windows full suites since 2026-12-18; weighted shards and one Windows GNU container since
 > 2026-12-21; two library jobs, one Windows GNU pass and one build for the Windows subset's
-> transfer and hostname tests since 2026-12-22).
+> transfer and hostname tests since 2026-12-22; three Vitest shards on `main` too since 2026-12-25).
 > Times in "The layout now" come from pull request runs of 2026-12-13 to 2026-12-22, before the
 > changes of 2026-12-21 and 2026-12-22, and from the first hosted run after them (`Rust` run
 > 51072592747 and `Frontend` run 51072592667, pull request #727, 2026-12-22). That run took the full
@@ -171,19 +171,42 @@ within half a minute of the longest shard, so shorter shards would have brought 
 check at most 0.4 minutes sooner, for another build of about 10 minutes and another slot. If later
 runs show the library jobs well below the shards, it is worth another look.
 
-**How Vitest splits a pull request.** Vitest's own `--shard` gives each runner the same number of
-files, not the same work: in two runs of 1,620 files the busiest shard's files took 1.48 and 1.54
-times the average shard's. `ui/desktop/vitest.shard.config.mts` deals the longest files first,
-each to the lightest of the three shards, and starts them first. The figure files, whose size says nothing about their time,
-have recorded seconds there, and every other file is estimated from its size and kind. The two
-longest, `figures.browser.test.ts` and `plot.browser.test.ts`, share their lists of drawings with
-numbered part files (`figuresNoLook1.browser.test.ts` and so on), which `figureParts.test.ts`
+**How Vitest is split.** Pull requests, `main` and dispatched runs use the same three shards.
+Vitest's own `--shard` gives each runner the same number of files, not the same work: in two runs of
+1,620 files the busiest shard's files took 1.48 and 1.54 times the average shard's.
+`ui/desktop/vitest.shard.config.mts` deals the longest files first, each to the lightest of the three
+shards, and starts them first. The files whose size is far from their time, such as the figure files,
+have recorded seconds there, and every other file is estimated from its size and kind. Two of the
+figure files, `figures.browser.test.ts` and `plot.browser.test.ts`, share their lists of drawings
+with numbered part files (`figuresNoLook1.browser.test.ts` and so on), which `figureParts.test.ts`
 holds together: every drawing belongs to exactly one part. `vitestIsolation.test.ts` checks that
-every file belongs to one shard. `main` and a local run use the ordinary configuration.
+every file belongs to one shard and that every event starts all three. A local run uses the ordinary
+configuration.
 
 In `Frontend` run 51072592667, the first dealt this way, the three shards took 16.5, 13.0 and 17.1
 minutes. The second had the faster runner: loading files, which is much the same work in every shard,
-took it 233 seconds, against 338 and 352. So the recorded seconds stay.
+took it 233 seconds, against 338 and 352. So the recorded seconds stayed then.
+
+**Why `main` is split too.** Until 2026-12-25 `main` ran every file in one job. It took 23 to 34
+minutes, and 27.5 on 2026-12-17 (run 49943406329). The next three runs on `main` were cancelled at the
+40 minute limit and gave no result. Nothing in them stood still: the three workers were busy to the
+end. On 2026-12-25 (run 51854232603) 1,640 of 1,645 files had passed.
+
+- **New files are the cause.** There were 1,468 files on 2026-12-17 and 1,645 on 2026-12-25. The new
+  ones took 2,270 of the 5,823 seconds of tests in run 51826989241, most of it in a real browser.
+  The files both runs share took 3,123 seconds before and 3,553 after, which runners of different
+  speed explain.
+- **The order made it worse.** The ordinary configuration starts small files last, and the figure
+  part files are a few lines long and take 60 to 120 seconds each. Eight of them started last, when
+  every other file was done.
+
+The whole suite needed an estimated 43 minutes in one job. The three shards of run 51826989241 took
+13.4, 19.7 and 14.3 minutes. In four pull request runs of 2026-12-25 each shard was the slowest at
+least once, because one runner can be 1.4 times as fast as another. With the seconds recorded that
+day the tests of the three shards add up to 30, 30 and 31 minutes for one worker at one speed,
+against 26, 30 and 34 with the older ones. Each runner has three workers and also loads the files, so
+a shard should take about 12 to 17 minutes. That is an estimate until the first run. If a shard comes
+near 30 minutes, add a fourth.
 
 **Rust setup.** The Ubuntu library and integration jobs and the macOS and Windows test jobs
 retry a failed `protoc` installation once unless cancelled. If the installer fails again,
@@ -254,6 +277,11 @@ A test that only needs some speech uses the first 2 seconds of the `jfk.wav` fix
 dictation tests of one binary start one engine at a time, because whisper.cpp's threads spin and
 several engines on a small runner cost far more than their sum. The whole clip is still decoded
 in each suite that is about a whole recording.
+
+The field rule's tests (`src/browser/agent/protectedField.test.ts`) open one rule per case in one
+document, and since 2026-12-25 a case stops its rule from watching when it ends. Before, over a
+thousand finished rules went on reading the page of every later case. The file's 2,384 tests took 138
+to 207 seconds on a hosted runner. On an Apple Silicon Mac they went from 49 seconds to 11.
 
 One browser `expect.poll` waits up to 10 seconds (`POLL_TIMEOUT_MS` in
 `ui/desktop/src/test/timeouts.ts`), where Vitest's default is 1. A poll ends as soon as its check
@@ -490,8 +518,8 @@ WEBSITE_ONLY_EVENT=pull_request WEBSITE_ONLY_BASE=<sha>^1 WEBSITE_ONLY_HEAD=<sha
 Rust runs every library's tests in `lib tests (ubuntu, all)` and the integration binaries
 together in `integration (ubuntu, 1/1)`. The nightly
 schedule skips `guards`, `cross-check` and the separate Windows socket job. Frontend runs
-on pushes to `main` and manual dispatches with one `vitest (all files)` job. Only pull
-requests run `Changed paths`.
+on pushes to `main` and manual dispatches with the jobs a pull request gets, the three Vitest
+shards included. Only pull requests run `Changed paths`.
 
 | Job or step | Why it is not on a pull request |
 |---|---|
@@ -620,8 +648,9 @@ two-minute sample for its first 20 minutes, most of them belonging to `main`-bra
 the old layout; its ubuntu jobs waited 9 to 17 minutes to start. So past a point, splitting a run
 into more jobs makes it slower, not faster, and the cheapest minutes to win are slots:
 
-- Only pull requests split the Ubuntu library tests into two jobs, and the Ubuntu integration tests
-  and Vitest into three shards each.
+- Only pull requests split the Ubuntu library tests into two jobs and the Ubuntu integration tests
+  into three shards. Vitest was the same until 2026-12-25. Its three shards use about the same runner
+  minutes as the one job on `main` did, and hold each slot for less than half as long.
 - The registry generator checks run inside `Static checks` rather than in a job of their own.
 - `no-ai-coauthor` runs on pull requests and on pushes to `main`, not also on every push to a
   pull request's branch, where it answered the same question twice.
@@ -632,12 +661,12 @@ into more jobs makes it slower, not faster, and the cheapest minutes to win are 
   release gate and is never cancelled.
 - The two Electron checks share one macOS job, because only 5 of the 20 slots are Macs.
 
-A pull request running both workflows in full has 20 jobs across Rust and Frontend
-(12 and 8). A push to `main` that runs both has 15 (9 and 6). The gates wait for their
-dependencies, so fewer jobs can run at once: 17 of a pull request's 20, and 18 with the short
+A pull request running both workflows in full has 21 jobs across Rust and Frontend
+(12 and 9). A push to `main` that runs both has 18 (9 and 9). The gates wait for their
+dependencies, so fewer jobs can run at once: 18 of a pull request's 21, and 19 with the short
 `no-ai-coauthor`.
 
-Those 18 are Rust, Frontend and `no-ai-coauthor` alone. The workflows that start by path add their own
+Those 19 are Rust, Frontend and `no-ai-coauthor` alone. The workflows that start by path add their own
 jobs: `Apps smoke` one, `Rebuilt session storage acceptance` one, `Dictation accuracy` one at a time,
 and `Biorouter Copilot native payloads` up to six at once. So one pull request can fill the 20 slots:
 a change to both `crates/biorouter-mcp/` and `crates/biorouter-server/` can ask for all of them, and

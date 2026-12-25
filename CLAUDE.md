@@ -64,8 +64,10 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   which `scripts/ci/choose-os-suite.sh` decides from the diff (a `cfg` for the OS in a changed
   hunk, a path naming it, and on Windows the dependency set), or the pull request carries the
   `ci:full` label (add it, then push). The full macOS and Windows suites run on every push to
-  `main`, nightly and on dispatch, where the library tests, the integration binaries and vitest run
-  unsplit (one job each) to hold fewer of the organisation's 20 runner slots. So a pull request
+  `main`, nightly and on dispatch, where the library tests and the integration binaries run unsplit
+  (one job each) to hold fewer of the organisation's 20 runner slots. Vitest runs in the same three
+  shards on a pull request, on `main` and on dispatch (`frontend.yml`, dealt by
+  `ui/desktop/vitest.shard.config.mts`): in one job it outgrew its 40 minute limit. So a pull request
   that changes, say, a Windows-only branch deep inside a shared file without its `cfg` in view can
   still pass and turn `main` red; read `main`'s run after a merge.
 - **A newer push to `main` cancels the older `main` run** (since 2026-11-14, owner's ruling), as a

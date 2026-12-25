@@ -1,6 +1,6 @@
-// The config of a pull request's vitest shards: vitest.config.ts, dealt out by time. vitest's own
-// `--shard` gives each runner the same NUMBER of files, and on 2026-12-21 that was 10 minutes of
-// tests on one runner and 20 on another. Main and a local run use vitest.config.ts itself.
+// The config of CI's vitest shards: vitest.config.ts, dealt out by time. vitest's own `--shard`
+// gives each runner the same NUMBER of files, and on 2026-12-21 that was 10 minutes of tests on one
+// runner and 20 on another. A local run uses vitest.config.ts itself.
 import { statSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import { mergeConfig } from 'vitest/config';
@@ -8,15 +8,28 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import base from './vitest.config';
 
 /**
- * Seconds one worker takes on a hosted Ubuntu runner, for the files whose size says nothing: a few
- * lines there draw hundreds of figures. A number that has aged costs some balance and no coverage.
+ * Seconds one worker takes on a hosted Ubuntu runner, for the files whose size is far from saying
+ * it: a few lines there draw hundreds of figures, or a case waits as long as a reader would. Medians
+ * of five runs of 2026-12-25, brought to one runner's speed. A number that has aged costs some
+ * balance and no coverage.
  */
 const SECONDS: [RegExp, number][] = [
-  [/^src\/a2ui\/figuresNoLook\d+\.browser\.test\.ts$/, 115],
-  [/^src\/a2ui\/figures\.browser\.test\.ts$/, 115],
+  [/^src\/components\/transcriptSelection\.browser\.test\.tsx$/, 140],
+  [/^src\/browser\/agent\/driver\.fields\.browser\.test\.ts$/, 120],
+  [/^src\/components\/artifacts\/InlineArtifact\.browser\.test\.tsx$/, 120],
+  [/^src\/components\/BioRouterSidebar\/sidebarFill\.browser\.test\.tsx$/, 115],
+  [/^src\/a2ui\/science\/nativeFigures\.browser\.test\.tsx$/, 115],
+  [/^src\/a2ui\/figuresNoLook\d+\.browser\.test\.ts$/, 110],
+  [/^src\/components\/settings\/pageHeadroom\.browser\.test\.tsx$/, 105],
+  [/^src\/browser\/agent\/protectedField\.browser\.test\.ts$/, 100],
   [/^src\/a2ui\/plotCases\d+\.browser\.test\.ts$/, 100],
-  [/^src\/a2ui\/figuresFit\d+\.browser\.test\.ts$/, 70],
-  [/^src\/a2ui\/plot\.browser\.test\.ts$/, 45],
+  [/^src\/a2ui\/figures\.browser\.test\.ts$/, 75],
+  [/^src\/components\/crew\/timeline\/Timeline\.test\.tsx$/, 75],
+  [/^src\/components\/ui\/surfaceTriggerHint\.browser\.test\.tsx$/, 65],
+  [/^src\/a2ui\/ask\/ask\.browser\.test\.tsx$/, 65],
+  [/^src\/a2ui\/figuresFit\d+\.browser\.test\.ts$/, 60],
+  [/^src\/a2ui\/answering\.browser\.test\.tsx$/, 50],
+  [/^src\/a2ui\/plot\.browser\.test\.ts$/, 30],
 ];
 
 /** Any other file, a new one included, by its size: about 1 s a KiB in a browser, 1/8 s in jsdom. */
