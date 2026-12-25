@@ -12,7 +12,7 @@ Landing site for UCSF Biorouter. Design: the desktop app's own look on the web. 
 
 **Color palette:** in light, white paper (#ffffff), warm ink (#2a2520), coral (#b85a32, rails #cf6d47), UCSF navy (#052049). In dark, a warm near black page (#1b1b19), bone ink (#f4f0e6), coral (#e8895f) and UCSF teal (#3db7bf) in the navy's place. The values mirror the app's Parchment tokens in `site.css`, light and dark.
 **Font:** Arial first, the app's interface stack (`--font`); Inter 600 only for the wordmark and the BR mark; one monospace stack for code. The type scale is shared with the app: 12, 13, 14, 17 and 24 plus a 16px reading size and two clamps for titles (`--fs-*` in `site.css`).
-**Version:** v1.96.0 (December 2026)
+**Version:** v1.96.1 (December 2026)
 
 ---
 
@@ -68,7 +68,7 @@ GitHub: https://github.com/BaranziniLab/biorouter
 - Headline: "The AI-native biomedical research environment."
 - Lede: Biorouter is free and open source, and anyone can use it within the acceptable use policy (linked to `ACCEPTABLE_USAGE.md` on GitHub, the same target as the FAQ); it works with local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
 - Download button, which names the visitor's platform (`home.js`), and "Read the docs"
-- Meta line: "Free and open source · macOS, Windows, Linux · v1.96.0", the version refreshed from GitHub releases
+- Meta line: "Free and open source · macOS, Windows, Linux · v1.96.1", the version refreshed from GitHub releases
 - "New" line: the headline of the newest row in the About page's Updates list, read by `home.js`, linking to that list. Its fallback text names no version ("Latest Biorouter updates"), because `scripts/release.sh landing` replaces every copy of the old version in `index.html`
 - Hero animation (`art/hub`): Biorouter at the center, connected to local, institutional and public models. Caption: "One interface, every model." Local models, institution-hosted models, commercial APIs, and the Claude Code or Codex plan the visitor already pays for, switched inside a chat
 
@@ -141,7 +141,7 @@ This is the project's framing, kept for reference. The page does not show it as 
 ### Hero
 - Title: "Biorouter for your computer." (the second line in the quiet ink)
 - Buttons: the installer for this computer, then "All platforms"
-- Meta line: "Free and open source · v1.96.0 · the release date from GitHub · Release notes"
+- Meta line: "Free and open source · v1.96.1 · the release date from GitHub · Release notes"
 
 ### Smart OS detection
 JavaScript (`download.js`) detects the visitor's OS and shows the recommended download button prominently.
@@ -155,25 +155,25 @@ JavaScript (`download.js`) detects the visitor's OS and shows the recommended do
 - Linux on ARM → a note that the Linux packages are built for x86_64
 - Unknown/iOS/Android → show all options without a primary
 
-### Download links (v1.96.0)
+### Download links (v1.96.1)
 | Platform | File | URL |
 |---|---|---|
-| macOS Apple Silicon | Biorouter-1.96.0-arm64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/Biorouter-1.96.0-arm64.dmg |
-| macOS Intel | Biorouter-1.96.0-x64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/Biorouter-1.96.0-x64.dmg |
-| Windows installer | Biorouter-Setup-1.96.0.exe | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/Biorouter-Setup-1.96.0.exe |
-| Windows archive | Biorouter-win32-x64-1.96.0.zip | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/Biorouter-win32-x64-1.96.0.zip |
-| Linux Ubuntu/Pop!_OS | biorouter_1.96.0_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/biorouter_1.96.0_amd64.deb |
-| Linux Fedora/RHEL | Biorouter-1.96.0-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/Biorouter-1.96.0-1.x86_64.rpm |
-| Linux CLI Debian/Ubuntu | biorouter-cli_1.96.0_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/biorouter-cli_1.96.0_amd64.deb |
-| Linux CLI Fedora/RHEL | biorouter-cli-1.96.0-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.0/biorouter-cli-1.96.0-1.x86_64.rpm |
+| macOS Apple Silicon | Biorouter-1.96.1-arm64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/Biorouter-1.96.1-arm64.dmg |
+| macOS Intel | Biorouter-1.96.1-x64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/Biorouter-1.96.1-x64.dmg |
+| Windows installer | Biorouter-Setup-1.96.1.exe | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/Biorouter-Setup-1.96.1.exe |
+| Windows archive | Biorouter-win32-x64-1.96.1.zip | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/Biorouter-win32-x64-1.96.1.zip |
+| Linux Ubuntu/Pop!_OS | biorouter_1.96.1_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/biorouter_1.96.1_amd64.deb |
+| Linux Fedora/RHEL | Biorouter-1.96.1-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/Biorouter-1.96.1-1.x86_64.rpm |
+| Linux CLI Debian/Ubuntu | biorouter-cli_1.96.1_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/biorouter-cli_1.96.1_amd64.deb |
+| Linux CLI Fedora/RHEL | biorouter-cli-1.96.1-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.96.1/biorouter-cli-1.96.1-1.x86_64.rpm |
 
 The Linux desktop packages (.deb and .rpm) need Debian 12, Ubuntu 22.04, Fedora or RHEL 9 or newer, and local models need Debian 12 or Ubuntu 22.04 or newer. The command line packages also run on Debian 11 (x86_64).
 
 ### Install commands
 - macOS: Open DMG and drag Biorouter.app to /Applications
-- Windows: run Biorouter-Setup-1.96.0.exe, which upgrades an existing install in place; or unzip the archive and run Biorouter.exe
-- Linux Debian: sudo apt install ./biorouter_1.96.0_amd64.deb
-- Linux RPM: sudo dnf install ./Biorouter-1.96.0-1.x86_64.rpm
+- Windows: run Biorouter-Setup-1.96.1.exe, which upgrades an existing install in place; or unzip the archive and run Biorouter.exe
+- Linux Debian: sudo apt install ./biorouter_1.96.1_amd64.deb
+- Linux RPM: sudo dnf install ./Biorouter-1.96.1-1.x86_64.rpm
 
 ### After you install
 1. Open the app: from Applications, the Start menu or the app launcher
