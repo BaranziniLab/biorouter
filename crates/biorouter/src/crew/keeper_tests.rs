@@ -560,6 +560,40 @@ async fn closed_connections_stay_under_three_in_ten_minutes() {
     assert_eq!(most_in(&closed, 10 * MINUTE), 3);
 }
 
+/// The Crew page asks for its workspace again and again while the server cannot be reached. That
+/// may bring a try forward, and never makes the wait longer than the guide says: a try at once,
+/// after 20 seconds, 1 minute and 3 minutes later, then every 5 minutes, each at most a fifth
+/// longer.
+#[tokio::test(start_paused = true)]
+async fn asking_again_and_again_makes_no_wait_longer() {
+    // For how long the server is away, and when it is connected again at the latest.
+    let outages = [(8, 24), (35, 96), (110, 312), (400, 672)];
+    for (seed, does) in (0..8).flat_map(|seed| [(seed, Kind::NoPath), (seed, Kind::Local)]) {
+        for (away, back) in outages {
+            let store = Bench::new(&[("a", &["me@lab"])]).store;
+            let bench = Bench::on(store, &[("a", &["me@lab"])], seed);
+            minutes(5).await;
+            bench.world.set("lab", Host::Says(does));
+            bench.keeper.dropped("a");
+            // A dial takes half a second, and the first four tries come one after the other.
+            let slack = 8;
+            for second in 0..back + slack {
+                if second == away {
+                    bench.world.set("lab", Host::Works);
+                }
+                bench.keeper.event(By::Request, About::Link("a".into()));
+                tokio::time::sleep(SECOND).await;
+            }
+            assert_eq!(
+                bench.state_of("a"),
+                LinkState::Connected,
+                "seed {seed}, {does:?}, away for {away} s: {:?}",
+                gaps(&bench.world.dials())
+            );
+        }
+    }
+}
+
 /// A server that goes down closes the connection that reaches it at that moment. The workspaces
 /// on it still come back soon after it, and none of them waits for minutes.
 #[tokio::test(start_paused = true)]

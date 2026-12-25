@@ -461,12 +461,18 @@ impl Kind {
         )
     }
 
+    /// Whether a failure like this says nothing against this computer, so that a server has no
+    /// reason to count it.
+    fn is_harmless(self) -> bool {
+        matches!(self, Self::NoPath | Self::BridgeEnded | Self::Local)
+    }
+
     /// The gap after `failures` in a row, the first of them `since` ago. `None` waits for the
     /// person or for an event.
     fn gap(self, failures: u32, since: Duration, pace: &Pace) -> Option<Duration> {
         let growing = |gaps: [Duration; 3]| gaps.get(failures.saturating_sub(1) as usize).copied();
         match self {
-            Self::NoPath | Self::BridgeEnded | Self::Local => {
+            _ if self.is_harmless() => {
                 Some(growing(pace.retry_delays).unwrap_or(pace.late_retry_every))
             }
             Self::BrokerDown if since < pace.broker_down_for => Some(pace.broker_down_every),
@@ -550,7 +556,8 @@ enum Scope {
 #[derive(Clone, Debug)]
 struct Hold {
     kind: Kind,
-    /// Failures of this kind in a row, and when the first and the last of them were.
+    /// Failures of this kind in a row that made the gap longer, and when the first and the last
+    /// failure were.
     failures: u32,
     first_at: Duration,
     last_at: Duration,
@@ -2128,10 +2135,15 @@ impl State {
         if hold.kind != kind {
             *hold = Hold::new(kind, now);
         }
-        hold.failures = hold.failures.saturating_add(1);
         hold.last_at = now;
         hold.event = None;
         hold.event_from = Duration::ZERO;
+        // A try that came before its time is one more, and not the next step: the Crew page asks
+        // again and again, and would use up the short gaps in the first moments of an outage.
+        if kind.is_harmless() && hold.due.is_some_and(|due| due > now) {
+            return hold;
+        }
+        hold.failures = hold.failures.saturating_add(1);
         hold.due = kind
             .gap(hold.failures, now.saturating_sub(hold.first_at), &pace)
             .map(|gap| now + gap.mul_f64(jitter));
