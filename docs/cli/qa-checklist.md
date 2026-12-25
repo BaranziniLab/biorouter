@@ -72,8 +72,11 @@ Run `biorouter session`, then work through the four groups below.
 - [verified] Send a prompt → streaming response renders; **thinking spinner** on the input border.
 - [verified] Tool calls render as a distinct **`▸ tool call`** badge (tool + namespace);
   arguments in plain text (no green).
-- [manual] **Permission modal**: a tool needing approval shows a modal; `↑/↓` + `Enter`
-  pick Allow / Always allow / Deny / Cancel; `Esc`/`Ctrl+C` cancels.
+- [manual] **Permission modal**: a tool needing approval shows a modal that opens on Deny;
+  `↑/↓` + `Enter` pick Allow / Always allow / Deny / Cancel; `Esc`/`Ctrl+C` cancels.
+- [verified] `Enter` alone never approves, in the TUI and the classic prompt, and keys typed
+  before the question opens neither answer it nor move its choice
+  (`tests/tool_approval_terminal.rs`).
 - [manual] **Ctrl-C mid-stream** cancels the in-flight response promptly (event-channel fix).
 - [audited] Markdown rendering: headings, **bold**, `inline code`, bullets, code fences.
   A masked key such as `sk-fake-****real` keeps its asterisks.

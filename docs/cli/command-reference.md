@@ -2425,6 +2425,8 @@ These are the keys of a chat in the terminal. The desktop app's are in [Keyboard
 
 `BIOROUTER_CLI_NEWLINE_KEY` changes the letter of `Ctrl+J`, and `BIOROUTER_CLI_DICTATION_KEY` the letter of `Ctrl+T`.
 
+When a tool call needs your approval, the question opens on **Deny**, so `Enter` alone denies it. `Up` and `Down` move to another answer. What you typed before the question opened does not answer it.
+
 When you stop a turn, the chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
 
 ### Command history search
