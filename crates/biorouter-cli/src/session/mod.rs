@@ -4418,14 +4418,52 @@ mod tests {
 
         /// Waits until the question, or the line that says it was not asked, is on the screen.
         /// True for the question.
-        fn asks(&self) -> bool {
+        fn asks(&mut self) -> bool {
+            self.wait_for(&[NOT_ASKED, "Allow Biorouter Copilot"]);
+            !self.shows(NOT_ASKED)
+        }
+
+        /// Waits until one of `texts` is on the screen.
+        fn wait_for(&mut self, texts: &[&str]) {
+            let mut ended = None;
             for _ in 0..3000 {
-                if self.shows(NOT_ASKED) || self.shows("Allow Biorouter Copilot") {
-                    return !self.shows(NOT_ASKED);
+                if texts.iter().any(|text| self.shows(text)) {
+                    return;
+                }
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    // The last it wrote may still be on its way to the screen.
+                    let ended = ended.get_or_insert_with(std::time::Instant::now);
+                    if ended.elapsed() > std::time::Duration::from_secs(1) {
+                        panic!("it ended ({status}) before {texts:?}:\n{}", self.wrote());
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            panic!("neither asked nor refused");
+            panic!("it never showed one of {texts:?}, {}", self.stands());
+        }
+
+        /// What the child wrote until it ended.
+        fn wrote(&mut self) -> String {
+            use std::io::Read;
+            let mut output = Vec::new();
+            if let Some(mut stdout) = self.child.stdout.take() {
+                let _ = stdout.read_to_end(&mut output);
+            }
+            output.extend(self.screen.lock().unwrap().iter());
+            String::from_utf8_lossy(&output).into_owned()
+        }
+
+        /// Where the child stands, as Linux tells it: a failure on a hosted runner leaves nothing
+        /// else to look at.
+        fn stands(&self) -> String {
+            if !cfg!(target_os = "linux") {
+                return "and only Linux says where it stands".to_string();
+            }
+            let [wchan, syscall] = ["wchan", "syscall"].map(|file| {
+                std::fs::read_to_string(format!("/proc/{}/{file}", self.child.id()))
+                    .unwrap_or_else(|error| error.to_string())
+            });
+            format!("wchan: {}, syscall: {}", wchan.trim(), syscall.trim())
         }
 
         /// Presses `keys` one by one, once the question still waits after a moment.
@@ -4460,6 +4498,10 @@ mod tests {
     #[cfg(unix)]
     const COPILOT_QUESTION: &str = "BIOROUTER_TEST_COPILOT_QUESTION";
 
+    /// What the child writes when it runs, a moment before the question opens.
+    #[cfg(unix)]
+    const ABOUT_TO_ASK: &str = "The question opens next.";
+
     #[cfg(unix)]
     const NOT_ASKED: &str = "Not allowed: keys were still arriving when the question opened. If \
                              you pasted text, part of it was dropped and the rest goes to the chat \
@@ -4483,6 +4525,8 @@ mod tests {
             runtime.block_on(async {
                 let interrupt = tokio::signal::unix::SignalKind::interrupt();
                 let mut interrupted = tokio::signal::unix::signal(interrupt).unwrap();
+                eprintln!("{ABOUT_TO_ASK}");
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let answer = super::computer_use_choice();
                 let signalled =
                     tokio::time::timeout(std::time::Duration::from_millis(200), interrupted.recv());
@@ -4518,20 +4562,30 @@ mod tests {
         assert_eq!(answer, "Ok(None), Ctrl+C: true");
     }
 
-    /// With keys that keep arriving, as from a large paste, the question is not asked and the
-    /// answer is Deny. The keys may pause just as it opens: it is then asked, and Enter denies.
+    /// With keys that arrive without a pause, the question is not asked and the answer is Deny.
+    /// They may pause just as it opens: it is then asked, and Enter denies. No key typed here can
+    /// move the choice, so this says nothing about a paste that holds one of those.
+    ///
+    /// The keys start once the child runs, as in a chat, and stop by themselves after two seconds.
+    /// While they last, Linux can hold a program that is just starting in its terminal code. Keys
+    /// that started with the child held it there, so it asked nothing, or only when they stopped.
     #[cfg(unix)]
     #[test]
     fn a_copilot_question_while_keys_keep_arriving_is_not_asked() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let refused = (1..=20).any(|_| {
             let mut question = CopilotQuestion::open("");
+            question.wait_for(&[ABOUT_TO_ASK]);
             let mut keyboard = question.keyboard.try_clone().unwrap();
             let typing = std::sync::Arc::new(AtomicBool::new(true));
             let still = std::sync::Arc::clone(&typing);
             std::thread::spawn(move || {
                 use std::io::Write;
-                while still.load(Ordering::SeqCst) && keyboard.write_all(&[b'~'; 1024]).is_ok() {}
+                let start = std::time::Instant::now();
+                while still.load(Ordering::SeqCst)
+                    && start.elapsed() < std::time::Duration::from_secs(2)
+                    && keyboard.write_all(&[b'~'; 1024]).is_ok()
+                {}
             });
             let asked = question.asks();
             typing.store(false, Ordering::SeqCst);
