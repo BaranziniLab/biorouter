@@ -32,7 +32,9 @@ const COPYING: &str = ".workspace-public.new";
 const NO_LEVEL: &str =
     "Biorouter could not tell whether this call is private, so the files were not opened.";
 const NOT_STORED: &str =
-    "Biorouter could not keep private files apart from public ones, so the files were not opened.";
+    "Biorouter could not keep private files apart from public ones, so the files were not opened. \
+     Check that the disk has room and that Biorouter can read every file of the application, then \
+     try again.";
 
 /// Whether a private chat may have written one of the application's files.
 pub type PrivateFilesHook = fn(Manifest) -> BoxFuture<'static, anyhow::Result<bool>>;
@@ -209,7 +211,8 @@ impl Folders {
         Ok(self.begin(private)?)
     }
 
-    /// Before the first private call that can write.
+    /// Before the first private call that can write. After an error everything is as it was, and
+    /// the next call tries again.
     async fn keep_apart(&self) -> anyhow::Result<()> {
         self.ask().await?;
         if matches!(self.kept()?, Kept::Apart) {
@@ -219,13 +222,13 @@ impl Folders {
         tokio::task::spawn_blocking(move || {
             let (new, public) = (app.join(COPYING), app.join(PUBLIC));
             clear(&new)?;
-            if let Err(e) = copy_files(&app.join(WORKSPACE), &new) {
-                tracing::warn!("public conversations begin without files: {e}");
-                clear(&new)?;
-                std::fs::create_dir(&new)?;
-            }
-            std::fs::remove_file(&public)?;
-            std::fs::rename(&new, &public)
+            let copied = copy_files(&app.join(WORKSPACE), &new).and_then(|()| {
+                std::fs::remove_file(&public)?;
+                std::fs::rename(&new, &public)
+                    // All conversations still share the files, and `public` says so.
+                    .or_else(|e| std::fs::write(&public, "").and(Err(e)))
+            });
+            copied.or_else(|e| clear(&new).and(Err(e)))
         })
         .await??;
         Ok(())
@@ -599,9 +602,11 @@ mod tests {
         );
     }
 
+    /// A private call writes nothing while the public ones cannot get their copy. They go on with
+    /// the files they have, and the next private call tries again.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_copy_that_fails_leaves_the_public_ones_without_files() {
+    async fn a_copy_that_fails_is_tried_again() {
         use std::os::unix::fs::PermissionsExt as _;
         let old = Old::built_by(None);
         let locked = old.app().join("workspace/runs");
@@ -609,12 +614,20 @@ mod tests {
         if std::fs::read_dir(&locked).is_ok() {
             return; // root reads everything
         }
-        old.folders().for_call(&says(true), true).await.unwrap();
+        for _ in 0..2 {
+            let refused = old.folders().for_call(&says(true), true).await;
+            assert_eq!(refused.unwrap_err(), NOT_STORED);
+            assert!(!old.folders().are_apart());
+            assert!(!old.app().join(COPYING).exists());
+            let public = old.folders().for_call(&says(false), true).await.unwrap();
+            assert!(public.path().ends_with(WORKSPACE));
+        }
+        old.folders().for_call(&says(true), false).await.unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        old.folders().for_call(&says(true), true).await.unwrap();
         let public = old.folders().for_call(&says(false), false).await.unwrap();
         assert!(public.path().ends_with(PUBLIC));
-        assert_eq!(std::fs::read_dir(public.path()).unwrap().count(), 0);
-        assert!(!old.app().join(COPYING).exists());
+        assert!(public.path().join("runs/one.txt").is_file());
     }
 
     #[tokio::test]
