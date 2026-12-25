@@ -634,7 +634,8 @@ shared state.
   words for the answer that runs: it takes no steer.
 - **A turn keeps the model it was judged on** (`next_turn::on_model`). A bind from elsewhere that
   arrives while a turn of such a chat runs writes the row and is used from the next turn. The model
-  of a route belongs to its one turn. The main agent's own model is the one its row names.
+  of a route belongs to its one turn. The main agent's own model is the one its row names. A copy
+  or a branch of such a chat has no page, so it takes another model at once.
 - **A turn on a public model starts only in a public place**, and until it ends private text is
   refused to the place: a private base through `br.kb`, and a `ui_*` tool called on a private
   model. The text is refused and the turn goes on.
@@ -644,9 +645,9 @@ shared state.
   `modelselect` is refused in the same two cases.
 - **Which model a profile runs on**: its own, or the one the main agent's row names now, or the
   person's default, the first that the application admits. An application with a clinical source or
-  a base it may write to admits only private models, so beside a public main agent such a profile
-  answers on the person's private default model and the conversation turns private. The page says so
-  when it opens.
+  a base it may write to admits only private models and leaves a profile out that names a public
+  provider. Beside a public main agent a profile without a model answers there on the person's
+  private default model and the conversation turns private. The page says so when it opens.
 - **A save from a private place makes the base private**, also when the main agent is public.
 - **One load of a page has one conversation.** The socket token of a page carries a value for that
   load. A later connection of the load gets the same chat, whatever client id it sends.
@@ -658,19 +659,27 @@ shared state.
   that can write there: `files_write`, `compute`, or a file that a private chat adds with
   `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without
   `.vault`. From then on `workspace` belongs to private calls, and public calls of the file, data
-  and compute tools and of `read_app` and `update_app` use the copy. A call that states no level is
-  refused, and an export leaves the copy out.
-- **The files of an older application.** The first call asks the store once whether a private chat
-  can have written them, and the copy begins empty if one can. Every private chat counts, a
-  sub-agent, a scheduled run or a terminal chat too, because any chat can change any application:
-  a chat of the application by a call of `files_write` or `compute`, the chat that built it by a
-  call that names `workspace/`, and every other chat by an `update_app` or `create_app` of this
-  application with a file of `workspace`. A script with such a call counts for every application. A
-  call that was refused, or whose tool the chat did not have, does not.
-- **An older conversation is judged when it is opened next**, before its saved state is sent to the
-  page: it is private when one of its rows is, or when it has a saved state and the main agent's
-  own model is private.
+  and compute tools and of `read_app` and `update_app` use the copy. When the copy cannot be made,
+  because the disk is full or a file cannot be read, the private call is refused, everything stays
+  as it was, and the next one tries again. A call that states no level is refused, and an export
+  leaves the copy out.
+- **The files of an application from Biorouter 1.96.0 or earlier.** The first call asks the store
+  once whether a private chat can have written them, and the copy begins empty if one can. Every
+  private chat counts, a sub-agent, a scheduled run or a terminal chat too, because any chat can
+  change any application: a chat of the application by a call of `files_write` or `compute`, the
+  chat that built it by a call that names `workspace/`, and every other chat by an `update_app` or
+  `create_app` of this application with a file of `workspace`. A script with such a call counts for
+  every application. A call that was refused, or whose tool the chat did not have, does not.
+- **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
+  saved state is sent to the page: it is private when one of its rows is, or when it has a saved
+  state and the main agent's own model is private. A model that cannot be built at that moment, for
+  a missing key say, counts by its provider and its settings. When Biorouter does not know the
+  provider any more, the page does not open and nothing is stored: it asks for a model or a new
+  conversation.
 - **With the master switch off** only the turn lock and the rule that a turn keeps its model remain.
+  Every call then works in `workspace`. Files that public conversations made in `.workspace-public`
+  are not shown until the switch is on again, and what they write meanwhile stays with the private
+  ones.
 
 What this does not cover:
 
@@ -679,8 +688,8 @@ What this does not cover:
   page's source imports into the page.
 - What the page's code keeps in the browser or hands to another open page, and what a person types.
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
-- Files a private chat wrote before this version when that chat has been deleted since, and bases
-  that were recorded as public although they hold private text.
+- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since,
+  and bases that were recorded as public although they hold private text.
 - Two Biorouter services on one store. The turn lock is held in memory.
 
 Two waits stay as they are. Turns that wait for the lock look at it ten times a second, so the one
