@@ -1424,7 +1424,9 @@ fn a_stop_reaches_the_profile_that_is_consulted() {
         page.sends(json!({"type": "prompt", "text": "count"})).await;
         loader.is_asked().await;
         page.sends(json!({"type": "cancel"})).await;
-        page.turn().await;
+        // Not when the time for a consult is up, which is a minute.
+        let stopped = tokio::time::timeout(Duration::from_secs(30), page.turn()).await;
+        assert!(stopped.is_ok(), "the profile went on");
         let frames = page.asks("loader", "and the chairs, loader").await;
         assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
         loader.goes_on();
