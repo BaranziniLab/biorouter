@@ -5,13 +5,13 @@ use biorouter_mcp::agent_drafter::{folders, store::slugify, store::Manifest};
 use futures::future::BoxFuture;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 
-use super::next_turn::is_a_chat_of;
+use super::next_turn::can_be_a_chat_of;
 use crate::agents::tool_errors::{classify, ToolErrorKind};
 use crate::conversation::message::MessageContent;
 use crate::mcp_utils::ToolResult;
 use crate::session::{Session, SessionManager};
 
-/// The tools of an application's own chats that write files.
+/// The tools of an application's own chats that write files. Biorouter gives them to no other chat.
 const OF_ITS_CHATS: [&str; 3] = ["files_write", "compute_run", "compute_python"];
 /// The tools of every chat that write files of an application they name.
 const OF_EVERY_CHAT: [&str; 2] = ["update_app", "create_app"];
@@ -37,7 +37,7 @@ async fn a_private_chat_wrote(sessions: &SessionManager, app: &Manifest) -> Resu
 }
 
 fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
-    let of_the_app = is_a_chat_of(chat, app);
+    let of_the_app = can_be_a_chat_of(chat, app);
     let built_it = app.session_id.as_deref() == Some(chat.id.as_str());
     let contents = || {
         let messages = chat.conversation.iter().flat_map(|c| c.messages());
@@ -182,6 +182,9 @@ mod tests {
     struct Chat {
         kind: SessionType,
         name: &'static str,
+        /// What the daemon found it by again, and the `app_uid` of `loader`.
+        key: Option<String>,
+        uid: Option<&'static str>,
         private: bool,
         built_it: bool,
         call: (&'static str, Value),
@@ -193,6 +196,8 @@ mod tests {
             Self {
                 kind: SessionType::User,
                 name,
+                key: None,
+                uid: None,
                 private: true,
                 built_it: false,
                 call: (tool, arguments),
@@ -215,11 +220,22 @@ mod tests {
         async fn counts(self) -> bool {
             let root = tempfile::tempdir().unwrap();
             let sessions = SessionManager::new(root.path().to_path_buf());
-            let chat = sessions
-                .create_session(root.path().to_path_buf(), self.name.to_string(), self.kind)
-                .await
-                .unwrap()
-                .id;
+            let dir = root.path().to_path_buf();
+            let chat = match self.key {
+                None => {
+                    let chat = sessions.create_session(dir, self.name.to_string(), self.kind);
+                    chat.await.unwrap().id
+                }
+                // The daemon names it, and a title takes the place of that name.
+                Some(key) => {
+                    let name = OF_THE_APP.to_string();
+                    let chat = sessions.get_or_create_by_external_key(&key, dir, name, self.kind);
+                    let chat = chat.await.unwrap().0.id;
+                    let title = sessions.update(&chat).system_generated_name(self.name);
+                    title.apply().await.unwrap();
+                    chat
+                }
+            };
             let (tool, arguments) = self.call;
             let call = CallToolRequestParams {
                 name: tool.into(),
@@ -241,7 +257,7 @@ mod tests {
             }
             let app = serde_json::from_value(json!({
                 "id": "loader", "title": "Loader", "kind": "agentic", "entry": "index.html",
-                "session_id": self.built_it.then_some(chat),
+                "session_id": self.built_it.then_some(chat), "app_uid": self.uid,
             }));
             a_private_chat_wrote(&sessions, &app.unwrap())
                 .await
@@ -284,6 +300,63 @@ mod tests {
             ..Chat::with(OF_THE_APP, FILES_WRITE, row)
         };
         assert!(!public.counts().await);
+    }
+
+    fn writes_a_row() -> [(&'static str, Value); 2] {
+        let script = "import { files_write } from \"files\"; files_write({ path, content });";
+        [
+            (
+                FILES_WRITE,
+                json!({ "path": "bed.csv", "content": "bed nine" }),
+            ),
+            (SCRIPT, json!({ "code": script })),
+        ]
+    }
+
+    /// Biorouter 1.96.0 and earlier wrote no mark, and a title took the place of the daemon's name.
+    /// The key of the chat still says whose it is.
+    #[tokio::test]
+    async fn a_chat_from_before_the_mark_is_known_by_its_key() {
+        const UID: &str = "0123456789abcdef0123456789abcdef";
+        const EARLIER: &str = "fedcba9876543210fedcba9876543210";
+        for (uid, key, of_the_app) in [
+            (Some(UID), format!("app:loader:{UID}:c-1"), true),
+            (Some(UID), format!("app:loader:{UID}:c-1:critic"), true),
+            (None, "app:loader:c-1".to_string(), true),
+            (None, "app:loader:c:1:x".to_string(), true),
+            // Of one that was deleted. In doubt a private chat is one that wrote.
+            (Some(UID), format!("app:loader:{EARLIER}:c-1"), true),
+            (Some(UID), "app:loader:c-1".to_string(), true),
+            (Some(UID), format!("app:loader-2:{UID}:c-1"), false),
+            (None, "app:loader-2:c-1".to_string(), false),
+            (None, "app:load:loader".to_string(), false),
+        ] {
+            for (tool, arguments) in writes_a_row() {
+                let chat = Chat {
+                    uid,
+                    key: Some(key.clone()),
+                    ..Chat::with(ANOTHER, tool, arguments)
+                };
+                assert_eq!(chat.counts().await, of_the_app, "{key} {tool}");
+            }
+        }
+        let read = Chat {
+            key: Some("app:loader:c-1".to_string()),
+            ..Chat::with(ANOTHER, "files__files_read", json!({ "path": "bed.csv" }))
+        };
+        assert!(!read.counts().await);
+    }
+
+    /// Only the chats of applications have these tools. One that does not say whose it is, because
+    /// it is a copy or its page sent no client id, can be of any.
+    #[tokio::test]
+    async fn a_private_chat_of_an_unknown_application_counts() {
+        for (tool, arguments) in writes_a_row() {
+            assert!(
+                Chat::with(ANOTHER, tool, arguments).counts().await,
+                "{tool}"
+            );
+        }
     }
 
     #[tokio::test]

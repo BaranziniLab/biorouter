@@ -1812,11 +1812,14 @@ fn the_person_is_told_when_a_public_model_is_left_out() {
 }
 
 impl App {
-    fn file(&self, path: &str) -> std::path::PathBuf {
-        let store = biorouter_mcp::agent_drafter::store::ArtifactStore::new(
+    fn store(&self) -> biorouter_mcp::agent_drafter::store::ArtifactStore {
+        biorouter_mcp::agent_drafter::store::ArtifactStore::new(
             biorouter_mcp::agent_drafter::default_root(),
-        );
-        store.artifact_dir(self.id).unwrap().join(path)
+        )
+    }
+
+    fn file(&self, path: &str) -> std::path::PathBuf {
+        self.store().artifact_dir(self.id).unwrap().join(path)
     }
 }
 
@@ -1998,6 +2001,126 @@ fn an_older_application_with_a_private_writer_begins_without_public_files() {
             opening.append(&mut public.seen);
             let told = notice(&opening, OWN_FILES).is_some();
             assert_eq!(told, !visible, "{id}: {opening:?}");
+        }
+    });
+}
+
+impl App {
+    /// A conversation that Biorouter 1.96.0 or earlier left and that was not opened since: no
+    /// mark, the title the first answer brought, one call with its answer. `client` is what the
+    /// key says after the application.
+    async fn has_an_older_chat(
+        &self,
+        client: &str,
+        title: &str,
+        model: &str,
+        call: Step,
+    ) -> String {
+        use biorouter::conversation::message::Message;
+        use rmcp::model::{CallToolRequestParams, CallToolResult, Content};
+        let sessions = self.daemon.state.session_manager();
+        let manifest = self.store().load_manifest(self.id).unwrap();
+        let key = format!("app:{}:{client}", manifest.scope());
+        let (at, name) = (std::env::temp_dir(), format!("app:{}", self.id));
+        let kind = biorouter::session::SessionType::User;
+        let bound = sessions.get_or_create_by_external_key(&key, at, name, kind);
+        let chat = bound.await.unwrap().0.id;
+        let mut words = vec![Message::user().with_text(title)];
+        match call {
+            Step::Say(text) => words.push(Message::assistant().with_text(text)),
+            Step::Call(tool, arguments) => {
+                let call = CallToolRequestParams {
+                    name: tool.into(),
+                    arguments: arguments.as_object().cloned(),
+                    task: None,
+                    meta: None,
+                };
+                let done = CallToolResult::success(vec![Content::text("done")]);
+                words.push(Message::assistant().with_tool_request("call", Ok(call)));
+                words.push(Message::user().with_tool_response("call", Ok(done)));
+                words.push(Message::assistant().with_text("It is done."));
+            }
+        }
+        for message in &words {
+            sessions.add_message(&chat, message).await.unwrap();
+        }
+        let mut row = sessions
+            .update(&chat)
+            .system_generated_name(title)
+            .provider_name("ollama")
+            .model_config(biorouter::model::ModelConfig::new(model).unwrap());
+        if model != CLOUD {
+            let private = biorouter::privacy::SessionClassification::Private;
+            row = row.raise_privacy(private, "turn:ollama");
+        }
+        row.apply().await.unwrap();
+        let row = sessions.get_session(&chat, false).await.unwrap();
+        assert_eq!(row.name, title);
+        assert!(row
+            .extension_data
+            .get_extension_state("brsdk_app", "1")
+            .is_none());
+        chat
+    }
+
+    /// Applications from before Biorouter 1.93 have no `app_uid`, and their keys none either.
+    fn is_from_before_the_uid(&self) {
+        let mut manifest = self.store().load_manifest(self.id).unwrap();
+        manifest.app_uid = None;
+        self.store().save_manifest(&manifest).unwrap();
+    }
+}
+
+/// The rows of Biorouter 1.96.0 and earlier as they are: a chat of the application says so in its
+/// key alone. A new public conversation finds no file that such a private chat may have written.
+#[test]
+fn a_file_of_an_older_private_conversation_stays_away_from_a_public_one() {
+    with_the_daemon(|daemon| async move {
+        let script = "import { files_write } from \"files\"; files_write({ path, content });";
+        let by_script = || Step::Call("code_execution__execute_code", json!({"code": script}));
+        let write = || writes("heron.txt", "a blue heron");
+        for (id, with_uid, client, call, visible) in [
+            ("one-place-1960", true, "c-1", write(), false),
+            ("one-place-1960-script", true, "c-1", by_script(), false),
+            ("one-place-1920", false, "c-1", write(), false),
+            ("one-place-1920-script", false, "c:1:x", by_script(), false),
+            ("one-place-1960-read", true, "c-1", reads("a.txt"), true),
+        ] {
+            let app = App::new(
+                daemon,
+                id,
+                json!({"model": ollama(CLOUD), "capabilities": {"files": {}}}),
+            );
+            if !with_uid {
+                app.is_from_before_the_uid();
+            }
+            app.has_an_older_chat(client, "Heron code file request", HOME, call)
+                .await;
+            let file = format!("heron-of-{id}.txt");
+            let content = format!("bed ten of {id}, 38.9 degrees");
+            let workspace = app.file("workspace");
+            std::fs::create_dir_all(&workspace).unwrap();
+            std::fs::write(workspace.join(&file), &content).unwrap();
+            assert!(!app.file(".workspace-public").exists());
+
+            let load = app.loads().await;
+            let mut public = app.connects(&load, "c-2").await.unwrap();
+            let list = Step::Call("files__files_list", json!({}));
+            app.model("main").then(list);
+            let mut opening = public.says("which files are there").await;
+            let listed = models_sent(&file);
+            assert_eq!(listed.iter().any(|m| m == CLOUD), visible, "{id}");
+            app.model("main").then(reads(&file));
+            public.says("read it").await;
+            let read = models_sent(&content);
+            assert_eq!(read.iter().any(|m| m == CLOUD), visible, "{id}: {read:?}");
+
+            opening.append(&mut public.seen);
+            let told = notice(&opening, OWN_FILES).is_some();
+            assert_eq!(told, !visible, "{id}: {opening:?}");
+            // Nothing is lost: the private conversations have the file where it was.
+            assert!(workspace.join(&file).exists());
+            assert_eq!(app.file(".workspace-public").is_dir(), !visible, "{id}");
         }
     });
 }

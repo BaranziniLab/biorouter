@@ -174,18 +174,47 @@ pub const APPLICATION_MARK: (&str, &str) = ("brsdk_app", "1");
 /// in it is the id of the chat it was written on.
 pub const PLACE_RECORD: (&str, &str) = ("brsdk_place", "1");
 
-/// Whether `row` is a chat of `app`.
-pub fn is_a_chat_of(row: &Session, app: &Manifest) -> bool {
+/// What the daemon's key and its name for a chat of an application begin with. The id of the
+/// application follows.
+const OF_AN_APPLICATION: &str = "app:";
+
+/// Whether `said` is `name`, or goes on after it with a colon. An id has no colon in it, so
+/// "notes" is not "notes-2". What a browser chose as its client id comes last and can have any.
+fn begins_with(said: &str, name: &str) -> bool {
+    said.strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
+/// The mark of `row`, `<id>[:<app_uid>]`. A chat from before the mark has its key instead, which
+/// nothing changes: `<id>[:<app_uid>]:<client>[:<profile>]`.
+fn marked_or_keyed(row: &Session) -> Option<&str> {
     let (key, version) = APPLICATION_MARK;
-    match row.extension_data.get_extension_state(key, version) {
-        Some(recorded) => recorded.as_str() == Some(app.scope().as_str()),
-        // A chat from before the mark existed, by the daemon's name for it.
-        None => row
-            .name
-            .strip_prefix("app:")
-            .and_then(|name| name.strip_prefix(app.id.as_str()))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':')),
+    let mark = row.extension_data.get_extension_state(key, version);
+    let key = row.external_key.as_deref();
+    mark.and_then(|mark| mark.as_str())
+        .or_else(|| key?.strip_prefix(OF_AN_APPLICATION))
+}
+
+/// The daemon's name for a chat of an application, `<id>[:<profile>]`, until a title replaces it.
+/// A chat has nothing else when its page sent no client id.
+fn named(row: &Session) -> Option<&str> {
+    row.name.strip_prefix(OF_AN_APPLICATION)
+}
+
+/// Whether `row` is a chat of `app`, and not of one that had the same id before.
+pub fn is_a_chat_of(row: &Session, app: &Manifest) -> bool {
+    match marked_or_keyed(row) {
+        Some(said) => begins_with(said, &app.scope()),
+        None => named(row).is_some_and(|said| begins_with(said, &app.id)),
     }
+}
+
+/// Whether `row`, a chat that used a tool of an application, can be a chat of `app`. It is asked
+/// where a wrong no shows private files to a public model, so a chat of one that had the same id
+/// before counts, and one that does not say whose it is.
+pub(super) fn can_be_a_chat_of(row: &Session, app: &Manifest) -> bool {
+    let said = marked_or_keyed(row).or_else(|| named(row));
+    said.is_none_or(|said| begins_with(said, &app.id))
 }
 
 /// Whether `row` is a chat of an application. The model of its turn holds until

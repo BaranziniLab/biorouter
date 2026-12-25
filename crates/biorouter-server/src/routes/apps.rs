@@ -17582,6 +17582,47 @@ mod launch_private_model_tests {
         );
     }
 
+    /// A conversation of Biorouter 1.96.0 or earlier that was not opened since: its row has no
+    /// mark and a title, and the key it always had.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_older_private_conversation_is_found_by_its_key() {
+        let state = AppState::new().await.unwrap();
+        let sessions = state.session_manager();
+        let dir = tempfile::TempDir::new().unwrap();
+        let newer = app("pm-older", Some(on("anthropic")));
+        let again = Manifest {
+            app_uid: Some("made-again".to_string()),
+            ..newer.clone()
+        };
+        let older = Manifest {
+            app_uid: None,
+            ..app("pm-oldest", Some(on("anthropic")))
+        };
+        let other = app("pm-older-2", Some(on("anthropic")));
+        for (manifest, key) in [
+            (&newer, "app:pm-older:pm-older-uid:c-1"),
+            (&older, "app:pm-oldest:c-1:reader"),
+        ] {
+            let is_private = async |manifest| app_conversation_is_private(&state, manifest).await;
+            assert_eq!(is_private(manifest).await, Some(false));
+            let name = format!("app:{}", manifest.id);
+            let at = dir.path().to_path_buf();
+            let chat = sessions.get_or_create_by_external_key(key, at, name, SessionType::User);
+            let (chat, _) = chat.await.unwrap();
+            let left = sessions
+                .update(&chat.id)
+                .system_generated_name("Cohort questions")
+                .raise_privacy(SessionClassification::Private, "turn:versa_azure");
+            left.apply().await.unwrap();
+            assert_eq!(is_private(manifest).await, Some(true), "{key}");
+            // Neither one with a longer id nor the next one with the same id.
+            for another in [&other, &again] {
+                assert_eq!(is_private(another).await, Some(false), "{key}");
+            }
+        }
+    }
+
     #[tokio::test]
     #[serial_test::serial]
     async fn the_launch_answer_carries_it() {
