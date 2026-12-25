@@ -135,7 +135,7 @@ fn of_a_summary(body: &str) -> bool {
 /// Wait until `count` requests for a name held `text`, and say which models got them. Only then
 /// does it mean something that a model was not sent the text.
 async fn models_that_name(text: &str, count: usize) -> Vec<String> {
-    in_time("the chat is named", async {
+    in_time(&format!("a name for {text:?}"), async {
         loop {
             let models = models_of(text, of_a_name);
             if models.len() >= count {
@@ -1445,7 +1445,11 @@ fn a_question_that_waits_for_a_profile_is_judged_when_it_starts() {
         // The profile follows the main agent, which has a private model now.
         let mut page = page;
         page.asks("critic", "for the critic, once more").await;
-        models_that_name("for the critic, once more", 1).await;
+        // Its chat is private now and keeps its own public model, so no model is asked for a name.
+        // One that was asked would have been by the end of another turn.
+        assert_eq!(app.row(&chat).await, (CLOUD.to_string(), true));
+        page.asks("critic", "and again").await;
+        assert_eq!(models_of("and again", of_a_turn), [HOME]);
         no_public_model_was_sent("for the critic, once more");
         models_that_name("bed thirty, to the main agent", 1).await;
         no_public_model_was_sent("bed thirty, to the main agent");
