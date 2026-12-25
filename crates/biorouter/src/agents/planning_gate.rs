@@ -810,8 +810,9 @@ fn checklist_objection(
         }
         if !stopped.is_empty() {
             rules.push_str(&format!(
-                "An earlier turn was stopped before it finished, and left {} open. Do not work \
-                 on that unless the user's newest message asks for it. ",
+                "An earlier turn ended before it finished, and left {} open. Do not work on \
+                 that, unless the user's last message before this one asks you to go on with \
+                 it: then go on. ",
                 id_list(stopped)
             ));
         }
@@ -922,24 +923,22 @@ fn declined_since_the_person_wrote(conversation: &Conversation) -> bool {
     false
 }
 
-/// Was the turn before the one that `rows` end with stopped, or cut off, before it
-/// finished? Its last rows say so ([`closes_a_turn`]).
-fn follows_a_stopped_turn(rows: &[Message]) -> bool {
-    let person_wrote = |message: &Message| {
-        message.role == Role::User
-            && message.is_user_visible()
-            && message.content.iter().any(|content| {
-                matches!(content, MessageContent::Text(_) | MessageContent::Image(_))
-            })
+/// Was the last turn that did some work stopped, or cut off, before it finished? Its last
+/// row says so ([`closes_a_turn`]). A turn without a tool call, a command that Biorouter
+/// answered and a prompt that a hook refused left the checklist as it was, so they are
+/// passed over. `/clear` takes that turn out of the chat and keeps its checklist, so it
+/// counts like a stop.
+fn the_last_work_was_stopped(rows: &[Message]) -> bool {
+    let clears_the_chat = |row: &Message| {
+        row.role == Role::User
+            && !row.is_agent_visible()
+            && row.as_concat_text().split_whitespace().next() == Some("/clear")
     };
-    let Some(prompt) = rows.iter().rposition(person_wrote) else {
-        return false;
-    };
+    let ends_the_work = |row: &Message| closes_a_turn(row) || clears_the_chat(row);
     rows.iter()
-        .take(prompt)
         .rev()
-        .take_while(|message| !person_wrote(message))
-        .any(closes_a_turn)
+        .find(|row| ends_the_work(row) || row.is_tool_call())
+        .is_some_and(ends_the_work)
 }
 
 /// The texts of the items that are not started or in progress.
@@ -1055,7 +1054,7 @@ impl Agent {
                 Err(_) => (false, fingerprint(None), HashSet::new()),
             };
         let rows = session.conversation.as_ref().map(Conversation::messages);
-        if !rows.is_some_and(|rows| follows_a_stopped_turn(rows)) {
+        if !rows.is_some_and(|rows| the_last_work_was_stopped(rows)) {
             // What an earlier stop left open stays so until it is done.
             let before = self.planning.left_by_a_stop(&session.id);
             left_by_a_stop.retain(|text| before.contains(text));
@@ -1631,6 +1630,8 @@ mod tests {
         assert!(all.feedback.contains("left #2, #3 open"), "{all:?}");
         assert!(!all.feedback.contains("Finish"), "{all:?}");
         assert!(!all.notice.contains("to finish"), "{all:?}");
+        // A person who said "go on" gets the work.
+        assert!(all.feedback.contains("then go on"), "{all:?}");
 
         let one = ask(&["two"], false);
         assert!(one.feedback.contains("Finish #3. "), "{one:?}");
@@ -1643,29 +1644,47 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_follows_a_stopped_one_only_when_the_note_is_right_before_it() {
+    fn the_last_work_was_stopped_until_a_later_turn_did_some() {
         use crate::agents::stopped_turn::turn_stopped_note;
         let ask = |text: &str| Message::user().with_text(text);
         let answer = || Message::assistant().with_text("Done.");
         let note = || turn_stopped_note(false);
-        assert!(follows_a_stopped_turn(&[ask("a"), note(), ask("b")]));
-        // What Biorouter says to the model alone is not the person writing.
-        assert!(follows_a_stopped_turn(&[
+        let work = || {
+            Message::assistant()
+                .with_content(MessageContent::ToolRequest(request("a", "fixture__step")))
+        };
+        let after_a_stop = |between: Vec<Message>| {
+            let mut rows = vec![ask("a"), work(), note()];
+            rows.extend(between);
+            rows.push(ask("b"));
+            the_last_work_was_stopped(&rows)
+        };
+        assert!(after_a_stop(vec![]));
+        // A command that Biorouter answered, a prompt that a hook refused, words that only
+        // the model reads, and an answer in words did no work.
+        for between in [
+            vec![ask("/effort").user_only(), answer().user_only()],
+            vec![ask("refused").user_only()],
+            vec![ask("go on").agent_only()],
+            vec![ask("why?"), answer()],
+        ] {
+            assert!(after_a_stop(between.clone()), "{between:?}");
+        }
+        assert!(!after_a_stop(vec![ask("go on"), work(), answer()]));
+        assert!(!the_last_work_was_stopped(&[
             ask("a"),
-            note(),
-            ask("go on").agent_only(),
-            ask("b"),
-        ]));
-        assert!(!follows_a_stopped_turn(&[ask("a"), answer(), ask("b")]));
-        assert!(!follows_a_stopped_turn(&[
-            ask("a"),
-            note(),
-            ask("b"),
+            work(),
             answer(),
-            ask("c"),
+            ask("b")
         ]));
-        assert!(!follows_a_stopped_turn(&[ask("a")]));
-        assert!(!follows_a_stopped_turn(&[]));
+        // A compaction hides the old rows from the model. They still say it.
+        let hidden = [ask("a"), work(), note()].map(Message::user_only);
+        assert!(the_last_work_was_stopped(&hidden));
+        // A cleared chat no longer holds the note.
+        let cleared = [ask("/clear").user_only(), answer().user_only(), ask("b")];
+        assert!(the_last_work_was_stopped(&cleared));
+        // Neither does one whose first message was edited, but that asks for the work.
+        assert!(!the_last_work_was_stopped(&[ask("a")]));
     }
 
     #[test]
@@ -2651,8 +2670,7 @@ mod agent_loop_tests {
 
     /// The person stopped a turn that had a list. In the turns after it they only have
     /// items marked, and the check must not send the model back to the stopped work.
-    #[tokio::test]
-    async fn after_a_stopped_turn_its_open_items_are_named_and_not_ordered() {
+    async fn mark_two_items_after_a_stop(command: Option<&str>) {
         let tick = |id: &str| {
             let update = serde_json::json!({"id": id, "status": "completed"});
             call(&format!("tick-{id}"), "todo__todo_update", update)
@@ -2675,6 +2693,9 @@ mod agent_loop_tests {
         ]);
         let fixture = fixture(true, Arc::clone(&provider)).await;
         turn_stopped_once_it_has_a_list(&fixture, FOUR_STEPS).await;
+        if let Some(command) = command {
+            turn(&fixture, command).await;
+        }
         assert_eq!(provider.calls(), 1, "stopped before its second request");
 
         for (prompt, reminded, open) in [
@@ -2692,10 +2713,24 @@ mod agent_loop_tests {
                 .rsplit("Before you finish: ")
                 .next()
                 .expect("the last reminder");
-            assert!(asked.contains(open), "{asked}");
-            assert!(!asked.contains("Finish"), "{asked}");
+            assert!(asked.contains(open), "{command:?}: {asked}");
+            assert!(!asked.contains("Finish"), "{command:?}: {asked}");
         }
         assert_eq!(fixture.runs.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn after_a_stopped_turn_its_open_items_are_named_and_not_ordered() {
+        mark_two_items_after_a_stop(None).await;
+    }
+
+    /// A command that Biorouter answers itself is no turn, also when it takes the note of
+    /// the stop out of the chat.
+    #[tokio::test]
+    async fn a_command_after_a_stop_does_not_bring_the_stopped_work_back() {
+        for command in ["/effort", "/clear"] {
+            mark_two_items_after_a_stop(Some(command)).await;
+        }
     }
 
     /// A person who pressed Stop is not asked to have the work finished, and neither
