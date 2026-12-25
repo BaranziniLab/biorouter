@@ -176,7 +176,7 @@ pub const PLACE_RECORD: (&str, &str) = ("brsdk_place", "1");
 
 /// What the daemon's key and its name for a chat of an application begin with. The id of the
 /// application follows.
-const OF_AN_APPLICATION: &str = "app:";
+pub(crate) const OF_AN_APPLICATION: &str = "app:";
 
 /// Whether `said` is `name`, or goes on after it with a colon. An id has no colon in it, so
 /// "notes" is not "notes-2". What a browser chose as its client id comes last and can have any.
@@ -209,12 +209,12 @@ pub fn is_a_chat_of(row: &Session, app: &Manifest) -> bool {
     }
 }
 
-/// Whether `row`, a chat that used a tool of an application, can be a chat of `app`. It is asked
-/// where a wrong no shows private files to a public model, so a chat of one that had the same id
-/// before counts, and one that does not say whose it is.
-pub(super) fn can_be_a_chat_of(row: &Session, app: &Manifest) -> bool {
+/// Whether `row` says that it is a chat of `app`, or of one that had the same id before: `None`
+/// when it does not say whose it is. It is asked where a wrong no shows private files to a public
+/// model.
+pub(super) fn says_it_is_of(row: &Session, app: &Manifest) -> Option<bool> {
     let said = marked_or_keyed(row).or_else(|| named(row));
-    said.is_none_or(|said| begins_with(said, &app.id))
+    said.map(|said| begins_with(said, &app.id))
 }
 
 /// Whether `row` is a chat of an application. The model of its turn holds until

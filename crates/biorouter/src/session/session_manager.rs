@@ -6,7 +6,7 @@ use crate::conversation::message::{
 use crate::conversation::Conversation;
 use crate::logging::Unreadable;
 use crate::model::ModelConfig;
-use crate::privacy::SessionClassification;
+use crate::privacy::{next_turn, SessionClassification};
 use crate::providers::base::{Provider, MSG_COUNT_FOR_SESSION_NAME_GENERATION};
 use crate::providers::pricing::{
     cost_with_tier, long_context_tier, provider_model_pricing, resolved_provider_model_pricing,
@@ -2722,14 +2722,18 @@ impl SessionManager {
     }
 
     /// The chats of every type that are not classified public and hold one of `words` in a
-    /// message, and `chat` if it is not public either. A word is searched for in the stored JSON,
-    /// so it is one that JSON does not change.
+    /// message, those whose row can say that they are of the application `app`, and `chat` if it is
+    /// not public either. A word is searched for in the stored JSON, so it is one that JSON does
+    /// not change.
     pub async fn private_chats_with_words(
         &self,
         words: &[&str],
+        app: &str,
         chat: Option<&str>,
     ) -> Result<Vec<String>> {
-        self.storage.private_chats_with_words(words, chat).await
+        self.storage
+            .private_chats_with_words(words, app, chat)
+            .await
     }
 
     /// Fetch only the session's token counters, without the `COUNT(*)` over the
@@ -7685,14 +7689,21 @@ impl SessionStorage {
     async fn private_chats_with_words(
         &self,
         words: &[&str],
+        app: &str,
         chat: Option<&str>,
     ) -> Result<Vec<String>> {
         let any = vec!["instr(m.content_json, ?) > 0"; words.len()].join(" OR ");
         let sql = format!(
             "SELECT s.id FROM sessions s WHERE s.privacy_tier <> 'public' AND (s.id = ? \
+             OR instr(s.external_key, ?) = 1 OR instr(s.name, ?) = 1 \
+             OR instr(s.extension_data, ?) > 0 \
              OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND ({any})))"
         );
-        let mut query = sqlx::query_scalar(&sql).bind(chat);
+        let name = format!("{}{app}", next_turn::OF_AN_APPLICATION);
+        let (key, version) = next_turn::APPLICATION_MARK;
+        let mark = format!("\"{key}.{version}\":\"{app}");
+        let query = sqlx::query_scalar(&sql).bind(chat);
+        let mut query = query.bind(&name).bind(&name).bind(&mark);
         for word in words {
             query = query.bind(*word);
         }

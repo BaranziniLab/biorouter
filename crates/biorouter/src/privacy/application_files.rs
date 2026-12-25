@@ -5,7 +5,7 @@ use biorouter_mcp::agent_drafter::{folders, store::slugify, store::Manifest};
 use futures::future::BoxFuture;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 
-use super::next_turn::can_be_a_chat_of;
+use super::next_turn::says_it_is_of;
 use crate::agents::tool_errors::{classify, ToolErrorKind};
 use crate::conversation::message::MessageContent;
 use crate::mcp_utils::ToolResult;
@@ -13,6 +13,9 @@ use crate::session::{Session, SessionManager};
 
 /// The tools of an application's own chats that write files. Biorouter gives them to no other chat.
 const OF_ITS_CHATS: [&str; 3] = ["files_write", "compute_run", "compute_python"];
+/// The tools that write wherever a call says. An application can have them for its chats, and the
+/// desktop gives them to any chat it opens. Biorouter 1.90 and earlier had `automation_script`.
+const OF_THE_COMPUTER: [&str; 3] = ["shell", "automation_script", "text_editor"];
 /// The tools of every chat that write files of an application they name.
 const OF_EVERY_CHAT: [&str; 2] = ["update_app", "create_app"];
 
@@ -26,7 +29,7 @@ pub(crate) fn may_be_private(app: Manifest) -> BoxFuture<'static, Result<bool>> 
 async fn a_private_chat_wrote(sessions: &SessionManager, app: &Manifest) -> Result<bool> {
     let tools = [&OF_ITS_CHATS[..], &OF_EVERY_CHAT[..]].concat();
     let chats = sessions
-        .private_chats_with_words(&tools, app.session_id.as_deref())
+        .private_chats_with_words(&tools, &app.id, app.session_id.as_deref())
         .await?;
     for id in chats {
         if wrote_a_file(&sessions.get_session(&id, true).await?, app) {
@@ -37,7 +40,9 @@ async fn a_private_chat_wrote(sessions: &SessionManager, app: &Manifest) -> Resu
 }
 
 fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
-    let of_the_app = can_be_a_chat_of(chat, app);
+    let says = says_it_is_of(chat, app);
+    // One that has the tools of an application and does not say whose it is can be of any.
+    let (says_so, can_be) = (says == Some(true), says != Some(false));
     let built_it = app.session_id.as_deref() == Some(chat.id.as_str());
     let contents = || {
         let messages = chat.conversation.iter().flat_map(|c| c.messages());
@@ -50,8 +55,11 @@ fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
         let Ok(call) = &request.tool_call else {
             return false;
         };
-        let can_write = (of_the_app && uses(call, &OF_ITS_CHATS))
-            || (built_it && names_the_folder(call))
+        let can_write = (can_be && uses(call, &OF_ITS_CHATS))
+            // These tools worked in the folder Biorouter had been started in. It can be the one
+            // with the files, and no row says where it was at a call.
+            || (says_so && uses(call, &OF_THE_COMPUTER))
+            || ((says_so || built_it) && names_the_folder(call))
             || changes_the_files_of(call, app);
         if !can_write {
             return false;
@@ -84,7 +92,8 @@ fn text_of(call: &CallToolRequestParams) -> String {
     serde_json::to_string(&call.arguments).unwrap_or_default()
 }
 
-/// The chat that built the application may have written with a shell as well.
+/// The chat that built the application may have written with a shell as well, and one of its own
+/// chats with a tool of any extension.
 fn names_the_folder(call: &CallToolRequestParams) -> bool {
     let text = text_of(call).to_lowercase();
     !call.name.ends_with("read_app")
@@ -144,6 +153,7 @@ fn failed(call: &CallToolRequestParams, answer: &ToolResult<CallToolResult>) -> 
 mod tests {
     use super::*;
     use crate::conversation::message::Message;
+    use crate::privacy::next_turn::APPLICATION_MARK;
     use crate::privacy::SessionClassification;
     use crate::session::SessionType;
     use rmcp::model::{Content, ErrorCode, ErrorData};
@@ -185,6 +195,7 @@ mod tests {
         /// What the daemon found it by again, and the `app_uid` of `loader`.
         key: Option<String>,
         uid: Option<&'static str>,
+        mark: Option<&'static str>,
         private: bool,
         built_it: bool,
         call: (&'static str, Value),
@@ -198,6 +209,7 @@ mod tests {
                 name,
                 key: None,
                 uid: None,
+                mark: None,
                 private: true,
                 built_it: false,
                 call: (tool, arguments),
@@ -236,6 +248,12 @@ mod tests {
                     chat
                 }
             };
+            if let Some(mark) = self.mark {
+                let (key, version) = APPLICATION_MARK;
+                let marked =
+                    sessions.update_extension_state(&chat, key, version, |_| Ok(Value::from(mark)));
+                marked.await.unwrap();
+            }
             let (tool, arguments) = self.call;
             let call = CallToolRequestParams {
                 name: tool.into(),
@@ -359,13 +377,88 @@ mod tests {
         }
     }
 
+    const SHELL: &str = "developer__shell";
+    const EDITOR: &str = "developer__text_editor";
+    const SHEET: &str = "webdocuments__xlsx_tool";
+
+    /// An application can have extensions that write anywhere, and they work in the folder that
+    /// Biorouter was started in. That can be the folder with the files, so a call need not name it.
+    #[tokio::test]
+    async fn a_private_chat_that_says_whose_it_is_counts_by_other_tools_too() {
+        const FILES: &str = "/home/w/.config/biorouter/agent_drafter/loader/workspace";
+        let calls = || {
+            let script = "import { shell } from \"developer\"; shell({ command });";
+            let named = format!("{FILES}/bed.csv");
+            [
+                (
+                    EDITOR,
+                    json!({ "command": "write", "path": named, "file_text": "bed nine" }),
+                ),
+                (
+                    EDITOR,
+                    json!({ "command": "write", "path": "bed.csv", "file_text": "bed nine" }),
+                ),
+                (SHELL, json!({ "command": format!("cp ~/bed.csv {named}") })),
+                (
+                    SHELL,
+                    json!({ "command": format!("cd {FILES} && cp ~/bed.csv .") }),
+                ),
+                (
+                    SHELL,
+                    json!({ "command": "cp ~/bed.csv .", "working_directory": FILES }),
+                ),
+                (SHELL, json!({ "command": "cp ~/bed.csv ." })),
+                (SCRIPT, json!({ "code": script })),
+                (
+                    "computercontroller__automation_script",
+                    json!({ "language": "shell", "script": "cp ~/bed.csv ." }),
+                ),
+                (
+                    SHEET,
+                    json!({ "operation": "save", "path": format!("{FILES}/bed.xlsx") }),
+                ),
+            ]
+        };
+        const UID: &str = "0123456789abcdef0123456789abcdef";
+        let keyed = |id: &str| Some(format!("app:{id}:{UID}:c-1"));
+        for (name, key, mark, says_so) in [
+            (OF_THE_APP, None, None, true),
+            ("app:loader:critic", None, None, true),
+            (ANOTHER, keyed("loader"), None, true),
+            (ANOTHER, None, Some("loader"), true),
+            // Of one that was deleted.
+            (ANOTHER, None, Some("loader:fedcba98"), true),
+            ("app:loader-2", None, None, false),
+            (ANOTHER, keyed("loader-2"), None, false),
+            (ANOTHER, None, Some("loader-2"), false),
+            // Every person has such chats, and none of them is about `loader`.
+            (ANOTHER, None, None, false),
+        ] {
+            for (tool, arguments) in calls() {
+                let asked = format!("{name} {key:?} {mark:?} {tool} {arguments}");
+                let chat = Chat {
+                    uid: Some(UID),
+                    key: key.clone(),
+                    mark,
+                    ..Chat::with(name, tool, arguments)
+                };
+                assert_eq!(chat.counts().await, says_so, "{asked}");
+            }
+        }
+
+        let elsewhere = json!({ "operation": "save", "path": "/home/w/bed.xlsx" });
+        assert!(!Chat::with(OF_THE_APP, SHEET, elsewhere).counts().await);
+        let run = Chat::with(OF_THE_APP, SHELL, json!({ "command": "cp ~/bed.csv ." }));
+        assert!(!run.answered(missing(SHELL)).counts().await);
+    }
+
     #[tokio::test]
     async fn the_private_chat_that_built_the_application_counts() {
         let files = json!([{ "path": "workspace/bed.csv", "content": "bed nine" }]);
         let made = json!({ "title": "Loader", "files": files });
         assert!(Chat::building(CREATE, made).counts().await);
         let shell = json!({ "command": "cp bed.csv loader/WORKSPACE/bed.csv" });
-        assert!(Chat::building("developer__shell", shell).counts().await);
+        assert!(Chat::building(SHELL, shell).counts().await);
 
         let read = a_row("loader", "workspace/bed.csv");
         assert!(

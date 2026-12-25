@@ -2079,9 +2079,11 @@ fn a_file_of_an_older_private_conversation_stays_away_from_a_public_one() {
         let script = "import { files_write } from \"files\"; files_write({ path, content });";
         let by_script = || Step::Call("code_execution__execute_code", json!({"code": script}));
         let write = || writes("heron.txt", "a blue heron");
+        let by_shell = Step::Call("developer__shell", json!({"command": "cp ~/heron.txt ."}));
         for (id, with_uid, client, call, visible) in [
             ("one-place-1960", true, "c-1", write(), false),
             ("one-place-1960-script", true, "c-1", by_script(), false),
+            ("one-place-1960-shell", true, "c-1", by_shell, false),
             ("one-place-1920", false, "c-1", write(), false),
             ("one-place-1920-script", false, "c:1:x", by_script(), false),
             ("one-place-1960-read", true, "c-1", reads("a.txt"), true),
