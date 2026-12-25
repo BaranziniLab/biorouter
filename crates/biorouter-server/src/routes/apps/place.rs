@@ -1284,9 +1284,9 @@ mod tests {
         let ucsf = CallerAffiliation::Institution("ucsf".to_string());
         saves(Some(KbCaller::new(true, ucsf)), "running").await;
         assert!(tier::is_private(root.path(), "running"));
-        assert!(
-            matches!(tier::affiliation(root.path(), "running"), KbAffiliation::Owners(owners)
-                if owners.contains("ucsf"))
+        assert_eq!(
+            tier::affiliation(root.path(), "running"),
+            KbAffiliation::Owners(["ucsf".to_string()].into())
         );
         // Nothing answers, and the page holds private text.
         place.mark().await.unwrap();
