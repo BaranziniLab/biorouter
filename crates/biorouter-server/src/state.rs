@@ -157,6 +157,8 @@ struct TurnRetirement {
     /// same reason `stopped` is: the one object the door's registry entry and
     /// the runner already share, for exactly one turn.
     cancelled_by_the_person: AtomicBool,
+    /// The chat is being deleted, and its turn was cancelled for that ([`CancelledBy::Deletion`]).
+    chat_is_being_deleted: AtomicBool,
 }
 
 impl TurnRetirement {
@@ -166,14 +168,17 @@ impl TurnRetirement {
             notify: Notify::new(),
             stopped: StdMutex::new(Vec::new()),
             cancelled_by_the_person: AtomicBool::new(false),
+            chat_is_being_deleted: AtomicBool::new(false),
         })
     }
 
     /// Say who is about to cancel this turn. Called before the token trips; a
     /// person's cancel is never taken back by a later one from elsewhere.
     fn note_cancel(&self, by: CancelledBy) {
-        if by == CancelledBy::Person {
-            self.cancelled_by_the_person.store(true, Ordering::Release);
+        match by {
+            CancelledBy::Person => self.cancelled_by_the_person.store(true, Ordering::Release),
+            CancelledBy::Deletion => self.chat_is_being_deleted.store(true, Ordering::Release),
+            CancelledBy::Other => {}
         }
     }
 
@@ -253,6 +258,8 @@ pub enum CancelledBy {
     /// The person, through a door they use: `POST /agent/cancel` (the desktop's
     /// and a `serve` page's Stop, `biorouter session cancel`) or `POST /agent/stop`.
     Person,
+    /// `DELETE /sessions/{id}`, which deletes the chat right after this cancel.
+    Deletion,
     /// Anything else.
     Other,
 }
@@ -268,6 +275,11 @@ impl TurnStopRecord {
     /// only after saying so.
     pub fn cancelled_by_the_person(&self) -> bool {
         self.0.cancelled_by_the_person.load(Ordering::Acquire)
+    }
+
+    /// Whether the chat is being deleted ([`CancelledBy::Deletion`]). Its row can still be there.
+    pub(crate) fn chat_is_being_deleted(&self) -> bool {
+        self.0.chat_is_being_deleted.load(Ordering::Acquire)
     }
 
     /// A record that belongs to no registered turn, for a runner's unit tests:

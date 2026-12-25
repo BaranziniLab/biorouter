@@ -46,7 +46,8 @@ pub(super) const WAITING: &str =
 const NOT_STORED: &str = "Biorouter could not save the privacy level, so nothing was sent.";
 const MODEL_IS_GONE: &str = "The model of this conversation is not set up any more, so Biorouter \
      cannot tell whether the conversation holds private text. Start a new conversation, or open \
-     this one in Biorouter, choose a model, then reload the page.";
+     this one in Biorouter, choose a model, then reload the page. If it may hold private text, \
+     choose a private model.";
 const MAIN_IS_PUBLIC: &str = "This conversation holds private text and the main agent uses a \
      public model, so it no longer answers here. Start a new conversation, or open this one in \
      Biorouter and choose a private model.";
@@ -68,6 +69,9 @@ pub(super) const MODEL_STAYS_PUBLIC: &str = "This conversation is on a public mo
      Biorouter and choose it there.";
 const PAGE_IS_PRIVATE: &str = "The page of this application holds private text and this model is \
      public, so the page was not used.";
+/// What was not done when a chat was deleted before its turn, and while it answered.
+pub(super) const NOTHING_SENT: &str = "nothing was sent";
+const ANSWER_STOPPED: &str = "the answer was stopped";
 const NOT_OF_THIS_PAGE: &str =
     "Only an agent that is answering this page can use it, so nothing was changed.";
 
@@ -274,8 +278,18 @@ pub(super) struct Place {
 
 /// The turn lock of the main chat, and of the profile's chat when a profile answers.
 pub(super) struct Locks {
-    _main: TurnGuard,
+    main: TurnGuard,
     profile: Option<TurnGuard>,
+}
+
+impl Locks {
+    /// Whether one of the chats is being deleted. Its row can still be there.
+    fn chat_is_being_deleted(&self) -> bool {
+        let locks = std::iter::once(&self.main).chain(&self.profile);
+        locks
+            .map(|lock| lock.stop_record())
+            .any(|stop| stop.chat_is_being_deleted())
+    }
 }
 
 impl Place {
@@ -307,11 +321,10 @@ impl Place {
     }
 
     /// The same for the chat of a profile.
-    async fn if_chat_deleted(&self, profile: &str, chat: &str) -> Option<String> {
+    async fn if_chat_deleted(&self, profile: &str, chat: &str, not_done: &str) -> Option<String> {
         self.is_gone(chat).await.then(|| {
             format!(
-                "The chat of \"{profile}\" was deleted, so nothing was sent. Reload the page to \
-                 go on."
+                "The chat of \"{profile}\" was deleted, so {not_done}. Reload the page to go on."
             )
         })
     }
@@ -480,7 +493,7 @@ impl Place {
                 .ok()
         };
         let mut locks = Locks {
-            _main: lock(&self.main)?,
+            main: lock(&self.main)?,
             profile: None,
         };
         if let Some(chat) = profile_chat {
@@ -519,7 +532,7 @@ impl Place {
         cancel: CancellationToken,
     ) -> Result<(Turn, UnboundedReceiver<ConsultRequest>), Notice> {
         if let Some(profile) = profile {
-            if let Some(why) = self.if_chat_deleted(profile, chat).await {
+            if let Some(why) = self.if_chat_deleted(profile, chat, NOTHING_SENT).await {
                 return Err(why.into());
             }
         }
@@ -569,7 +582,7 @@ impl Place {
         let has = &manifest.agent.as_ref()?.capabilities;
         let reads = has.files.is_some() || has.data.is_some() || has.compute.is_some();
         let app = super::store().artifact_dir(&manifest.id).ok()?;
-        if !reads || !Folders::of(app).are_apart() || self.is_private().await.ok()? {
+        if !reads || self.is_private().await.ok()? || !Folders::of(app).are_apart_by_now().await {
             return None;
         }
         Some(Notice {
@@ -681,6 +694,9 @@ impl Drop for Note {
 /// How often a waiting turn looks at the lock again.
 pub(super) const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// How long a turn waits for the deletion that stopped it. One that failed leaves the chat.
+const LONGEST_DELETION: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// One turn of the page. It holds the place's lock, and the model it was judged by.
 ///
 /// ⚠ Declare it before the stream of the turn, so that the stream is dropped first.
@@ -738,7 +754,8 @@ impl Turn {
         model: Option<AppProvider>,
         answer: F,
     ) -> Result<F::Output, String> {
-        if let Some(why) = self.place.if_chat_deleted(profile, chat).await {
+        let gone = self.place.if_chat_deleted(profile, chat, NOTHING_SENT);
+        if let Some(why) = gone.await {
             return Err(why);
         }
         let model = model.ok_or_else(|| cannot_answer_without_a_model(Some(profile)))?;
@@ -751,6 +768,30 @@ impl Turn {
         }
         let _running = self.place.note(chat, private);
         Ok(model.for_one_turn(answer).await)
+    }
+
+    /// What the page is told when a chat of this turn was deleted while it answered: the answer
+    /// ends there, and would look like one without words. `profile` is the one that answers. The
+    /// stop comes before the row goes, so a deletion that has begun is waited for.
+    pub(super) async fn if_deleted_meanwhile(&self, profile: Option<&str>) -> Option<String> {
+        let asked = std::time::Instant::now();
+        loop {
+            let mut why = self.place.if_deleted(ANSWER_STOPPED).await;
+            if let (None, Some(profile)) = (&why, profile) {
+                let gone = self
+                    .place
+                    .if_chat_deleted(profile, &self.chat, ANSWER_STOPPED);
+                why = gone.await;
+            }
+            let goes = self
+                .locks
+                .as_ref()
+                .is_some_and(Locks::chat_is_being_deleted);
+            if why.is_some() || !goes || asked.elapsed() >= LONGEST_DELETION {
+                return why;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+        }
     }
 
     /// End the turn, after what the page keeps of it was saved. A chat a person made public while
@@ -998,6 +1039,7 @@ mod tests {
     use super::super::app_provider_bind::adopt_for_test;
     use super::super::tests::privacy_task24::{is_kept_public, tiered};
     use super::*;
+    use crate::state::CancelledBy;
     use biorouter::privacy::ProviderTier;
     use biorouter::session::SessionType;
     use biorouter_mcp::agent_drafter::control::{EvidenceEntry, EvidenceStatus};
@@ -1286,6 +1328,31 @@ mod tests {
         drop(turn);
         assert!(consults.is_closed());
         assert!(bridge.take_pending_output().is_none());
+    }
+
+    /// Deleting a chat stops its answer first and takes the row a moment later. The turn waits for
+    /// that and says it. After any other stop the chat is there.
+    #[tokio::test]
+    async fn a_turn_says_that_its_chat_was_deleted_meanwhile() {
+        for by in [CancelledBy::Person, CancelledBy::Deletion] {
+            let (place, bridge) = a_place().await;
+            let cancel = CancellationToken::new();
+            let locks = place.try_lock(None, &cancel).unwrap();
+            let model = a_private_model();
+            let turn = place.start(locks, &place.main, None, model, &bridge, cancel.clone());
+            let (turn, _consults) = turn.await.unwrap();
+            place.state.cancel_turn_waitable(&place.main, None, by);
+            assert!(cancel.is_cancelled());
+            let deletes = async {
+                if by == CancelledBy::Deletion {
+                    tokio::time::sleep(LOOK_AGAIN / 2).await;
+                    place.sessions().delete_session(&place.main).await.unwrap();
+                }
+            };
+            let (why, ()) = tokio::join!(turn.if_deleted_meanwhile(None), deletes);
+            let says = why.is_some_and(|why| why.contains("deleted, so the answer was stopped"));
+            assert_eq!(says, by == CancelledBy::Deletion);
+        }
     }
 
     /// The page's tools answer an agent of the place that says what it runs on.

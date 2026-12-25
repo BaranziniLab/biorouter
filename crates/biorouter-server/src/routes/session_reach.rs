@@ -2609,7 +2609,7 @@ mod tests {
                 session_rs,
                 "async fn delete_session(",
                 "session_reach(",
-                "cancel_turn(",
+                "cancel_turn_waitable(",
                 "the turn cancel and the parked-card release, each an effect on the chat, \
                  ahead of the delete itself",
             ),

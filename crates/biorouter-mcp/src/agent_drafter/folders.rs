@@ -135,6 +135,19 @@ impl Folders {
         levels_count() && matches!(self.kept(), Ok(Kept::Apart))
     }
 
+    /// The same for a page that opens on a public model, before its first call. An application from
+    /// before this rule is asked about now, so that the page can say it. When that fails, the
+    /// first call asks again and says so.
+    pub async fn are_apart_by_now(&self) -> bool {
+        if levels_count() && matches!(self.kept(), Ok(Kept::NotAsked)) {
+            let _alone = self.lock().write_owned().await;
+            if let Err(e) = self.ask().await {
+                tracing::warn!("the files of an application were not asked about: {e}");
+            }
+        }
+        self.are_apart()
+    }
+
     /// The folders an application's files can be in, for what is declared and not yet called.
     pub fn all(&self) -> Vec<PathBuf> {
         let mut all = vec![self.app.join(WORKSPACE)];
@@ -582,6 +595,19 @@ mod tests {
         old.folders().for_call(&says(true), true).await.unwrap();
         let said = call(&old.files(), says(false), "files_read", read).await;
         assert_eq!(said, "an older row");
+    }
+
+    /// A page that opens on a public model says before its first call that there are other files.
+    #[tokio::test]
+    async fn an_older_application_is_asked_about_when_a_page_opens() {
+        for (chat, apart) in [(Some(PRIVATE_WRITER), true), (None, false)] {
+            let old = Old::built_by(chat);
+            assert!(!old.folders().are_apart());
+            for _ in 0..2 {
+                assert_eq!(old.folders().are_apart_by_now().await, apart);
+            }
+            assert!(old.app().join(PUBLIC).exists(), "the answer is kept");
+        }
     }
 
     #[tokio::test]

@@ -7997,7 +7997,7 @@ async fn handle_agent_socket_inner(
         let cancel = retired.child_token();
         let mut locks = lock_the_place!('next, &cancel, None, stamp);
         // Before a profile gets a chat for a conversation that is gone.
-        if let Some(why) = place.if_deleted("nothing was sent").await {
+        if let Some(why) = place.if_deleted(place::NOTHING_SENT).await {
             refuse_the_turn(&mut socket_tx, &load, stamp, why).await;
             continue;
         }
@@ -8618,6 +8618,12 @@ async fn handle_agent_socket_inner(
         // granularity.
         save_ui_state(&state, &session_id, &ui_bridge).await;
 
+        // Asked while the turn has its locks, which know of a deletion that has begun.
+        let deleted = match errored {
+            true => None,
+            false => on_the_heap(|| turn.if_deleted_meanwhile(stamp)).await,
+        };
+
         // Structured-call prose fallback (Pillar 1): if this was a `call` with an
         // `outputSchema` and the model finished WITHOUT calling `emit_result`, the
         // SDK resolves the call with `{text}` on `done` — no `output` frame needed.
@@ -8643,6 +8649,15 @@ async fn handle_agent_socket_inner(
         // scoped delegation and does not own the app's UI-repair loop.
         if agent_stamp.is_none() {
             last_turn_ended = Some(Instant::now());
+        }
+
+        // The chat of the answer was deleted. The page says so in place of `done`.
+        if let Some(why) = deleted {
+            if !refuse_the_turn(&mut socket_tx, &load, stamp, why).await {
+                ui_bridge.detach(conn_token);
+                return;
+            }
+            continue;
         }
 
         // A turn where the workers produced nothing must not LOOK like a turn that

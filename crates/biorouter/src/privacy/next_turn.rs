@@ -191,7 +191,9 @@ pub fn is_a_chat_of(row: &Session, app: &Manifest) -> bool {
 /// Whether `row` is a chat of an application. The model of its turn holds until
 /// the turn ends, because the page and the other chats of the application were
 /// judged by it. A copy or a branch of such a chat has its marks and no page: it
-/// is an ordinary chat.
+/// is an ordinary chat. One of a chat without the record, whose page was not
+/// opened since the record exists or only with the master switch off, looks like
+/// the original and is held too.
 pub fn is_of_an_application(row: &Session) -> bool {
     let recorded = |(key, version)| row.extension_data.get_extension_state(key, version);
     recorded(APPLICATION_MARK).is_some()

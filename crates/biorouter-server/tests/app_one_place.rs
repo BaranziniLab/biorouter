@@ -176,8 +176,10 @@ fn a_stand_in_for_ollama_answers() {
     std::env::set_var("OLLAMA_NUM_CTX", "131072");
     std::env::set_var("BIOROUTER_PROVIDER", "ollama");
     std::env::set_var("BIOROUTER_MODEL", HOUSE);
-    // A public provider without a key, whatever the person who runs the tests has.
+    // A public and a private provider without a key, whatever the person who runs the tests has.
     std::env::remove_var("OPENROUTER_API_KEY");
+    std::env::remove_var("VERSA_BEDROCK_ACCESS_KEY_ID");
+    std::env::remove_var("VERSA_BEDROCK_SECRET_ACCESS_KEY");
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1936,10 +1938,14 @@ fn an_older_application_with_a_private_writer_begins_without_public_files() {
             let load = app.loads().await;
             let mut public = app.connects(&load, "public-browser").await.unwrap();
             model.then(reads("rows.txt")).then(reads("note.txt"));
-            public.says("read both files").await;
+            let mut opening = public.says("read both files").await;
             no_public_model_was_sent(SECRET_ROW);
             let found = models_sent(&format!("rows of {id}"));
             assert_eq!(found.iter().any(|m| m == CLOUD), visible, "{id}: {found:?}");
+            // The first page that opens without them says that there are more.
+            opening.append(&mut public.seen);
+            let told = notice(&opening, OWN_FILES).is_some();
+            assert_eq!(told, !visible, "{id}: {opening:?}");
         }
     });
 }
@@ -2132,6 +2138,52 @@ fn an_open_page_says_that_its_chat_was_deleted() {
             assert_ne!(page.main(), main);
             let frames = page.says("a new start").await;
             assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        }
+    });
+}
+
+/// The person deletes a chat while it answers the page. The answer ends, and the page says why:
+/// it does not look like an answer without words.
+#[test]
+fn a_chat_that_is_deleted_while_it_answers_says_so() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-deleted-meanwhile",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"agents": {"critic": {"model": ollama(HOME)}}},
+            }),
+        );
+        for (who, what) in [
+            ("critic", "The chat of \"critic\" was deleted"),
+            ("main", "This conversation was deleted"),
+        ] {
+            let mut page = app.opens().await;
+            let main = page.main();
+            let model = app.model(who);
+            model.held(says("too late"));
+            let mut question = json!({"type": "prompt", "text": "a slow one"});
+            if who != "main" {
+                question["agent"] = json!(who);
+            }
+            page.sends(question).await;
+            model.is_asked().await;
+            let chat = match who {
+                "main" => main,
+                profile => app.profile_chat(&main, profile).await,
+            };
+            app.is_deleted(&chat).await;
+            let frames = page.turn().await;
+            let why = refusal(&frames);
+            assert!(
+                why.contains(what) && why.contains("Reload the page"),
+                "{who}: {frames:?}"
+            );
+            assert!(!why.contains("nothing was sent"), "{who}: {why}");
+            let told = page.is_notified().await;
+            assert_eq!(told["message"], why, "{told}");
+            page.closes().await;
         }
     });
 }
@@ -2397,19 +2449,27 @@ impl App {
 
 /// An older conversation is judged by the model it has. One that cannot be built at that moment,
 /// because its key is missing, counts by its provider: a public one does not make the
-/// conversation private, and the main agent goes on in it.
+/// conversation private, and the main agent goes on in it. A private one does, and the public main
+/// agent does not see what its page saved: the person's private default model goes on.
 #[test]
 fn an_older_conversation_is_judged_by_a_model_that_cannot_be_built() {
     with_the_daemon(|daemon| async move {
         for (id, provider, model, private, answers) in [
             ("one-place-no-key", "openrouter", "made/model", false, CLOUD),
+            (
+                "one-place-no-private-key",
+                "versa_bedrock",
+                "us.anthropic.claude-opus-4-8",
+                true,
+                HOUSE,
+            ),
             ("one-place-older-private", "ollama", HOME, true, HOME),
         ] {
             let app = App::new(daemon, id, json!({"model": ollama(CLOUD)}));
             let main = app.is_from_an_older_version(provider, model).await;
             let config = biorouter::model::ModelConfig::new(model).unwrap();
             let built = biorouter::providers::create(provider, config).await;
-            assert_eq!(built.is_err(), !private, "{provider}");
+            assert_eq!(built.is_ok(), provider == "ollama", "{provider}");
             let sessions = daemon.state.session_manager();
             let row = sessions.get_session(&main, false).await.unwrap();
             let by_name = biorouter::privacy::next_turn::recorded_model_is_private(&row).await;
@@ -2446,7 +2506,8 @@ fn an_older_conversation_without_its_provider_waits_for_a_model() {
                     frames.push(frame);
                 }
                 assert!(refusal(&frames).contains("choose a model"), "{frames:?}");
-                let told = notice(&frames, "choose a model").unwrap();
+                // The model that is chosen decides, so the person has to know.
+                let told = notice(&frames, "private text, choose a private model").unwrap();
                 assert_eq!(told["button"], "new_conversation", "{told}");
                 assert_eq!(app.place(&main).await, (false, false));
             }
