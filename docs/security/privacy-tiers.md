@@ -635,7 +635,9 @@ shared state.
 - **A turn keeps the model it was judged on** (`next_turn::on_model`). A bind from elsewhere that
   arrives while a turn of such a chat runs writes the row and is used from the next turn. The model
   of a route belongs to its one turn. The main agent's own model is the one its row names. A copy
-  or a branch of such a chat has no page, so it takes another model at once.
+  or a branch of such a chat has no page, so it takes another model at once. One of a chat that has
+  no record of its place cannot be told from the original and takes it from the next turn too: the
+  page of that chat was not opened since Biorouter 1.96.0, or only with the master switch off.
 - **A turn on a public model starts only in a public place**, and until it ends private text is
   refused to the place: a private base through `br.kb`, and a `ui_*` tool called on a private
   model. The text is refused and the turn goes on.
@@ -654,7 +656,8 @@ shared state.
 - **A deleted conversation is over for its profiles too.** The next one in the same browser begins
   with new profile chats. The old ones stay in the store with their words and their level. A page
   that is still open says that the conversation was deleted, or the chat of a profile, and asks for
-  a reload. Until then nothing more is sent.
+  a reload. Until then nothing more is sent. When it happens while the page is being answered, the
+  answer ends with that sentence.
 - **Files.** All conversations of an application work in `workspace` until the first private call
   that can write there: `files_write`, `compute`, or a file that a private chat adds with
   `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without
@@ -663,19 +666,22 @@ shared state.
   because the disk is full or a file cannot be read, the private call is refused, everything stays
   as it was, and the next one tries again. A call that states no level is refused, and an export
   leaves the copy out.
-- **The files of an application from Biorouter 1.96.0 or earlier.** The first call asks the store
-  once whether a private chat can have written them, and the copy begins empty if one can. Every
-  private chat counts, a sub-agent, a scheduled run or a terminal chat too, because any chat can
-  change any application: a chat of the application by a call of `files_write` or `compute`, the
-  chat that built it by a call that names `workspace/`, and every other chat by an `update_app` or
-  `create_app` of this application with a file of `workspace`. A script with such a call counts for
-  every application. A call that was refused, or whose tool the chat did not have, does not.
+- **The files of an application from Biorouter 1.96.0 or earlier.** The store is asked once whether
+  a private chat can have written them, when a page opens on a public main agent or at the first
+  call, and the copy begins empty if one can. The page then says at its opening that private
+  conversations have files of their own. Every private chat counts, a sub-agent, a scheduled run or
+  a terminal chat too, because any chat can change any application: a chat of the application by a
+  call of `files_write` or `compute`, the chat that built it by a call that names `workspace/`, and
+  every other chat by an `update_app` or `create_app` of this application with a file of
+  `workspace`. A script with such a call counts for every application. A call that was refused, or
+  whose tool the chat did not have, does not.
 - **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
   saved state is sent to the page: it is private when one of its rows is, or when it has a saved
   state and the main agent's own model is private. A model that cannot be built at that moment, for
   a missing key say, counts by its provider and its settings. When Biorouter does not know the
   provider any more, the page does not open and nothing is stored: it asks for a model or a new
-  conversation.
+  conversation. The model a person chooses then decides, so the page advises a private one for a
+  conversation that may hold private text.
 - **With the master switch off** only the turn lock and the rule that a turn keeps its model remain.
   Every call then works in `workspace`. Files that public conversations made in `.workspace-public`
   are not shown until the switch is on again, and what they write meanwhile stays with the private
