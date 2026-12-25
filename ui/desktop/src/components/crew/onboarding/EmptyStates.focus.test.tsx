@@ -261,12 +261,30 @@ describe('the message box, once the channel is back', () => {
     expect(await comesBack()).not.toHaveFocus();
   });
 
-  it('gets it back after a key that types nothing by itself', async () => {
-    const user = userEvent.setup();
+  it('does not take it after something was pasted with the mouse, which went nowhere', async () => {
     await typeThenDrop();
-    await user.keyboard('{Meta}{Shift}{Control}{Alt}');
-    expect(await comesBack()).toHaveFocus();
+    fireEvent.paste(document.body);
+    expect(await comesBack()).not.toHaveFocus();
   });
+
+  it('sees a key that another part of Biorouter keeps to itself', async () => {
+    const { view } = await typeThenDrop();
+    const keep = (event: Event) => event.stopPropagation();
+    view.container.addEventListener('keydown', keep);
+    fireEvent.keyDown(view.container, { key: 'n' });
+    view.container.removeEventListener('keydown', keep);
+    expect(await comesBack()).not.toHaveFocus();
+  });
+
+  it.each(['Meta', 'Shift', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'Fn'])(
+    'gets it back after %s, which types nothing by itself',
+    async (key) => {
+      const user = userEvent.setup();
+      await typeThenDrop();
+      await user.keyboard(`{${key}}`);
+      expect(await comesBack()).toHaveFocus();
+    }
+  );
 
   it.each(['inert', 'aria-hidden'])('does not take it under something %s', async (hidden) => {
     const { view } = await typeThenDrop();

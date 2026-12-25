@@ -7,8 +7,8 @@ import { canFocus, focusIsLost, FOCUS_HOLD } from './focusReturn';
  * back to their draft with the keyboard on nothing.
  *
  * Only the box that had the keyboard when it left gets it back, on the same channel, and only when
- * the person put it nowhere else and pressed no key meanwhile. A key they pressed went nowhere, so
- * the draft lacks it, and what they typed next would make another message of it.
+ * the person put it nowhere else, pressed no key and pasted nothing meanwhile. A key they pressed
+ * went nowhere, so the draft lacks it, and what they typed next would make another message of it.
  */
 let waiting: { destination: string; stop(): void } | null = null;
 
@@ -24,15 +24,13 @@ function wait(destination: string) {
   const onKey = (event: KeyboardEvent) => {
     if (!MODIFIERS.has(event.key)) forget();
   };
-  document.addEventListener('focusin', onFocus, true);
-  document.addEventListener('keydown', onKey, true);
-  waiting = {
-    destination,
-    stop: () => {
-      document.removeEventListener('focusin', onFocus, true);
-      document.removeEventListener('keydown', onKey, true);
-    },
-  };
+  const over = new AbortController();
+  const listen = { capture: true, signal: over.signal };
+  document.addEventListener('focusin', onFocus, listen);
+  document.addEventListener('keydown', onKey, listen);
+  // With the mouse, so that no key says it.
+  document.addEventListener('paste', forget, listen);
+  waiting = { destination, stop: () => over.abort() };
 }
 
 function forget() {
