@@ -675,12 +675,22 @@ shared state.
   every other chat by an `update_app` or `create_app` of this application with a file of
   `workspace`. A script with such a call counts for every application. A call that was refused, or
   whose tool the chat did not have, does not.
+- **Whose chat it is, when its row has no mark.** Biorouter 1.96.0 and earlier did not write the
+  mark `brsdk_app`, and the title of a chat replaces the name `app:<id>` that the daemon gave it.
+  The column `external_key` says it on every version and never changes: `app:<id>:<client>`, since
+  Biorouter 1.93 `app:<id>:<app_uid>:<client>`, and `:<profile>` after it for a profile. So the mark
+  is asked first, then the key, then the name (`next_turn.rs`). For the files a wrong no is the
+  worse answer: a chat of a deleted application with the same id counts, and so does a chat that
+  used `files_write` or `compute` and says nothing about its application, because its page sent no
+  client id or because it is a copy. Such a chat counts for every application.
 - **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
   saved state is sent to the page: it is private when one of its rows is, or when it has a saved
-  state and the main agent's own model is private. A model that cannot be built at that moment, for
-  a missing key say, counts by its provider and its settings. When Biorouter does not know the
-  provider any more, the page does not open and nothing is stored: it asks for a model or a new
-  conversation. The model a person chooses then decides, so the page advises a private one for a
+  state and the main agent's own model is private. Its main chat is then classified private with
+  the page (reason `app:<id>`), because it can hold what a private profile said and is also read
+  and answered in the desktop. A model that cannot be built at that moment, for a missing key say,
+  counts by its provider and its settings. When Biorouter does not know the provider any more, the
+  page does not open and nothing is stored: it asks for a model or a new conversation. The model a
+  person chooses then decides, so the page advises a private one for a
   conversation that may hold private text.
 - **With the master switch off** only the turn lock and the rule that a turn keeps its model remain.
   Every call then works in `workspace`. Files that public conversations made in `.workspace-public`
@@ -698,6 +708,9 @@ What this does not cover:
   and bases that were recorded as public although they hold private text.
 - Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
   the application, when a person goes back to the older version and updates again.
+- What a public conversation read from a private file in Biorouter 1.96.0 or earlier. Its model was
+  sent the text then, and the conversation stays public. An older conversation that nobody opens in
+  its page stays as that version left it too.
 - Two Biorouter services on one store. The turn lock is held in memory.
 
 Two waits stay as they are. Turns that wait for the lock look at it ten times a second, so the one
@@ -1461,6 +1474,7 @@ privacy_reason TEXT
 
 `privacy_reason` is audit and UX only, never read by a gate: `turn:versa_azure`,
 `mcp:ucsfomopagent`, `inherited:<parent_id>`, `diverged:<parent_id>`, `backfill:<provider>`,
+`app:<application id>` (the page of an older conversation was judged private),
 `declassified_by_user`.
 
 **The read fails closed, loudly.** The tree's convention for optional columns is
