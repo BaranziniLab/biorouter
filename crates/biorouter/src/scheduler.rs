@@ -2404,6 +2404,10 @@ impl Scheduler {
     /// remedy [`SCHEDULED_RUN_NEEDS_PRIVATE_REACH`] offers, and the Schedules
     /// editor's Save sends the time it already had; a record that moved only
     /// with the cron would leave that person's schedule refused.
+    ///
+    /// ⚠ **A time the engine refuses changes nothing.** The new cron entry is built
+    /// first, because a schedule whose old entry is already gone has no timer until
+    /// the next sync puts one back.
     pub async fn update_schedule_armed(
         &self,
         sched_id: &str,
@@ -2417,53 +2421,52 @@ impl Scheduler {
         // Held across the swap of the cron entry and the publish: a sync in
         // between would read the old cron from the file and build a second entry.
         let _sync = self.file_sync.lock().await;
-        let (old_uuid, updated_job) = {
+        let re_timed = {
             let mut jobs_guard = self.jobs.lock().await;
-            match jobs_guard.get_mut(sched_id) {
-                Some((uuid, job)) => {
-                    if job.currently_running {
-                        return Err(SchedulerError::AnyhowError(anyhow!(
-                            "Cannot update running schedule '{}'",
-                            sched_id
-                        )));
-                    }
-                    if armed_with_private_reach.is_some() {
-                        job.armed_with_private_reach = armed_with_private_reach;
-                    }
-                    if new_cron == job.cron {
-                        (None, job.clone())
-                    } else {
-                        job.cron = new_cron.clone();
-                        (Some(*uuid), job.clone())
-                    }
-                }
-                None => return Err(SchedulerError::JobNotFound(sched_id.to_string())),
+            let Some((_, job)) = jobs_guard.get_mut(sched_id) else {
+                return Err(SchedulerError::JobNotFound(sched_id.to_string()));
+            };
+            if job.currently_running {
+                return Err(SchedulerError::AnyhowError(anyhow!(
+                    "Cannot update running schedule '{}'",
+                    sched_id
+                )));
+            }
+            let moved = new_cron != job.cron;
+            // The time did not move and there is nothing to record.
+            if !moved && armed_with_private_reach.is_none() {
+                return Ok(());
+            }
+            let mut updated = job.clone();
+            updated.cron = new_cron.clone();
+            if armed_with_private_reach.is_some() {
+                updated.armed_with_private_reach = armed_with_private_reach;
+            }
+            if moved {
+                Some((self.create_cron_task(updated.clone())?, updated))
+            } else {
+                // The cron entry stays, only the record is published below.
+                *job = updated;
+                None
             }
         };
 
-        match old_uuid {
-            // The time did not move and there is nothing to record.
-            None if armed_with_private_reach.is_none() => return Ok(()),
-            // The time did not move: the cron entry stays, only the record is
-            // published below.
-            None => {}
-            Some(old_uuid) => {
-                self.tokio_scheduler
-                    .remove(&old_uuid)
-                    .await
-                    .map_err(|e| SchedulerError::SchedulerInternalError(e.to_string()))?;
-
-                let cron_task = self.create_cron_task(updated_job)?;
-                let new_uuid = self
-                    .tokio_scheduler
-                    .add(cron_task)
-                    .await
-                    .map_err(|e| SchedulerError::SchedulerInternalError(e.to_string()))?;
-
-                let mut jobs_guard = self.jobs.lock().await;
-                if let Some((uuid, _)) = jobs_guard.get_mut(sched_id) {
-                    *uuid = new_uuid;
+        if let Some((cron_task, updated)) = re_timed {
+            let new_uuid = self
+                .tokio_scheduler
+                .add(cron_task)
+                .await
+                .map_err(|e| SchedulerError::SchedulerInternalError(e.to_string()))?;
+            let retire = match self.jobs.lock().await.get_mut(sched_id) {
+                Some((uuid, job)) => {
+                    job.cron = updated.cron;
+                    job.armed_with_private_reach = updated.armed_with_private_reach;
+                    std::mem::replace(uuid, new_uuid)
                 }
+                None => new_uuid,
+            };
+            if let Err(e) = self.tokio_scheduler.remove(&retire).await {
+                tracing::warn!("Could not remove a superseded cron entry: {}", e);
             }
         }
 
@@ -7582,6 +7585,61 @@ mod armed_standing_tests {
             Some(false),
             "a run-now changed the schedule's own standing"
         );
+    }
+
+    /// A time the engine refuses is refused before anything changes: the schedule keeps
+    /// its time, its record, its row in the file and, above all, its timer.
+    #[tokio::test]
+    async fn a_refused_time_leaves_the_schedule_and_its_timer_as_they_were() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        let scheduler = Scheduler::new(
+            storage_path.clone(),
+            Arc::new(SessionManager::new(temp_dir.path().to_path_buf())),
+        )
+        .await
+        .unwrap();
+        let workflow = create_test_workflow(temp_dir.path(), "refused-time");
+        scheduler
+            .add_scheduled_job(dormant_job("kept", &workflow), false)
+            .await
+            .unwrap();
+        let held = || async {
+            let jobs = scheduler.jobs.lock().await;
+            let (uuid, job) = jobs.get("kept").expect("the schedule is still held");
+            (*uuid, job.cron.clone(), job.armed_with_private_reach)
+        };
+        let next_tick = |uuid| {
+            let mut timers = scheduler.tokio_scheduler.clone();
+            async move { timers.next_tick_for_job(uuid).await.ok().flatten() }
+        };
+        let before = held().await;
+        let file_before = fs::read_to_string(&storage_path).unwrap();
+        assert!(next_tick(before.0).await.is_some());
+
+        for refused in ["not a time", "99 99 99 99 99 *"] {
+            let answer = scheduler
+                .update_schedule_armed("kept", refused.into(), Some(true))
+                .await;
+            assert!(
+                matches!(answer, Err(SchedulerError::CronParseError(_))),
+                "{refused}: {answer:?}"
+            );
+            assert_eq!(held().await, before, "{refused}");
+            assert!(next_tick(before.0).await.is_some(), "{refused}: no timer");
+            assert_eq!(fs::read_to_string(&storage_path).unwrap(), file_before);
+        }
+
+        // One it takes replaces the timer: the new one is there and the old one is gone.
+        scheduler
+            .update_schedule_armed("kept", "0 0 0 2 1 *".into(), Some(true))
+            .await
+            .unwrap();
+        let after = held().await;
+        assert_eq!((after.1.as_str(), after.2), ("0 0 0 2 1 *", Some(true)));
+        assert_ne!(after.0, before.0);
+        assert!(next_tick(after.0).await.is_some());
+        assert!(next_tick(before.0).await.is_none());
     }
 
     /// The trait object is what the routes hold (`AppState::scheduler()` is an
