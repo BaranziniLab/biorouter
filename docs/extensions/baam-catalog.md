@@ -90,6 +90,8 @@ biorouter-skills marks an entry `cross_kind` when the failure it accepts lies be
 | `node landing/scripts/write-icons.mjs` | Writes `landing/icons.json` and the static card tiles from the mirror. With `--check`, writes nothing and fails when either is stale. |
 | `node --test landing/scripts/icon-check.test.mjs` | The website's icon reader against the app's case table, `sync-icons.mjs` and `write-icons.mjs`, and the rule that a card's picture is its own icon or its kind's plain mark. |
 
+The three remote checks try a read again, after 5 and after 20 seconds, when GitHub does not answer, answers late or answers HTTP 408, 429 or 5xx. One run makes at most 12 such extra tries, so an outage still fails it within minutes.
+
 The Frontend workflow and `just check-registry` run the check and its tests, `node --test landing/scripts/declarations.test.mjs`, and `node --test landing/scripts/credits.test.mjs`, which also holds the committed page to what `write-credits.mjs` writes; the landing deploy runs them with `--remote` before it publishes. The Frontend workflow, `just check-shelf` and the landing deploy also run `node --test landing/scripts/baam-credits.browser.test.mjs`, which reads every card's credit line, the curator lines and an opened Provenance and credits row in Chromium.
 
 ## Declarations

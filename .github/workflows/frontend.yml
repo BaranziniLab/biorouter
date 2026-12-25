@@ -211,6 +211,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/docs-lint.py --only tree/loose-at-root,tree/no-index,status/folder-disagreement,tree/research-cites-repo
 
+      # Nothing ran this script, so three of its checks went on refusing what the rules
+      # had come to allow, and it failed on every tree until 2026-12-25.
+      - name: Documents tree checks
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: bash scripts/verify-docs.sh
+
       # The Crew manual and its landing page quote dialog titles, name what a
       # `biorouter serve` browser can do and say who may add people. Each rule
       # reads the code it describes, and the suite first shows every rule

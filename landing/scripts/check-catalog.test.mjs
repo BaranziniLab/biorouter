@@ -1201,6 +1201,62 @@ test('PV16 fetches each file over https with a size and a time bound', async () 
   assert.equal(called, false, 'a plain http address is refused before any request');
 });
 
+test('a read that failed for a reason that may not last is tried again, a few times in one run', async () => {
+  const url = 'https://example.test/a';
+  /** Answers the given replies in turn, the last one for good. */
+  const inTurn = (...replies) => {
+    const run = { requests: 0 };
+    run.impl = async (_url, init) => replies[Math.min(run.requests++, replies.length - 1)](init);
+    return run;
+  };
+  const answer = (status) => () => new Response(status === 200 ? 'there' : 'not now', { status });
+  const broken = () => { throw new Error('the connection was reset'); };
+  const silent = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const cutOff = () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(3)); c.error(new Error('cut off')); } }));
+  const retry = () => catalogCheck.secondTries({ pausesMs: [0, 0] });
+
+  for (const [what, first] of Object.entries({ 408: answer(408), 429: answer(429), 503: answer(503), broken, silent, cutOff })) {
+    const site = inTurn(first, first, answer(200));
+    assert.deepEqual(await fetchBounded(url, { fetchImpl: site.impl, timeoutMs: 200, retry: retry() }), { status: 'ok', text: 'there' }, what);
+    assert.equal(site.requests, 3, what);
+    // Without `retry` the first failure stands.
+    const once = inTurn(first, answer(200));
+    assert.equal((await fetchBounded(url, { fetchImpl: once.impl, timeoutMs: 200 })).status, 'error', what);
+    assert.equal(once.requests, 1, what);
+  }
+  // It gives up, and says what the last try met.
+  const down = inTurn(broken, broken, answer(503));
+  assert.deepEqual(await fetchBounded(url, { fetchImpl: down.impl, retry: retry() }), { status: 'error', message: `${url} answered HTTP 503` });
+  assert.equal(down.requests, 3);
+  // Another answer is the answer: a second try would only repeat it.
+  for (const status of [200, 400, 401, 403, 404]) {
+    const site = inTurn(answer(status));
+    await fetchBounded(url, { fetchImpl: site.impl, retry: retry() });
+    assert.equal(site.requests, 1, String(status));
+  }
+  // All reads of a run share the extra tries, so an outage is not waited out for each of them.
+  const outage = inTurn(answer(503));
+  const shared = catalogCheck.secondTries({ pausesMs: [0, 0], allowance: 5 });
+  for (let n = 0; n < 20; n += 1) await fetchBounded(url, { fetchImpl: outage.impl, retry: shared });
+  assert.equal(outage.requests, 20 + 5);
+});
+
+test('every remote read of the command line gets its second try', { skip: !!process.env.LANDING_ROOT }, () => {
+  const twice = { CHECK_CATALOG_RETRY_PAUSES_MS: '0' };
+  const failing = cliWithFakeFetchEnv({ ...twice, PV16_FAKE_FETCH_BUSY: '1' }, 'mirror', '--remote');
+  assert.equal(failing.status, 0, failing.stdout + failing.stderr);
+  const once = new Set(failing.urls);
+  assert.equal(failing.urls.length, 2 * once.size, 'each address is asked for twice');
+  const stubborn = cliWithFakeFetchEnv({ ...twice, PV16_FAKE_FETCH_BUSY: '2' }, 'mirror', '--remote');
+  assert.equal(stubborn.status, 1, stubborn.stdout + stubborn.stderr);
+  assert.match(stubborn.stdout, /FAIL \[mirror\] https:\/\/raw\.githubusercontent\.com\/\S+ answered HTTP 503/);
+  for (const flag of ['--released-private', '--remote-repos']) {
+    const run = cliWithFakeFetchEnv({ ...twice, PV16_FAKE_FETCH_BUSY: '1' }, 'missing', flag);
+    if (run.urls.length === 0) continue; // No row asks for this check.
+    assert.equal(run.urls.length > new Set(run.urls).size, true, flag);
+  }
+});
+
 test('PV16 follows a redirect only to another https address, and never requests a plain http one', async () => {
   const site = (routes) => {
     const seen = [];
@@ -1362,7 +1418,8 @@ function cliWithFakeFetch(mode, ...args) {
 
 /**
  * cliWithFakeFetch with `env` laid over this process's environment (an
- * undefined value removes the variable). Also returns `auth`: one
+ * undefined value removes the variable). A failed read gets no second try unless
+ * `env` sets CHECK_CATALOG_RETRY_PAUSES_MS. Also returns `auth`: one
  * "<url> authorization|none" line per request, as the fake fetch logs it.
  */
 function cliWithFakeFetchEnv(env, mode, ...args) {
@@ -1372,7 +1429,7 @@ function cliWithFakeFetchEnv(env, mode, ...args) {
     const authLog = join(root, 'auth.log');
     writeFileSync(log, '');
     writeFileSync(authLog, '');
-    const childEnv = { ...process.env, ...env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_AUTH_LOG: authLog, PV16_FAKE_FETCH_MODE: mode };
+    const childEnv = { ...process.env, CHECK_CATALOG_RETRY_PAUSES_MS: '', ...env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_AUTH_LOG: authLog, PV16_FAKE_FETCH_MODE: mode };
     for (const [name, value] of Object.entries(childEnv)) if (value === undefined) delete childEnv[name];
     const r = spawnSync(
       process.execPath,

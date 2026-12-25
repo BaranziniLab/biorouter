@@ -12,6 +12,8 @@
 //                       "missing": every request answers 404
 //                       "forbidden": every request answers 403, as GitHub's API
 //                       does when an address runs out of unauthenticated requests
+// PV16_FAKE_FETCH_BUSY  how many times each address first answers 503, in any
+//                       mode; none when absent
 // PV16_FAKE_FETCH_CATALOGS  optional directory of independent <sha>.json catalogs
 //                       for "mirror" mode
 // PV16_FAKE_FETCH_AUTH_LOG  a file each requested URL is appended to with
@@ -30,11 +32,15 @@ const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const log = process.env.PV16_FAKE_FETCH_LOG;
 const authLog = process.env.PV16_FAKE_FETCH_AUTH_LOG;
 const mode = process.env.PV16_FAKE_FETCH_MODE ?? 'refuse';
+const busy = Number(process.env.PV16_FAKE_FETCH_BUSY ?? 0);
+const asked = new Map();
 
 globalThis.fetch = async (input, init) => {
   const url = String(input);
   if (log) appendFileSync(log, `${url}\n`);
   if (authLog) appendFileSync(authLog, `${url} ${new Headers(init?.headers).has('authorization') ? 'authorization' : 'none'}\n`);
+  asked.set(url, (asked.get(url) ?? 0) + 1);
+  if (asked.get(url) <= busy) return new Response('busy', { status: 503 });
   if (mode === 'missing') return new Response('not found', { status: 404 });
   if (mode === 'forbidden') return new Response('{"message":"API rate limit exceeded"}', { status: 403 });
   if (mode === 'mirror') {

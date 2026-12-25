@@ -1101,6 +1101,13 @@ export const PV16_MAX_BYTES = 1024 * 1024;
 export const PV16_TIMEOUT_MS = 20_000;
 /** Requests in flight at once. */
 export const PV16_CONCURRENCY = 6;
+/** The pauses before the second and the third try of a read that failed for a reason that may not last. */
+export const RETRY_PAUSES_MS = Object.freeze([5_000, 20_000]);
+/** Extra tries in one run, all reads together, so that an outage is still reported within minutes. */
+export const RETRY_ALLOWANCE = 12;
+/** The most the mirror comparison reads of one file (catalog.json is 3 MB), and how long it waits for it. */
+const MIRROR_MAX_BYTES = 64 * 1024 * 1024;
+const MIRROR_TIMEOUT_MS = 60_000;
 /** The most redirects PV16 follows for one file, each to an https address. */
 export const PV16_MAX_REDIRECTS = 5;
 /**
@@ -1173,6 +1180,21 @@ export function isGithubApiUrl(url) {
 }
 
 /**
+ * What a run shares between its reads for fetchBounded's `retry`. One read of
+ * GitHub that fails for a moment then no longer fails the whole check.
+ * CHECK_CATALOG_RETRY_PAUSES_MS ("0,0", or empty for no second try) replaces the
+ * pauses, for the tests.
+ */
+export function secondTries({ pausesMs, allowance = RETRY_ALLOWANCE } = {}, env = process.env) {
+  const asked = env.CHECK_CATALOG_RETRY_PAUSES_MS;
+  const fromEnv = asked?.split(',').filter((ms) => ms.trim() !== '').map(Number);
+  return { pausesMs: pausesMs ?? fromEnv ?? RETRY_PAUSES_MS, left: allowance };
+}
+
+/** The answers that say "not now": the same request may succeed a moment later. */
+const isTransientStatus = (status) => status === 408 || status === 429 || status >= 500;
+
+/**
  * One file over https, read as text and never run: { status: 'ok', text },
  * or { status: 'ok', bytes } (a Uint8Array, undecoded) with `as: 'bytes'`,
  * { status: 'missing' } for a 404, or { status: 'error', message }. At most
@@ -1185,23 +1207,36 @@ export function isGithubApiUrl(url) {
  * `githubToken` is sent as a bearer token with the first request only, and only
  * when `url` is on GITHUB_API_ORIGIN (isGithubApiUrl): never to another host and
  * never on a redirect hop, wherever the hop points. No error message carries it.
+ *
+ * With `retry` (secondTries) a read is tried again after a network error, an
+ * answer that did not come in time, or HTTP 408, 429 or 5xx. Any other answer is
+ * the answer.
  */
-export async function fetchBounded(url, { githubToken = null, ...options } = {}) {
+export async function fetchBounded(url, { githubToken = null, retry = null, ...options } = {}) {
   const token = typeof githubToken === 'string' ? githubToken.trim() : '';
   const authorization = token && isGithubApiUrl(url) ? `Bearer ${token}` : null;
-  const result = await fetchBoundedUnscrubbed(url, options, authorization);
+  let { transient, ...result } = await fetchBoundedUnscrubbed(url, options, authorization);
+  for (const pause of retry?.pausesMs ?? []) {
+    if (!transient || retry.left <= 0) break;
+    retry.left -= 1;
+    await new Promise((resume) => setTimeout(resume, pause));
+    ({ transient, ...result } = await fetchBoundedUnscrubbed(url, options, authorization));
+  }
   if (token && result.status === 'error' && String(result.message).includes(token)) {
     return { ...result, message: String(result.message).split(token).join('<token>') };
   }
   return result;
 }
 
-/** fetchBounded's work; `authorization` is the header value for the first request, or null. Its messages are not scrubbed. */
+/**
+ * One try of fetchBounded; `authorization` is the header value for the first request, or null.
+ * Its messages are not scrubbed. `transient: true` marks an error that a second try may not meet.
+ */
 async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS, as = 'text' } = {}, authorization = null) {
   if (!isHttps(url)) return { status: 'error', message: `${url} is not an https address` };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const late = () => ({ status: 'error', message: `no complete answer from ${url} within ${timeoutMs} ms` });
+  const late = () => ({ status: 'error', message: `no complete answer from ${url} within ${timeoutMs} ms`, transient: true });
   let reader = null;
   const stop = () => reader?.cancel().catch(() => {});
   controller.signal.addEventListener('abort', stop);
@@ -1236,7 +1271,7 @@ async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBy
     }
     if (!resp.ok) {
       await resp.body?.cancel().catch(() => {});
-      return { status: 'error', message: `${url} answered HTTP ${resp.status}` };
+      return { status: 'error', message: `${url} answered HTTP ${resp.status}`, transient: isTransientStatus(resp.status) };
     }
     const declared = Number(resp.headers?.get?.('content-length'));
     const tooLarge = { status: 'error', message: `${url} is larger than ${maxBytes} bytes` };
@@ -1271,7 +1306,7 @@ async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBy
     return { status: 'ok', text: new TextDecoder('utf-8').decode(bytes) };
   } catch (e) {
     if (controller.signal.aborted) return late();
-    return { status: 'error', message: `could not fetch ${url}: ${e?.message ?? e}` };
+    return { status: 'error', message: `could not fetch ${url}: ${e?.message ?? e}`, transient: true };
   } finally {
     clearTimeout(timer);
     controller.signal.removeEventListener('abort', stop);
@@ -1315,13 +1350,13 @@ const isStableRelease = (release, tag) =>
  * reads carry `githubToken` (GITHUB_TOKEN or GH_TOKEN by default), as
  * checkPrivateRelease's do; fetchBounded keeps it from every other host.
  */
-export async function checkReleasedFloors(rows, { fetchImpl = globalThis.fetch, githubToken = githubApiToken() } = {}) {
+export async function checkReleasedFloors(rows, { fetchImpl = globalThis.fetch, githubToken = githubApiToken(), retry = null } = {}) {
   const floored = rows.filter((row) => Object.hasOwn(row, 'min_biorouter') && isPlainVersion(row.min_biorouter));
   if (!floored.length) return [];
 
   const api = `https://api.github.com/repos/${APP_REPO}`;
   const release = async (url) => {
-    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken });
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken, retry });
     if (result.status === 'missing') return { missing: true };
     if (result.status !== 'ok') throw new Error(result.message);
     return { release: JSON.parse(result.text) };
@@ -1377,6 +1412,7 @@ export async function checkPrivateRelease(rows, {
   recordsTierSince = RECORDS_TIER_AT_INSTALL_SINCE,
   fetchImpl = globalThis.fetch,
   githubToken = githubApiToken(),
+  retry = null,
 } = {}) {
   const activePrivate = rows.filter((row) => row.status === 'active' && row.privacy === 'private');
   if (!activePrivate.length) return [];
@@ -1384,7 +1420,7 @@ export async function checkPrivateRelease(rows, {
   const { tag, commit } = pin;
   const api = `https://api.github.com/repos/${APP_REPO}`;
   const read = async (url) => {
-    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken });
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken, retry });
     if (result.status !== 'ok') throw new Error(result.message ?? `${url} was not found`);
     return result.text;
   };
@@ -1435,7 +1471,7 @@ export async function checkPrivateRelease(rows, {
  * for every active row, each result as fetchBounded gives it. At most
  * PV16_CONCURRENCY requests run at once.
  */
-export async function fetchExtensionRepos(rows, { fetchImpl = globalThis.fetch, maxBytes, timeoutMs, concurrency = PV16_CONCURRENCY } = {}) {
+export async function fetchExtensionRepos(rows, { fetchImpl = globalThis.fetch, maxBytes, timeoutMs, retry = null, concurrency = PV16_CONCURRENCY } = {}) {
   const jobs = [];
   const out = {};
   for (const row of (Array.isArray(rows) ? rows : []).filter((r) => r?.status === 'active')) {
@@ -1447,7 +1483,7 @@ export async function fetchExtensionRepos(rows, { fetchImpl = globalThis.fetch, 
     while (next < jobs.length) {
       const job = jobs[next++];
       out[job.id][job.file] = job.url
-        ? await fetchBounded(job.url, { fetchImpl, maxBytes, timeoutMs })
+        ? await fetchBounded(job.url, { fetchImpl, maxBytes, timeoutMs, retry })
         : { status: 'error', message: 'the row names no "owner/name" repository' };
     }
   };
@@ -1650,7 +1686,7 @@ export const PV16_ICON_MAX_BYTES = 4097;
  * result as fetchBounded gives it with `as: 'bytes'`. At most PV16_CONCURRENCY
  * requests run at once.
  */
-export async function fetchExtensionIcons(rows, { fetchImpl = globalThis.fetch, timeoutMs, concurrency = PV16_CONCURRENCY } = {}) {
+export async function fetchExtensionIcons(rows, { fetchImpl = globalThis.fetch, timeoutMs, retry = null, concurrency = PV16_CONCURRENCY } = {}) {
   const jobs = (Array.isArray(rows) ? rows : []).filter((r) => r?.status === 'active').map((row) => ({ id: row.id, url: extensionIconUrl(row) }));
   const out = {};
   let next = 0;
@@ -1658,7 +1694,7 @@ export async function fetchExtensionIcons(rows, { fetchImpl = globalThis.fetch, 
     while (next < jobs.length) {
       const job = jobs[next++];
       out[job.id] = job.url
-        ? await fetchBounded(job.url, { fetchImpl, maxBytes: PV16_ICON_MAX_BYTES, timeoutMs, as: 'bytes' })
+        ? await fetchBounded(job.url, { fetchImpl, maxBytes: PV16_ICON_MAX_BYTES, timeoutMs, retry, as: 'bytes' })
         : { status: 'error', message: 'the row names no "owner/name" repository or no release tag' };
     }
   };
@@ -1797,42 +1833,44 @@ async function main(argv) {
     }
     res.errors.push(...compareRulesMirror(`${repo} ${SKILLS_RULES_PATH} at ${commit}`, upstreamRules, rulesText));
   }
+  const retry = secondTries();
   if (argv.includes('--remote')) {
     const catalogUrl = (sha) => `https://raw.githubusercontent.com/${SKILLS_REPO}/${sha}/catalog.json`;
-    const fetchCatalog = async (sha, subject) => {
-      const url = catalogUrl(sha);
-      const resp = await fetch(url);
-      if (resp.ok) return resp.text();
-      res.errors.push(failure('mirror', subject, `could not fetch ${url}: HTTP ${resp.status}`));
-      return null;
+    const read = async (url) => {
+      const got = await fetchBounded(url, { maxBytes: MIRROR_MAX_BYTES, timeoutMs: MIRROR_TIMEOUT_MS, retry });
+      if (got.status === 'ok') return got.text;
+      throw new Error(got.status === 'missing' ? `could not fetch ${url}: HTTP 404` : got.message);
     };
-    const upstream = await fetchCatalog(commit, 'remote');
-    const supplementals = await readSupplementals(async (sha) => {
-      const resp = await fetch(catalogUrl(sha));
-      if (!resp.ok) throw new Error(`could not fetch ${catalogUrl(sha)}: HTTP ${resp.status}`);
-      return resp.text();
-    });
+    const readOrFail = async (url, subject) => {
+      try {
+        return await read(url);
+      } catch (e) {
+        res.errors.push(failure('mirror', subject, e.message));
+        return null;
+      }
+    };
+    const upstream = await readOrFail(catalogUrl(commit), 'remote');
+    const supplementals = await readSupplementals((sha) => read(catalogUrl(sha)));
     if (upstream !== null && supplementals.size === additionCommits(additions).length) {
       res.errors.push(...compareMirror(catalogUrl(commit), upstream, skillsText, held, additions, supplementals));
     }
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
-    const rulesResp = await fetch(rulesUrl);
-    if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
-    else res.errors.push(...compareRulesMirror(rulesUrl, await rulesResp.text(), rulesText));
+    const upstreamRules = await readOrFail(rulesUrl, 'rules');
+    if (upstreamRules !== null) res.errors.push(...compareRulesMirror(rulesUrl, upstreamRules, rulesText));
   }
   if (argv.includes('--released-private')) {
-    res.errors.push(...await checkPrivateRelease(catalogs.extensions.items));
+    res.errors.push(...await checkPrivateRelease(catalogs.extensions.items, { retry }));
   }
   // Either remote run holds each min_biorouter to the app's releases, once.
   if (argv.includes('--remote') || argv.includes('--released-private')) {
-    res.errors.push(...await checkReleasedFloors(catalogs.extensions.items));
+    res.errors.push(...await checkReleasedFloors(catalogs.extensions.items, { retry }));
   }
   if (argv.includes('--remote-repos')) {
-    const repoFiles = await fetchExtensionRepos(catalogs.extensions.items, { fetchImpl: globalThis.fetch });
+    const repoFiles = await fetchExtensionRepos(catalogs.extensions.items, { fetchImpl: globalThis.fetch, retry });
     const repos = ruleExtensionRepos(catalogs.extensions.items, repoFiles);
     res.errors.push(...repos.failures);
     res.warnings.push(...repos.warnings);
-    const iconFiles = await fetchExtensionIcons(catalogs.extensions.items, { fetchImpl: globalThis.fetch });
+    const iconFiles = await fetchExtensionIcons(catalogs.extensions.items, { fetchImpl: globalThis.fetch, retry });
     const mirror = readExtensionIconMirror(dir, catalogs.extensions.items);
     const iconRule = ruleExtensionIcons(catalogs.extensions.items, iconFiles, { mirror });
     res.errors.push(...iconRule.failures);

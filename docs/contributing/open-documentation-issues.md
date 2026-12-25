@@ -25,9 +25,9 @@ this worktree; `file:line` references point at real current lines.
 | [Correctness risk](#correctness-risk) | Documentation that would lead someone into an unsafe or wrong action | 6 |
 | [Doc/code contradiction](#doccode-contradiction) | The docs and the code disagree, or two docs disagree | 11 |
 | [Dead references](#dead-references) | Cited documents, branches, artifacts, or paths that do not exist | 7 |
-| [Coverage gaps](#coverage-gaps) | Things a reader will look for and not find | 6 |
-| [Cosmetic](#cosmetic) | Worth noting, not worth chasing | 8 |
-| **Total** | | **38** |
+| [Coverage gaps](#coverage-gaps) | Things a reader will look for and not find | 5 |
+| [Cosmetic](#cosmetic) | Worth noting, not worth chasing | 7 |
+| **Total** | | **36** |
 
 ## Correctness risk
 
@@ -391,14 +391,6 @@ list's prefixed form ("performance P-3"); any renumbering silently corrupts that
 performance corpus uses three incompatible schemes (`A1-L`, `#1-#24`, `FW*`/`SW*`) over
 overlapping work. The agent-drafter stress test claims "8 drafter improvements shipped (H1-H8)"
 in the same bullet that says H4 was deferred — seven shipped.
-
-### `scripts/verify-docs.sh` is orphaned and would now fail
-
-**Verified:** the script exists but nothing invokes it — not the `Justfile`, not
-`just check-everything`, not any workflow. It would also fail against the current tree by design:
-its "no `.html` files in `docs/`" check is violated by eleven deliberate design studio pages, and
-all of its exclusions are written as `grep -v 'superpowers/'` against a `docs/superpowers/` directory that
-no longer exists. Also drifted from the inline copy embedded in the migration plan.
 
 ### A malformed command line preserved verbatim
 

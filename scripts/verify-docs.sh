@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verification script for docs consolidation.
-# All checks must pass (exit 0) when migration is complete.
+# Checks of the docs/ tree that need no judgement. All must pass (exit 0).
+# scripts/docs-lint.py holds the rules about the text of each document.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DOCS="$REPO/docs"
@@ -24,8 +24,16 @@ check() {
 
 echo "=== Biorouter Docs Verification ==="
 
-check "no .html files in docs/" \
-  "find '$DOCS' -name '*.html' 2>/dev/null"
+# A page stays HTML when it renders something Markdown cannot, and the index of its folder
+# names it (docs/organization.md, sections 6 and 7). docs/website/ is the source of the
+# public site.
+unnamed_html() {
+  local page
+  find "$DOCS" -name '*.html' -not -path "$DOCS/website/*" | while IFS= read -r page; do
+    grep -qF "$(basename "$page")" "$(dirname "$page")/README.md" 2>/dev/null || echo "$page"
+  done
+}
+check "every .html page outside docs/website/ is named in its folder's README.md" unnamed_html
 
 check "no .mp4/.mp3 files in docs/" \
   "find '$DOCS' \( -name '*.mp4' -o -name '*.mp3' \) 2>/dev/null"
@@ -35,9 +43,10 @@ check "no .mp4/.mp3 files in docs/" \
 check "no retired-upstream or publisher names in tracked files or file names (NOTICE excepted)" \
   "'$REPO/scripts/check-no-goose-block.sh' 2>&1 >/dev/null | head -5"
 
-check "no recipe/recipes references in markdown (outside superpowers/)" \
-  "grep -ril '\brecipe\b\|\brecipes\b' '$DOCS' --include='*.md' 2>/dev/null \
-   | grep -v 'superpowers/' || true"
+# The word itself is fine (a style recipe); what a reader could type or open is not.
+check "no command, flag, file or folder still says recipe where it is now workflow (records excepted)" \
+  "grep -rnE 'biorouter recipe|--recipe|\brecipes?\.(ya?ml|json)|/recipes?/' '$DOCS' --include='*.md' \
+   | grep -v '^$DOCS/history/'"
 
 check "docs/docs/ directory does not exist" \
   "[ -d '$DOCS/docs' ] && echo 'exists' || echo ''" \
@@ -46,10 +55,6 @@ check "docs/docs/ directory does not exist" \
 check "documentation/ directory does not exist" \
   "[ -d '$REPO/documentation' ] && echo 'exists' || echo ''" \
   "true"
-
-check "all files in docs/ (outside superpowers/) are .md" \
-  "find '$DOCS' -not -path '*/superpowers/*' -type f ! -name '*.md' 2>/dev/null \
-   | grep -v '/\.' || true"
 
 echo ""
 if [ "$FAIL" -eq 0 ]; then
