@@ -160,6 +160,7 @@ pub fn row_may_be_scanned(session: &Session, now: chrono::DateTime<chrono::Utc>)
     use crate::session::extension_data::ExtensionState;
     session.session_type == SessionType::User
         && !session.name.starts_with("app:")
+        && !crate::privacy::next_turn::is_of_an_application(session)
         && session.acp.is_none()
         && session.name != ACP_SESSION_NAME
         && NotLearnable::from_extension_data(&session.extension_data).is_none()
@@ -559,6 +560,30 @@ mod tests {
         );
         let open = scan(&sessions, &stop, &mut |_| {}).await.unwrap();
         assert_eq!(open.words_found, 1, "control: without the scope it is read");
+    }
+
+    /// The auto-namer replaces the daemon's name for an app's chat, and nothing replaces its key.
+    #[tokio::test]
+    async fn an_apps_chat_with_a_title_is_not_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(dir.path().to_path_buf());
+        for (key, may_be) in [(None, true), (Some("app:notes:client-1"), false)] {
+            let (at, name) = (dir.path().to_path_buf(), "app:notes".to_string());
+            let id = match key {
+                None => sessions.create_session(at, name, SessionType::User).await,
+                Some(key) => sessions
+                    .get_or_create_by_external_key(key, at, name, SessionType::User)
+                    .await
+                    .map(|(chat, _)| chat),
+            };
+            let id = id.unwrap().id;
+            let title = sessions
+                .update(&id)
+                .system_generated_name("Intake questions");
+            title.apply().await.unwrap();
+            let row = sessions.get_session(&id, false).await.unwrap();
+            assert_eq!(row_may_be_scanned(&row, chrono::Utc::now()), may_be);
+        }
     }
 
     #[test]

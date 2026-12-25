@@ -222,9 +222,12 @@ pub(super) fn can_be_a_chat_of(row: &Session, app: &Manifest) -> bool {
 /// judged by it. A copy or a branch of such a chat has its marks and no page: it
 /// is an ordinary chat. One of a chat without the record, whose page was not
 /// opened since the record exists or only with the master switch off, looks like
-/// the original and is held too.
+/// the original and is held too. A chat from before the marks has a key, which a
+/// copy does not.
 pub fn is_of_an_application(row: &Session) -> bool {
     let recorded = |(key, version)| row.extension_data.get_extension_state(key, version);
-    recorded(APPLICATION_MARK).is_some()
-        && recorded(PLACE_RECORD).is_none_or(|place| place["chat"] == row.id.as_str())
+    let key = row.external_key.as_deref();
+    key.is_some_and(|key| key.starts_with(OF_AN_APPLICATION))
+        || recorded(APPLICATION_MARK).is_some()
+            && recorded(PLACE_RECORD).is_none_or(|place| place["chat"] == row.id.as_str())
 }

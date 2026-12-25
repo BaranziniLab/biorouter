@@ -17,11 +17,11 @@ pub(crate) const APP_SESSION_NAME_PREFIX: &str = "app:";
 /// Whether `session_id` is a person's own chat (AO-12): a `SessionType::User` chat that is not
 /// an app's. Fails closed: a chat whose row or extensions cannot be read is not one.
 ///
-/// An app's chat is recognised two ways, because neither alone is durable: the daemon's name
-/// for it (`app:…`, which the auto-namer can replace after the first turn) and the app-control
-/// server its agent carries (absent from an app that turned its page control off). Apps cannot
-/// arm a platform capability in the first place (`app_platform_tools`), so this is a second
-/// fence.
+/// An app's chat is recognised three ways, because none alone is durable: the daemon's name
+/// for it (`app:…`, which the auto-namer can replace after the first turn), the mark or the key
+/// on its row (absent when an older page sent no client id) and the app-control server its agent
+/// carries (absent from an app that turned its page control off). Apps cannot arm a platform
+/// capability in the first place (`app_platform_tools`), so this is a second fence.
 ///
 /// A coding agent's child (Claude Code, Codex) reaching the tools over the bridge is asked the
 /// same question and nothing more (owner ruling D3): in the person's own chat it may read and
@@ -45,6 +45,7 @@ pub(crate) async fn is_persons_chat(
         .is_ok_and(|session| {
             session.session_type == SessionType::User
                 && !session.name.starts_with(APP_SESSION_NAME_PREFIX)
+                && !crate::privacy::next_turn::is_of_an_application(&session)
         })
 }
 
@@ -195,6 +196,31 @@ mod tests {
         assert!(asked(&manager, &id).await);
         carry_app_control(&manager).await;
         assert!(!asked(&manager, &id).await);
+    }
+
+    /// The page was not opened since the auto-namer gave the chat a title, so nothing is loaded and
+    /// the row has no mark. Its key still says that it is an app's.
+    #[tokio::test]
+    async fn a_renamed_app_chat_is_recognised_by_its_key() {
+        let (dir, manager, _) = chat(SessionType::User, "A chat").await;
+        let sessions = manager.get_context().session_manager.clone();
+        let (app, _) = sessions
+            .get_or_create_by_external_key(
+                "app:lab-notebook:c-1",
+                dir.path().to_path_buf(),
+                "app:lab-notebook".to_owned(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let title = sessions
+            .update(&app.id)
+            .system_generated_name("Plate reader analysis");
+        title.apply().await.unwrap();
+        assert!(!asked(&manager, &app.id).await);
+        // A copy has no page, so it is the person's.
+        let copy = sessions.copy_session(&app.id, "A copy".to_owned()).await;
+        assert!(asked(&manager, &copy.unwrap().id).await);
     }
 
     /// Fails closed: a chat whose row cannot be read, and a caller that holds no extension
