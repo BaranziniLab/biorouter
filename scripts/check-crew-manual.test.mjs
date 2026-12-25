@@ -1102,6 +1102,45 @@ test('app-sentences: the manual quotes the members add line, the share note and 
   );
 });
 
+test('app-sentences: the manual quotes what Crew says while it connects by itself', () => {
+  const ONBOARDING_COPY = 'ui/desktop/src/components/crew/onboarding/copy.ts';
+  const ACCESS_COPY = 'ui/desktop/src/components/crew/access/copy.ts';
+  // The sentence of an earlier release, as the page still had it after the code changed.
+  assertCaught(
+    {
+      [TROUBLE]: swap(
+        '"Crew has been reconnecting by itself since {time}. Nothing reaches the workspace until it connects. You can connect now instead."',
+        '"The connection dropped, and Crew has been dialling it again by itself since {time}."'
+      ),
+    },
+    'app-sentences',
+    /connections-and-troubleshooting\.md does not quote the re-dial state/
+  );
+  // Each sentence of the offline screen has its place.
+  for (const quoted of [
+    '"Crew keeps trying by itself. If your institution needs a VPN, check that it is on."',
+    '"{server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect."',
+    '"An identity check failed, so Crew waits for you. Connect to see what it found."',
+  ]) {
+    assertCaught(
+      { [TROUBLE]: swap(quoted, 'something else') },
+      'app-sentences',
+      /connections-and-troubleshooting\.md does not quote the offline screen's sentences/
+    );
+  }
+  // The code rewords one and the manual keeps the old words.
+  assertCaught(
+    { [ONBOARDING_COPY]: swap('check that it is on.', 'connect to it first.') },
+    'app-sentences',
+    /quotes "Crew keeps trying by itself\. If your institution needs a VPN, check that it is on\.", which is not how/
+  );
+  assertCaught(
+    { [ACCESS_COPY]: swap("'Crew is reconnecting by itself.'", "'Crew is reconnecting by itself now.'") },
+    'app-sentences',
+    /agents-and-chat-access\.md quotes "Crew is reconnecting by itself\.", which is not how/
+  );
+});
+
 test('data-paths: every folder Crew writes on a member computer has a row (T3-DOC-2)', () => {
   const ADMINISTRATION = 'docs/crew/administration.md';
   // The table as the live check found it: no task records, receipts or task folder.
@@ -1523,6 +1562,85 @@ test('reconnect-timing: the pages say how soon Crew tries again, and quote each 
     },
     'daemon-sentences',
     /command-line\.md does not quote the crew_reconnecting sentence .* in about \{when\}/
+  );
+});
+
+// Crew tries for as long as the person wants the workspace connected. Every page once said it gave
+// up after an hour, so a person whose laptop slept overnight had no reason to wait for it.
+test('a page that still promises an hour fails', () => {
+  const says = (sentence) => (text) => `${text}\n\n${sentence}\n`;
+  const promises = {
+    [TROUBLE]: [
+      'After a network drop, the background service reconnects by itself for up to an hour, and your channels come back.',
+      '- A network outage longer than an hour.',
+      'Check that you are online. Crew keeps trying for an hour.',
+    ],
+    [COMMAND_LINE]: ['After a drop, the daemon tries every 5 minutes, for up to an hour.'],
+    'docs/crew/hosting-a-workspace.md': [
+      "Members' Crew tries again by itself every few minutes for an hour, so it reconnects soon.",
+    ],
+    'docs/crew/design/cli-guide.md': [
+      'While the last try found no server, it tries every 30 s instead, for the same hour.',
+    ],
+  };
+  for (const [page, sentences] of Object.entries(promises)) {
+    for (const sentence of sentences) {
+      assertCaught(
+        { [page]: says(sentence) },
+        'reconnect-timing',
+        new RegExp(`${page.split('/').pop()} says Crew stops trying after an hour`)
+      );
+    }
+  }
+  assertCaught(
+    {
+      'landing/docs.html': swap(
+        '<h2 id="crew-troubleshooting">',
+        '<p>After a network drop, Crew reconnects by itself for up to an hour.</p>\n<h2 id="crew-troubleshooting">'
+      ),
+    },
+    'reconnect-timing',
+    /docs\.html#crew says Crew stops trying after an hour/
+  );
+  // The hours that are true: what a chat's access lasts, and the one workspace Crew does give up.
+  const kept = overlay(
+    {
+      [TROUBLE]: says(
+        'A chat keeps its access for an hour. A workspace that has never connected on this computer is tried for an hour.'
+      ),
+    },
+    fixed
+  );
+  assert.deepEqual(failuresOf(kept, 'reconnect-timing'), failuresOf(fixed, 'reconnect-timing'));
+});
+
+test('reconnect-timing: the slow gaps of a server that closes the connection are the ones the keeper keeps', () => {
+  for (const gap of ['every 10 minutes', 'every 30 minutes']) {
+    assertCaught(
+      { [TROUBLE]: (text) => text.replaceAll(gap, 'now and then') },
+      'reconnect-timing',
+      new RegExp(`does not say Crew tries again "${gap}"`)
+    );
+  }
+  assertCaught(
+    {
+      'crates/biorouter/src/crew/keeper.rs': swap(
+        'closed_late_every: 30 * MINUTE,',
+        'closed_late_every: 45 * MINUTE,'
+      ),
+    },
+    'reconnect-timing',
+    /does not say Crew tries again "every 45 minutes"/
+  );
+  assertCaught(
+    {
+      'crates/biorouter/src/crew/keeper.rs': swap(
+        'closed_delays: [Duration::from_secs(30), 2 * MINUTE,',
+        'closed_delays: [Duration::from_secs(20), 4 * MINUTE,'
+      ),
+    },
+    'reconnect-timing',
+    /does not say Crew tries again "After 20 seconds, then 4 minutes and 8 minutes later"/
   );
 });
 

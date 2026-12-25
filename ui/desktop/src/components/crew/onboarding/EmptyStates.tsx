@@ -11,12 +11,15 @@ import {
   usePeopleDirectory,
   workspaceName,
 } from '../identity';
+import { connectErrorText } from '../channel/ConnectionBar';
+import { connectionBarCopy } from '../channel/copy';
 import type { Invitation, Snapshot } from '../crewApi';
 import { serverLabel } from '../sidebar/sidebarView';
-import { savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
+import { isTrustFailure, savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
-import { canFocus, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
+import { comesBackByItself, refusedEarlier, waitsForApproval } from '../state/crewLink';
+import { canFocus, FOCUS_HOLD, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
 import type { CrewController } from '../state/types';
 import { emptyCopy } from './copy';
 import { useJoinContext } from './joinContext';
@@ -68,13 +71,6 @@ export function resetConnectAttemptsForTests(): void {
   connectTriedAt.clear();
 }
 
-/**
- * Marks an element that only holds keyboard focus while the control that had it is gone (the
- * connecting card's title, Q4-09). `focusOnceMounted` treats focus there as unclaimed, so it still
- * moves on to the channel once it opens.
- */
-const FOCUS_HOLD = 'data-crew-focus-hold';
-
 /** The props that make an element a focus hold; spread them onto it. */
 export interface FocusHoldProps<T extends HTMLElement> {
   ref: RefObject<T | null>;
@@ -124,9 +120,9 @@ export function ConnectingCard() {
 }
 
 /**
- * The failures the daemon keeps re-dialling by itself (`keepalive::worth_retrying`: a network
- * failure, and an SSH failure it could not classify). A sign-in, host-key or setup failure is
- * final until a person acts, so "Crew keeps trying" is never said for one (Q4-06).
+ * Without the daemon's `link`, the failures it keeps retrying by itself: a network failure, and an
+ * SSH failure it could not classify. A sign-in, host-key or setup failure is final until a person
+ * acts, so "Crew keeps trying" is never said for one (Q4-06).
  */
 const RETRIED_FAILURES: readonly ConnectFailureKind[] = ['unreachable', 'ssh_failed'];
 
@@ -135,6 +131,19 @@ export const CONNECTED_FOCUS_TARGETS: readonly string[] = [
   '.crew-app h1 button',
   '.crew-app textarea[aria-label^="Message"]',
 ];
+
+/**
+ * A screen the person's own act led to (a Connect that failed, a Disconnect, a dialog that closed)
+ * replaced what had focus: put it on the one thing to do here rather than leave it on the page
+ * (Q2-20). A screen that came up by itself takes nothing: it replaced the composer, and the next
+ * Enter of someone typing would press this button.
+ */
+function useFocusOnArrival(target: RefObject<HTMLElement | null>) {
+  const byItself = useRef(useCrew().cameByItself === true);
+  useEffect(() => {
+    if (!byItself.current && focusIsLost()) target.current?.focus();
+  }, [target]);
+}
 
 export function OfflineState() {
   const {
@@ -150,9 +159,13 @@ export function OfflineState() {
   const workspace = useConnectionLabel();
   const server = useServer();
   const joinContext = useJoinContext(connectionId);
+  const link = connection?.link;
   // Why it is offline, when this computer knows: the last connect's answer, else the daemon's own
-  // saved code (its keepalive keeps it with the saved error, W2-DMN-5).
-  const cause = lastConnectFailure?.kind ?? savedFailureKind(connection);
+  // saved code (W2-DMN-5). While Biorouter still tries by itself its `link` has the reason, and the
+  // saved code may be from a try before the last.
+  const cause =
+    lastConnectFailure?.kind ??
+    (comesBackByItself(connection) ? undefined : savedFailureKind(connection));
   const connectRef = useRef<HTMLButtonElement>(null);
   const pending = isPending('connect');
   const triedId = useId();
@@ -162,22 +175,16 @@ export function OfflineState() {
   // click that fails the same way still visibly did something (Q4-07). Read-only: the controller
   // decides nothing from it.
   const triedAt = connectionId ? (connectTriedAt.get(connectionId) ?? null) : null;
+  const own = lastConnectFailure?.background ? null : lastConnectFailure;
   const tried =
-    lastConnectFailure && triedAt !== null
+    own && triedAt !== null
       ? emptyCopy.triedAgain(
           attemptTime(triedAt),
-          emptyCopy.failureReason(lastConnectFailure.kind, server || workspace)
+          emptyCopy.failureReason(own.kind, server || workspace)
         )
       : null;
-  const keepsTrying = Boolean(
-    tried && lastConnectFailure && RETRIED_FAILURES.includes(lastConnectFailure.kind)
-  );
 
-  // The screen replaced what had focus (Retry's note, a closed dialog's opener): put it on the one
-  // thing to do here rather than leave it on the page (Q2-20).
-  useEffect(() => {
-    if (focusIsLost()) connectRef.current?.focus();
-  }, []);
+  useFocusOnArrival(connectRef);
 
   // A stopped workspace server (R-7): its host gets the line that starts it; a member, whom to ask;
   // and where this computer cannot tell which it is, both. A refused key (F5): the login to check.
@@ -190,12 +197,59 @@ export function OfflineState() {
   const keyRefused = cause === 'ssh_key_refused';
   // The daemon is dialling it again by itself (RES2-N5): one state for the wait, with its time.
   const redialing = typeof redialSince === 'number' && !keyRefused;
+  // The first tries failed and it goes on, more and more slowly. The network says so in its own
+  // words; anything else in the daemon's sentence, when that says more than the title.
+  const retrying = link?.state === 'retrying' && !keyRefused;
+  const unreachable = cause === 'unreachable';
+  // Found by itself: the person's own Connect brings the trust screen (`deriveCrewScreen`).
+  const unverified = lastConnectFailure?.background === true && isTrustFailure(cause);
+  const said = connectErrorText(
+    savedFailureKind(connection),
+    connection?.last_error ?? '',
+    server || workspace
+  );
+  const title = keyRefused
+    ? emptyCopy.keyRefusedTitle(server || workspace)
+    : redialing
+      ? emptyCopy.redialTitle(workspace)
+      : retrying
+        ? unreachable
+          ? emptyCopy.cantReachTitle(server || workspace)
+          : emptyCopy.cantConnectTitle(server || workspace)
+        : unverified
+          ? emptyCopy.unverifiedTitle(server || workspace)
+          : emptyCopy.offlineTitle(workspace);
   const description = keyRefused
     ? emptyCopy.keyRefusedBody(
         server || workspace,
         sshUsername(connection?.ssh_target) ?? joinContext.username ?? null
       )
-    : emptyCopy.offlineBody;
+    : redialing
+      ? emptyCopy.redialBody(attemptTime(redialSince))
+      : retrying
+        ? unreachable
+          ? emptyCopy.keepsTrying
+          : [said === connectionBarCopy.cantConnect(server || workspace) ? '' : said]
+              .concat(emptyCopy.keepsTryingAnyway)
+              .filter(Boolean)
+              .join(' ')
+        : waitsForApproval(connection)
+          ? emptyCopy.waitsForApprovalBody(server || workspace)
+          : unverified
+            ? emptyCopy.unverifiedBody
+            : emptyCopy.offlineBody;
+  // After the person's own try, that Crew goes on, unless the screen says so above it.
+  const keepsOn = own
+    ? link
+      ? link.state === 'reconnecting'
+      : RETRIED_FAILURES.includes(own.kind)
+    : false;
+  const goesOn =
+    !tried || !keepsOn || brokerStopped
+      ? null
+      : own?.kind === 'unreachable'
+        ? emptyCopy.keepsTrying
+        : emptyCopy.keepsTryingAnyway;
 
   const actions = (
     <div className="crew-onboard-offline-actions">
@@ -243,7 +297,7 @@ export function OfflineState() {
           data-testid="crew-offline-tried"
         >
           {tried}
-          {keepsTrying ? ` ${emptyCopy.keepsTrying}` : null}
+          {goesOn ? ` ${goesOn}` : null}
         </p>
       ) : null}
     </div>
@@ -288,14 +342,8 @@ export function OfflineState() {
     <SetupScreen>
       <EmptyState
         icon={keyRefused ? KeyRound : Server}
-        title={
-          keyRefused
-            ? emptyCopy.keyRefusedTitle(server || workspace)
-            : redialing
-              ? emptyCopy.redialTitle(workspace)
-              : emptyCopy.offlineTitle(workspace)
-        }
-        description={redialing ? emptyCopy.redialBody(attemptTime(redialSince)) : description}
+        title={title}
+        description={description}
         actions={actions}
       />
     </SetupScreen>
@@ -312,11 +360,7 @@ export function WorkspaceDeletedState() {
   const { connectionId, openDialog } = useCrew();
   const workspace = useConnectionLabel();
   const removeRef = useRef<HTMLButtonElement>(null);
-  // The screen replaced what had focus (a Connect, a closed dialog's opener): put it on the one
-  // thing to do here.
-  useEffect(() => {
-    if (focusIsLost()) removeRef.current?.focus();
-  }, []);
+  useFocusOnArrival(removeRef);
   return (
     <SetupScreen>
       <EmptyState
@@ -346,14 +390,16 @@ export function WorkspaceDeletedState() {
 }
 
 export function SignInNeededState() {
-  const { openSignIn, signIn } = useCrew();
+  const { connection, lastConnectFailure, openSignIn, signIn } = useCrew();
   const server = useServer();
+  // The person's own Connect found out what the server wants.
+  const unknown = lastConnectFailure?.background === true && refusedEarlier(connection);
   return (
     <SetupScreen>
       <EmptyState
         icon={KeyRound}
         title={emptyCopy.signInTitle(server)}
-        description={emptyCopy.signInBody}
+        description={unknown ? emptyCopy.refusedEarlierBody : emptyCopy.signInBody}
         actions={
           <Button type="button" disabled={signIn.open} onClick={openSignIn}>
             {emptyCopy.signInAction}

@@ -757,6 +757,13 @@ const NAME_METHODS: [&str; 5] = [
 const SIBLING_PROBE_LIMIT: usize = 32;
 /// How long one sibling broker may take to answer `hello` during the probe.
 const SIBLING_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a workspace server may take to answer a bridge's first question. The member's
+/// computer waits 45 s for the bridge, so the bridge can still say what is wrong.
+const FIRST_ANSWER_LIMIT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(10)
+};
 
 const MIB: u64 = 1024 * 1024;
 const DAY_SECS: u64 = 24 * 60 * 60;
@@ -6658,7 +6665,7 @@ fn open_workspace_at(
     owner: u32,
     workspace: &str,
 ) -> Result<(PathBuf, UnixStream, BufReader<UnixStream>, Value)> {
-    let error = match connect_workspace(socket, owner, workspace, None) {
+    let error = match connect_workspace(socket, owner, workspace, FIRST_ANSWER_LIMIT) {
         Ok((stream, reader, hello)) => return Ok((socket.to_path_buf(), stream, reader, hello)),
         Err(error) => error,
     };
@@ -6673,25 +6680,53 @@ fn open_workspace_at(
 }
 /// Connect to the broker at `socket` and check it is `workspace`'s, run by `owner`: the socket
 /// and its directory are `owner`'s ([`check_runtime_socket`]), the listener runs as `owner`,
-/// and it answers `hello` for `workspace`. `timeout` bounds the `hello`; the connection is
-/// returned without one.
+/// and it answers `hello` for `workspace`. `limit` bounds the connecting and then each wait for
+/// the answer; the connection is returned without one.
 fn connect_workspace(
     socket: &Path,
     owner: u32,
     workspace: &str,
-    timeout: Option<Duration>,
+    limit: Duration,
 ) -> Result<(UnixStream, BufReader<UnixStream>, Value)> {
     check_runtime_socket(socket, owner)?;
-    let mut stream = UnixStream::connect(socket)?;
+    let stream = connect_within(socket, limit)?;
     ensure!(peer_uid(&stream)? == owner, "identity_mismatch: broker UID");
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
+    first_answer(stream, workspace, limit)
+}
+/// Connect to `socket`, or give up after `limit`. A server that is stopped still has its
+/// connections queued by the kernel, and once that queue is full, connecting waits too, with no
+/// limit of its own. The thread left waiting ends with the bridge.
+fn connect_within(socket: &Path, limit: Duration) -> Result<UnixStream> {
+    let (done, connected) = std::sync::mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = done.send(UnixStream::connect(socket));
+    });
+    match connected.recv_timeout(limit) {
+        Ok(stream) => Ok(stream?),
+        Err(_) => bail!(BROKER_SILENT),
+    }
+}
+/// Ask the broker on `stream` its first question, `hello`, and check that it answers for
+/// `workspace`.
+fn first_answer(
+    mut stream: UnixStream,
+    workspace: &str,
+    limit: Duration,
+) -> Result<(UnixStream, BufReader<UnixStream>, Value)> {
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
     let mut reader = BufReader::new(stream.try_clone()?);
-    stream
-        .write_all(b"{\"version\":1,\"id\":\"bridge-pin\",\"method\":\"hello\",\"params\":{}}\n")?;
-    let hello: Response = serde_json::from_slice(
-        &read_frame(&mut reader)?.ok_or_else(|| anyhow!("broker disconnected"))?,
-    )?;
+    let answer = stream
+        .write_all(b"{\"version\":1,\"id\":\"bridge-pin\",\"method\":\"hello\",\"params\":{}}\n")
+        .map_err(anyhow::Error::from)
+        .and_then(|()| read_frame(&mut reader))
+        .map_err(|error| match error.downcast_ref::<std::io::Error>() {
+            Some(io) if timed_out(io) => anyhow!(BROKER_SILENT),
+            _ => error,
+        })?;
+    let hello: Response =
+        serde_json::from_slice(&answer.ok_or_else(|| anyhow!("broker disconnected"))?)?;
     // A refusal (a connection over the broker's limits) is the broker's own sentence.
     if let Some(error) = hello.error {
         bail!("{}", error.message);
@@ -6704,6 +6739,13 @@ fn connect_workspace(
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(None)?;
     Ok((stream, reader, hello))
+}
+/// Whether a socket's own time limit ended this read or write.
+fn timed_out(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 /// `workspace`'s broker in another runtime directory of `owner` in `root`, after it moved away
 /// from the one a member's connection was saved with (`pinned`, skipped here).
@@ -6739,7 +6781,7 @@ fn moved_workspace(
     candidates.truncate(SIBLING_PROBE_LIMIT);
     candidates.into_iter().find_map(|socket| {
         let (stream, reader, hello) =
-            connect_workspace(&socket, owner, workspace, Some(SIBLING_PROBE_TIMEOUT)).ok()?;
+            connect_workspace(&socket, owner, workspace, SIBLING_PROBE_TIMEOUT).ok()?;
         Some((socket, stream, reader, hello))
     })
 }
@@ -6823,6 +6865,9 @@ const NOT_DELIVERED: &str = "not_delivered: The workspace server was not reachab
 /// the member's daemon learns, within seconds, that the connection dropped.
 const BROKER_GONE: &str =
     "broker_unavailable: the workspace server closed the connection; reconnect to continue";
+/// Why a bridge exits when a server takes its connection and never answers: the process is
+/// stopped, or its disk hangs. The member's computer keeps trying, as for one not running.
+const BROKER_SILENT: &str = "broker_unavailable: the workspace server did not answer";
 /// Relay frames between the member's daemon (`input`, `output`) and the broker, until the
 /// daemon closes its end (`Ok`) or the broker goes away (`Err`).
 ///
@@ -7929,6 +7974,52 @@ mod runtime_tests {
             "{error:#}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A stopped or frozen server still takes the connection (the kernel does) and never
+    /// answers. A bridge that waited for it kept the member's `ssh` running with nothing said,
+    /// which reads from their computer as a sign-in that may be waiting for them.
+    #[test]
+    fn a_bridge_gives_up_on_a_silent_workspace_server() {
+        let workspace = Uuid::new_v4().to_string();
+        let gives_up = |ask: Box<dyn FnOnce() -> Result<()> + Send>| {
+            let (done, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = done.send(ask().map_err(|error| error.to_string()));
+            });
+            let error = ended
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the bridge still waits for a server that never answers")
+                .expect_err("nothing answered");
+            // The words the member's computer reads as "not running, keep trying".
+            assert!(error.starts_with("broker_unavailable: "), "{error}");
+        };
+        let (bridge, _server) = UnixStream::pair().unwrap();
+        let name = workspace.clone();
+        gives_up(Box::new(move || {
+            first_answer(bridge, &name, Duration::from_millis(50)).map(drop)
+        }));
+
+        // The whole way in, for a server that no longer even accepts: after enough tries its
+        // queue is full, and connecting itself waits.
+        #[cfg(target_os = "linux")]
+        {
+            let root = short_root();
+            let uid = unsafe { libc::geteuid() };
+            let (basename, directory) = runtime_directory(&root, 'a', 0o711);
+            let socket = directory.join("broker.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            for _ in 0..3 {
+                let (root, socket, name) = (root.clone(), socket.clone(), workspace.clone());
+                gives_up(Box::new(move || {
+                    open_workspace(&root, &socket, uid, &name).map(drop)
+                }));
+            }
+            assert!(runtime_basename_of(&basename, uid));
+            drop(listener);
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     /// A runtime directory of this account's at `root/crew-<uid>-<fill × 32>`, with `mode`.

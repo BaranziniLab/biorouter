@@ -1,7 +1,7 @@
 # Crew command line
 
 > **What this is.** A task reference for the `biorouter crew` commands: their syntax, what they print and their exit status.
-> **Status:** Current. Checked against the Crew code on 2026-11-07, after the account ownership change ([design](design/account-ownership.md)) and the second part of the chat-parity build. Edited since for coding-agent parity (2026-11-12) and the agent-grant and host-restart wording (2026-11-14), last on 2026-11-14, without a fresh line-by-line check; its quoted strings, codes and data paths pass `node scripts/check-crew-manual.mjs` as of 2026-11-15.
+> **Status:** Current. Checked against the Crew code on 2026-11-07, after the account ownership change ([design](design/account-ownership.md)) and the second part of the chat-parity build. Edited since for coding-agent parity (2026-11-12) and the agent-grant and host-restart wording (2026-11-14), last on 2026-11-14, without a fresh line-by-line check; its quoted strings, codes and data paths pass `node scripts/check-crew-manual.mjs` as of 2026-12-23. The parts on staying connected were checked against the code on 2026-12-23.
 > **Audience:** IT staff, lab managers, and lab members who prefer a terminal or want to script Crew. You should know how to open a terminal and run a command.
 
 These commands and the desktop app share one background service on your computer, the Biorouter daemon (`biorouterd`), and its saved connections, so both show the same workspace.
@@ -114,6 +114,7 @@ In a very large workspace, the daemon may list fewer of your teams and channels 
 - `daemon status` prints the pid, or exits with `1` and `No Biorouter daemon is running for this profile.` (code `crew_daemon_not_running`), also when a daemon that crashed left its files behind.
 - `daemon start` starts the daemon. While one is running it refuses with `A Biorouter daemon is already running for this profile. Stop it first with biorouter crew daemon stop.` Most commands start the daemon for you.
 - `daemon stop` stops it for the desktop app too. Closing the app does not stop it. An open desktop app starts a new one right away and reconnects by itself.
+- A daemon that starts connects every workspace you had connected, a few seconds later and without a prompt. One you disconnected stays off.
 
 A message that starts `Restart the shared Biorouter daemon` means the daemon is older than the command, so run `daemon stop`, then the command again. For the same problem in the desktop app, see [Replace an old background service](connections-and-troubleshooting.md#replace-an-old-background-service). After a message that starts `Stop accepted, but`, wait until `daemon status` shows no daemon.
 
@@ -241,9 +242,9 @@ When the invitation names this machine, by its name or one of its addresses, Cre
 - `auth` signs in inside your terminal and connects.
 - `auth --setup-job ID` signs in for a setup that waits for someone to sign in, such as one a chat started ([Use Crew from a chat](agents-and-chat-access.md#use-crew-from-a-chat)). The chat can also show its own Sign in card for it. It prints `Signed in to bob@hpc.example.edu. The setup goes on by itself.` A setup that no longer waits is refused with ``This setup isn't waiting for anyone to sign in.`` (code `crew_setup_not_waiting_for_sign_in`).
 - `connect` connects without prompts. If the server wants a password or code, it fails with `The server wants your password or a verification code. Run biorouter crew auth to sign in.`
-- `disconnect` closes the connection until you connect again.
+- `disconnect` closes the connection until you run `connect` or `auth` again, also after a restart. If it answers `Disconnected for now. Crew couldn’t save this, so it may connect again when Biorouter restarts.` (code `crew_disconnect_not_saved`), free some disk space, then run it again.
 
-The daemon reconnects by itself after a network drop, but not after `disconnect`, a password prompt, a refused key, a server key problem or removal. See [Connections and troubleshooting](connections-and-troubleshooting.md). A removed computer shows `Last error: This computer is no longer a member of lab.` While the daemon dials a broken connection again, a command answers `Reconnecting to lab. Nothing was sent; try again in a moment.` (code `crew_reconnecting`). Run it again a moment later. When the next try is further off, it says when, such as `Reconnecting to lab in about 60 seconds. Nothing was sent. Connect now to try at once.` Run `connect` to try at once. After a drop, the daemon tries after 20 seconds, then 1 minute and 3 minutes later, then every 5 minutes, for up to an hour. While the workspace is stopped on the server (`crew_broker_not_running`), it tries every 30 seconds.
+The daemon keeps a workspace connected until you run `disconnect`, and connects it again by itself after a network drop, a sleep or a restart. It waits for you when the server wants a password, a code or your approval, refuses the key, cannot be verified, or no longer counts you as a member ([When Crew waits for you](connections-and-troubleshooting.md#when-crew-waits-for-you)). When it does not know what the server wants now, `status` says `The server refused a sign-in earlier, so Crew waits for you. Run biorouter crew auth to sign in.` A removed computer shows `Last error: This computer is no longer a member of lab.` While the daemon dials a broken connection again, a command answers `Reconnecting to lab. Nothing was sent; try again in a moment.` (code `crew_reconnecting`). Run it again a moment later. When the next try is further off, it says when, such as `Reconnecting to lab in about 60 seconds. Nothing was sent. Connect now to try at once.` Run `connect` to try at once. After a drop, the daemon tries at once, then after 20 seconds, then 1 minute and 3 minutes later, then every 5 minutes, without end. While the workspace is stopped on the server (`crew_broker_not_running`), it tries every 30 seconds for 10 minutes, then every 5 minutes. A server that closes the connection before the sign-in is tried less often ([Automatic reconnection](connections-and-troubleshooting.md#automatic-reconnection)).
 
 A failed `connect` says what went wrong and what to run, then the code below on a `Code:` line and, when SSH gave a reason, its own words on a `Details:` line. `status` and `connections show` lead a connection's last error with the same advice.
 
@@ -256,7 +257,7 @@ A failed `connect` says what went wrong and what to run, then the code below on 
 | `crew_ssh_unreachable` | Check your network, or your VPN (the app that connects you to your institution's network). The daemon keeps trying. |
 | `crew_bridge_missing` | Crew is missing from your server account. Run `setup`, which installs it and connects. Or install `~/.local/bin/biorouter-crew` yourself, or ask IT ([Install Crew in your server account](joining-a-workspace.md#install-crew-in-your-server-account)). |
 | `crew_workspace_deleted` | The host deleted the workspace on the server. The sentence is ``The host deleted this workspace on the server. Remove it from this computer with biorouter crew connections remove.`` Run `connections remove`, which skips the host warning for a deleted workspace. |
-| `crew_broker_not_running` | SSH worked, but the workspace is not running on the server, for example after the server restarted. If you host it, start it as [After the server restarts](hosting-a-workspace.md#after-the-server-restarts) shows. Otherwise, ask your host. Then run `connect`. |
+| `crew_broker_not_running` | SSH worked, but the workspace is not running on the server, for example after the server restarted. If you host it, start it as [After the server restarts](hosting-a-workspace.md#after-the-server-restarts) shows. Otherwise, ask your host. The daemon connects by itself within a few minutes of the start, or run `connect` to connect at once. |
 | `crew_workspace_identity_mismatch` | Stop. The server answered for a different workspace. Ask your host. |
 | `crew_ssh_failed` | SSH or Crew on the server failed in another way. If the server restarted, ask your host to start the workspace again as in [Server commands](#server-commands), then run `connect`. |
 
@@ -266,7 +267,11 @@ A connection whose workspace the host deleted reads that way in `status` and `co
 
 ## Change or remove a saved connection
 
-`connections remove` asks you to type the connection's name first. In a script, add `--confirm NAME`. It disconnects, ends every chat's access through that connection, and deletes this computer's device key for the workspace. When the connection is up, it first asks the workspace to revoke that access. It never connects to do so, so a workspace that was offline keeps honoring that access on the server until it expires, an hour at most. Your messages stay on the server, and you stay a member, so your old invitation does not bring the workspace back.
+`connections remove` asks you to type the connection's name first. In a script, add `--confirm NAME`. It disconnects, ends every chat's access through that connection, and deletes this computer's device key for the workspace. Your messages stay on the server, and you stay a member, so your old invitation does not bring the workspace back.
+
+If the connection is down, the command connects it for a moment first, to see who hosts the workspace. That does not turn on a connection you had disconnected: it is off again within a minute, whatever you answer.
+
+While the connection is up, removing it also asks the workspace to revoke the chats' access there. If it is down by the time you confirm, the access still ends on this computer at once, and the workspace honors it until it expires, an hour at most. For a connection you had disconnected, that is so when you take more than about 20 seconds to confirm.
 
 Before it asks, it says ``Chats given Crew access through it can't get it through a new connection. If this computer only lost its key, run biorouter crew rejoin instead: it keeps the connection.`` A chat stays bound to the connection it was granted through, so a new connection of the same workspace cannot grant it again. When this computer only lost its key, run `rejoin` ([Add this computer again from a terminal](#add-this-computer-again-from-a-terminal)) instead of removing.
 
@@ -666,7 +671,7 @@ After your computer or the daemon restarts, check in this order:
 
 1. Run `daemon status`. Any command starts a missing daemon.
 2. Run `credentials unlock` if you use the vault.
-3. Run `status`. Run `auth` or `connect` for a `Disconnected` connection.
+3. Run `status`. The workspaces you had connected connect by themselves after a few seconds. Run `auth` if the server asks for a password or a code, and `connect` for one you had disconnected.
 4. Run `files pending`, `tasks list` and `grants list`.
 5. For a task in `Interrupted`, `Outcome unknown` or `Stop not confirmed`, read its channel before you start it again. Repeat `tasks cancel` if the message asks. A task that was stopping when the daemon stopped reads `Stop not confirmed`, and Biorouter confirms it with the workspace by itself the next time the connection is up.
 
@@ -695,7 +700,8 @@ Your own daemon refuses some requests before they reach the workspace, each with
 | `crew_reconnecting`, `crew_not_sent` | Nothing was sent. Run the command again once Crew reconnects. |
 | `crew_outcome_unknown` | The request may have reached the workspace. See [Retry after an uncertain result](#retry-after-an-uncertain-result). |
 | `crew_credential_store_unavailable`, `crew_credential_store_refused` | Crew cannot use this computer's keyring. See [Keep device keys in an encrypted vault](#keep-device-keys-in-an-encrypted-vault). |
-| `crew_not_connected` | The connection is disconnected, and Crew is not dialling it again. The command says ``lab is disconnected. Run biorouter crew connect, then try again.`` Run `connect`, or `auth` if the server asks for a password or code. Nothing was sent. |
+| `crew_not_connected` | The connection is disconnected, and Crew does not connect it by itself: you disconnected it, or it [waits for you](connections-and-troubleshooting.md#when-crew-waits-for-you). The command says ``lab is disconnected. Run biorouter crew connect, then try again.`` Run `connect`, or `auth` if the server asks for a password or code. Nothing was sent. |
+| `crew_disconnect_not_saved` | The connection is closed, but Crew couldn't write that to this computer's disk, so it may connect again when Biorouter restarts. Free some disk space, then run `disconnect` again. |
 | `crew_grant_ended` | The chat's Crew access ended. In JSON, `reason` is `settings_changed` or `ended`. The sentence names the `grants grant` command that grants it again. |
 | `crew_registry_unreadable` | Crew's saved connections on this computer (`connections.json`) were saved by a newer Biorouter, or are damaged, so nothing was changed. Update Biorouter, or restore the file from a backup. In JSON, `detail` holds what could not be read, for support. |
 | `crew_file_name_invisible` | The file's name has an invisible or formatting character. Rename the file, then share it again. |

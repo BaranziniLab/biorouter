@@ -7,7 +7,7 @@ import { InfoTip } from '../../ui/info-tip';
 import { Note } from '../../ui/note';
 import { connectionServer, personFromProjection, usePeopleDirectory } from '../identity';
 import { useCrew, useCrewErrorSlot } from '../state/CrewControllerContext';
-import { notSetUpCopy, setupCopy } from './copy';
+import { emptyCopy, notSetUpCopy, setupCopy } from './copy';
 import { FullAccessWarning } from './fields';
 import { useJoinContext } from './joinContext';
 import { firstName, isWorkspaceName, sshUsername } from './joinText';
@@ -93,7 +93,11 @@ export function NotSetUpPane() {
   return (
     <SetupScreen>
       <SetupCard icon={Package} title={notSetUpCopy.title(server)} testId="crew-not-set-up">
-        <p className="text-body text-text-default">{notSetUpCopy.body}</p>
+        <p className="text-body text-text-default">
+          {notSetUpCopy.body}
+          {/* The host may install it for the account: then nothing is left to press here. */}
+          {connection?.link?.state === 'retrying' ? ` ${emptyCopy.keepsTryingAnyway}` : null}
+        </p>
         {outdated ? (
           <Note tone="warning" role="status">
             {setupCopy.outdated}

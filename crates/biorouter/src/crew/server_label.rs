@@ -29,9 +29,10 @@
 //! the bridge command (`RemoteCommand`, `SessionType`, `StdinNull`), where `user@host` works.
 
 use super::authentication::{resolve_ssh, resolved_endpoint, ssh_endpoint};
-use std::collections::HashMap;
+use super::changes::{self, ChangeIds};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 /// At most this many configuration files are read (the file and what it includes).
@@ -40,7 +41,7 @@ const MAX_CONFIG_FILES: usize = 16;
 const MAX_CONFIG_BYTES: u64 = 256 * 1024;
 /// At most this many `Host` entries are asked about per server.
 const MAX_CANDIDATES: usize = 32;
-/// How long a label is reused while the configuration is unchanged.
+/// How long [`server_label`] reuses a label while the configuration is unchanged.
 const CACHE_FOR: Duration = Duration::from_secs(60);
 /// The longest alias shown.
 const MAX_ALIAS: usize = 64;
@@ -239,10 +240,33 @@ fn collect(
 
 type Fingerprint = Vec<(PathBuf, u64, Option<SystemTime>)>;
 
-/// A label, what it was resolved from, and when, per saved login and port.
-type LabelCache = HashMap<(String, Option<u16>), (String, Fingerprint, Instant)>;
+/// A saved login and its port.
+type Login = (String, Option<u16>);
 
-static CACHE: LazyLock<Mutex<LabelCache>> = LazyLock::new(Default::default);
+struct Known {
+    label: String,
+    /// What it was resolved from, and when.
+    from: Fingerprint,
+    at: Instant,
+    /// `ssh` had the time to answer about every entry.
+    complete: bool,
+}
+
+static CACHE: LazyLock<Mutex<HashMap<Login, Known>>> = LazyLock::new(Default::default);
+
+/// The logins to look up, while a task does that.
+static LOOKING_UP: Mutex<Option<BTreeSet<Login>>> = Mutex::new(None);
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The host of a saved login, or the alias that stands for the whole login.
+fn host_of(ssh_target: &str) -> &str {
+    ssh_target
+        .rsplit_once('@')
+        .map_or(ssh_target, |(_, host)| host)
+}
 
 /// `ssh -G [-p port] <name>`'s settings, under the profile's `-F` like the bridge.
 async fn settings_of(name: &str, port: Option<u16>) -> Option<HashMap<String, String>> {
@@ -369,31 +393,100 @@ pub async fn server_label(ssh_target: &str, port: Option<u16>) -> String {
     server_label_within(ssh_target, port, SEARCH_BOUND).await
 }
 
+/// [`server_label`] as it was last known, else the login's host. For what must not wait for
+/// `ssh`: a name that may be out of date is looked up after the answer, and one that turns out
+/// different is announced on the change feed.
+pub fn known_label(ssh_target: &str, port: Option<u16>) -> String {
+    let login = (ssh_target.to_owned(), port);
+    let label = lock(&CACHE).get(&login).map(|known| known.label.clone());
+    look_up(login);
+    label.unwrap_or_else(|| host_of(ssh_target).to_owned())
+}
+
+/// Have `login`'s name looked up by the one task that does so.
+fn look_up(login: Login) {
+    /// The runtime ended the task halfway: let the next one begin.
+    struct Unfinished;
+    impl Drop for Unfinished {
+        fn drop(&mut self) {
+            *lock(&LOOKING_UP) = None;
+        }
+    }
+    let mut asked = lock(&LOOKING_UP);
+    if let Some(asked) = asked.as_mut() {
+        asked.insert(login);
+        return;
+    }
+    *asked = Some(BTreeSet::from([login]));
+    drop(asked);
+    let unfinished = Unfinished;
+    tokio::spawn(async move {
+        let unfinished = unfinished;
+        let config = tokio::task::spawn_blocking(candidates).await;
+        let (names, from) = config.unwrap_or_default();
+        loop {
+            let next = {
+                let mut asked = lock(&LOOKING_UP);
+                let next = asked.as_mut().and_then(BTreeSet::pop_first);
+                if next.is_none() {
+                    *asked = None;
+                }
+                next
+            };
+            let Some(login) = next else {
+                std::mem::forget(unfinished);
+                return;
+            };
+            let before = {
+                let cache = lock(&CACHE);
+                let known = cache.get(&login);
+                let current = |known: &&Known| {
+                    known.from == from && (known.complete || known.at.elapsed() < CACHE_FOR)
+                };
+                if known.filter(current).is_some() {
+                    continue;
+                }
+                known
+                    .map_or(host_of(&login.0), |known| known.label.as_str())
+                    .to_owned()
+            };
+            if find_label(login, &names, from.clone(), SEARCH_BOUND).await != before {
+                changes::publish("server_name", ChangeIds::default());
+            }
+        }
+    });
+}
+
 /// [`server_label`] with the resolution bounded by `bound`; tests pass a longer one, so a
 /// loaded machine does not decide their outcome.
 async fn server_label_within(ssh_target: &str, port: Option<u16>, bound: Duration) -> String {
-    let host = ssh_target
-        .rsplit_once('@')
-        .map_or(ssh_target, |(_, host)| host)
-        .to_owned();
-    let (names, fingerprint) = candidates();
-    let key = (ssh_target.to_owned(), port);
-    if let Some((label, seen, at)) = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key)
-    {
-        if *seen == fingerprint && at.elapsed() < CACHE_FOR {
-            return label.clone();
+    let (names, from) = candidates();
+    let login = (ssh_target.to_owned(), port);
+    if let Some(known) = lock(&CACHE).get(&login) {
+        if known.from == from && known.at.elapsed() < CACHE_FOR {
+            return known.label.clone();
         }
     }
-    let label = tokio::time::timeout(bound, resolve_label(&host, ssh_target, port, &names))
-        .await
-        .unwrap_or_else(|_| host.clone());
-    CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, (label.clone(), fingerprint, Instant::now()));
+    find_label(login, &names, from, bound).await
+}
+
+/// Ask `ssh` for the label of `login` among `names`, which were read `from` the configuration,
+/// and remember it. With no answer in time it stays what it was.
+async fn find_label(login: Login, names: &[String], from: Fingerprint, bound: Duration) -> String {
+    let (ssh_target, port) = &login;
+    let host = host_of(ssh_target);
+    let found = tokio::time::timeout(bound, resolve_label(host, ssh_target, *port, names)).await;
+    let complete = found.is_ok();
+    let mut cache = lock(&CACHE);
+    let last = || cache.get(&login).map(|known| known.label.clone());
+    let label = found.ok().or_else(last).unwrap_or_else(|| host.to_owned());
+    let known = Known {
+        label: label.clone(),
+        from,
+        at: Instant::now(),
+        complete,
+    };
+    cache.insert(login, known);
     label
 }
 

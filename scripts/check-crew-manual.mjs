@@ -90,8 +90,9 @@
 //     lines and the work folder switch's help (T3-DOC-5).
 //   * `pause-reasons` also reads a reason kept as its own constant (T3-DOC-6).
 //   * `reconnect-timing`: the pages say how soon Crew tries again, in the
-//     keepalive's own figures, and quote each form of the reconnecting
-//     sentence and the member's stopped-server sentence (T3-DOC-6).
+//     keepalive's and the keeper's own figures, and quote each form of the
+//     reconnecting sentence and the member's stopped-server sentence
+//     (T3-DOC-6). No page says that Crew stops trying after an hour.
 //   * `source-line`: the agents page quotes the daemon's last line for a post
 //     that read a work-folder file, as its render cases write it (T3-DOC-5).
 //   * `dashes`: no em or en dash anywhere in docs/crew, design documents
@@ -217,6 +218,7 @@ const BAR_COPY = 'ui/desktop/src/components/crew/channel/copy.ts';
 const INSTITUTION_RS = 'crates/biorouter/src/crew/institution.rs';
 const DECLASSIFY_RS = 'crates/biorouter/src/privacy/declassify.rs';
 const KEEPALIVE_RS = 'crates/biorouter/src/crew/keepalive.rs';
+const KEEPER_RS = 'crates/biorouter/src/crew/keeper.rs';
 const SOURCE_LINE_CASES = 'ui/desktop/src/components/crew/daemonSourceLine.cases.json';
 const LOCAL_FILES_RS = 'crates/biorouter-server/src/crew/local_files.rs';
 const REMOTE_RS = 'crates/biorouter-crew/src/remote.rs';
@@ -1070,6 +1072,10 @@ export function checkCrewManual(tree = repoTree()) {
   const opening = (texts, opens) =>
     texts.map((text) => text.trim()).filter((text) => opens.test(sameQuotes(text)));
   const cliLiterals = CLI_SOURCES.flatMap((path) => rustLiterals(tree.read(path) || ''));
+  const offlineScreenOpens =
+    /^(?:Crew keeps trying by itself\. |An identity check failed\b|\S+ did not finish the last sign-in\b)/;
+  const chatReconnectOpens =
+    /^Crew is (?:offline\. It will reconnect by itself|reconnecting by itself)\b/;
   // A person added to a team or channel. A device's "Added September 24, 2026" is another string.
   const addedOpens = /^Added\b(?! [A-Z][a-z]+ \d)/;
   holdToFamilies('app-sentences', [
@@ -1214,14 +1220,31 @@ export function checkCrewManual(tree = repoTree()) {
     },
     {
       name: `the re-dial state in ${ONBOARDING_COPY}`,
-      opens: /^The connection dropped, and Crew has been dialling\b/,
+      opens: /^Crew has been reconnecting by itself since\b/,
       templates: opening(
         tsLiterals(onboardingSource || ''),
-        /^The connection dropped, and Crew has been dialling\b/
+        /^Crew has been reconnecting by itself since\b/
       ),
       source: onboardingSource,
       requiredIn: [TROUBLESHOOTING],
       requiredWhole: true,
+    },
+    {
+      // What the offline screen says once the first tries failed, or Crew waits for the person.
+      name: `the offline screen's sentences in ${ONBOARDING_COPY}`,
+      opens: offlineScreenOpens,
+      templates: opening(tsLiterals(onboardingSource || ''), offlineScreenOpens),
+      source: onboardingSource,
+      requiredIn: [TROUBLESHOOTING],
+      requiredEach: true,
+    },
+    {
+      name: `the chat's sentences while Crew connects by itself in ${ACCESS_COPY}`,
+      opens: chatReconnectOpens,
+      templates: opening(tsLiterals(accessSource || ''), chatReconnectOpens),
+      source: accessSource,
+      requiredIn: [AGENTS_PAGE],
+      requiredEach: true,
     },
     {
       name: `the stopped-server sentence for a member in ${ONBOARDING_COPY} and ${BAR_COPY}`,
@@ -2244,7 +2267,19 @@ export function checkCrewManual(tree = repoTree()) {
   // How soon Crew connects by itself (T3-DOC-6): members were told only that it would, and waited
   // minutes after the host had started the server again. The pages give the keepalive's own
   // figures: the gaps after a drop, the late retries, and the steady retry while the server is
-  // not running.
+  // not running; and the keeper's, for a server that closes the connection before the sign-in.
+  const spoken = (n) =>
+    n % 60 === 0 ? `${n / 60} minute${n === 60 ? '' : 's'}` : `${n} seconds`;
+  const tellsEach = (source, claims) => {
+    for (const [page, phrase] of claims) {
+      if (!(tree.read(page) || '').includes(phrase)) {
+        fail(
+          'reconnect-timing',
+          `${page} does not say Crew tries again "${phrase}", as ${source} does`
+        );
+      }
+    }
+  };
   const keepalive = need(KEEPALIVE_RS, 'reconnect-timing');
   if (keepalive !== null) {
     const defaults = /impl Default for KeepaliveTiming[\s\S]*?\n\}/.exec(keepalive)?.[0] ?? '';
@@ -2269,21 +2304,59 @@ export function checkCrewManual(tree = repoTree()) {
         `found no KeepaliveTiming defaults in ${KEEPALIVE_RS}; update this reader`
       );
     } else {
-      const spoken = (n) =>
-        n % 60 === 0 ? `${n / 60} minute${n === 60 ? '' : 's'}` : `${n} seconds`;
-      const claims = [
+      tellsEach(`${KEEPALIVE_RS}'s KeepaliveTiming`, [
         [TROUBLESHOOTING, `after ${spoken(gaps[0])}`],
         [TROUBLESHOOTING, `every ${spoken(late)}`],
         [TROUBLESHOOTING, `every ${spoken(down)}`],
         [COMMAND_LINE, `every ${spoken(down)}`],
-      ];
-      for (const [page, phrase] of claims) {
-        if (!(tree.read(page) || '').includes(phrase)) {
-          fail(
-            'reconnect-timing',
-            `${page} does not say Crew tries again "${phrase}", as ${KEEPALIVE_RS}'s KeepaliveTiming does`
-          );
-        }
+      ]);
+    }
+  }
+  const keeper = need(KEEPER_RS, 'reconnect-timing');
+  if (keeper !== null) {
+    const pace = /impl Default for Pace[\s\S]*?\n\}/.exec(keeper)?.[0] ?? '';
+    const closed = ['closed_every', 'closed_late_every'].map((field) =>
+      Number(new RegExp(`\\b${field}:\\s*(\\d+) \\* MINUTE\\b`).exec(pace)?.[1] ?? 0)
+    );
+    const firstGaps =
+      /\bclosed_delays:\s*\[Duration::from_secs\((\d+)\), (\d+) \* MINUTE, (\d+) \* MINUTE\]/.exec(
+        pace
+      );
+    if (closed.includes(0) || !firstGaps) {
+      fail('reconnect-timing', `found no Pace defaults in ${KEEPER_RS}; update this reader`);
+    } else {
+      const [first, second, third] = firstGaps
+        .slice(1)
+        .map((figure, at) => spoken(Number(figure) * (at ? 60 : 1)));
+      tellsEach(`${KEEPER_RS}'s Pace`, [
+        [TROUBLESHOOTING, `After ${first}, then ${second} and ${third} later`],
+        ...closed.map((minutes) => [TROUBLESHOOTING, `every ${spoken(minutes * 60)}`]),
+      ]);
+    }
+  }
+  // Crew tries for as long as the person wants the workspace connected. Every page once said that
+  // it gave up after an hour. One hour is still true, for a workspace that has never connected
+  // here, and a sentence that names that one may say so.
+  const designPages = tree
+    .list(`${MANUAL_DIR}/design`)
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => {
+      const path = `${MANUAL_DIR}/design/${name}`;
+      return { path, blocks: markdownBlocks(tree.read(path) || '') };
+    });
+  const anHoursEnd = /\b(?:for (?:up to )?|longer than )(?:an|one|1|the same) hour\b/i;
+  const aboutTrying = /\b(?:reconnect\w*|tr(?:y|ies|ied|ying)|dial\w*|outage)\b/i;
+  for (const { path, blocks } of [...surfaces, ...designPages]) {
+    for (const sentence of blocks.flatMap((block) => block.split(/(?<=[.!?])\s+/))) {
+      if (
+        anHoursEnd.test(sentence) &&
+        aboutTrying.test(sentence) &&
+        !/\bnever connected\b/i.test(sentence)
+      ) {
+        fail(
+          'reconnect-timing',
+          `${path} says Crew stops trying after an hour, which it does not: ${sentence.slice(0, 140)}`
+        );
       }
     }
   }

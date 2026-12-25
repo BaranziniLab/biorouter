@@ -1,5 +1,6 @@
 use crate::state::AppState;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -7,9 +8,9 @@ use axum::{Json, Router};
 use biorouter::agents::{AgentEvent, ExtensionConfig, SessionConfig};
 use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::crew::{
-    cancel_host_start, host_start_status, manager, AdmissionLabels, AuthenticationPlan,
-    CrewRefusal, HostStartRefused, HostStartRequest, HostStartStatus, PreparedDevice,
-    SaveConnection, SshFailure, WorkspaceIdentityError,
+    cancel_host_start, host_start_status, manager, AdmissionLabels, AuthenticationPlan, CrewLink,
+    CrewLinkState, CrewRefusal, HostStartRefused, HostStartRequest, HostStartStatus,
+    PreparedDevice, SaveConnection, SshFailure, WorkspaceIdentityError,
 };
 use biorouter::model::ModelConfig;
 use biorouter::session::SessionType;
@@ -32,7 +33,7 @@ pub mod wire;
 pub use biorouter::crew::observation::RunView;
 use wire::{
     CrewCancelled, CrewConnectionList, CrewConnectionRemoved, CrewConnectionView, CrewDisconnected,
-    CrewJson, CrewRunCancellation, CrewRunList, CrewSessionGrant, CrewWorkspaceAnswer,
+    CrewJson, CrewRunCancellation, CrewRunList, CrewSessionGrant, CrewTryNow, CrewWorkspaceAnswer,
     CrewWorkspaceDeleted, DeleteWorkspaceRequest,
 };
 
@@ -386,8 +387,8 @@ fn require_person(headers: &HeaderMap) -> Result<(), CrewRouteError> {
 }
 
 /// A saved connection as the routes answer it ([`CrewConnectionView`]): the saved fields,
-/// plus `server_label`, what to call its server on screen (D-ALIAS;
-/// `biorouter::crew::server_label`), and `last_error_code`, which types `last_error` when the
+/// plus `link`, how it stands, `server_label`, what to call its server on screen (D-ALIAS;
+/// `biorouter::crew::known_label`), and `last_error_code`, which types `last_error` when the
 /// daemon has a code for it (Q3-12: `crew_membership_ended`), so a client never has to match
 /// the sentence.
 pub(crate) async fn connection_view(
@@ -396,8 +397,16 @@ pub(crate) async fn connection_view(
     let crew = manager()?;
     let last_error_code = crew.last_error_code(connection);
     let server_storage = crew.server_storage(connection);
-    let server_label = biorouter::crew::server_label(&connection.ssh_target, connection.port).await;
-    let mut view = saved_connection_view(connection, last_error_code, server_label, server_storage);
+    // Never a wait for `ssh`: a list answers while a dial and a name are still under way.
+    let server_label = biorouter::crew::known_label(&connection.ssh_target, connection.port);
+    let link = crew.link(connection);
+    let mut view = saved_connection_view(
+        connection,
+        last_error_code,
+        link,
+        server_label,
+        server_storage,
+    );
     view.server_access = crew.server_access(&connection.id);
     view.workspace_deleted = crew.workspace_deleted(&connection.id);
     // AO-10. Only a connection removed meanwhile is refused here; it reports nothing new.
@@ -412,12 +421,19 @@ pub(crate) async fn connection_view(
 fn saved_connection_view(
     connection: &biorouter::crew::Connection,
     last_error_code: Option<&str>,
+    link: CrewLink,
     server_label: String,
     server_storage: Option<biorouter::crew::ServerStorage>,
 ) -> CrewConnectionView {
+    let mut connection = connection.clone();
+    if link.state != CrewLinkState::Connected && connection.status == "connected" {
+        // Its bridge says nothing any more, and another is dialled beside it.
+        connection.status = "disconnected".into();
+    }
     CrewConnectionView {
-        connection: connection.clone(),
+        connection,
         last_error_code: last_error_code.map(str::to_owned),
+        link,
         server_label,
         server_storage,
         server_access: None,
@@ -433,7 +449,7 @@ fn saved_connection_view(
     operation_id = "crew_list_connections",
     path = "/crew/connections",
     responses(
-        (status = 200, description = "Every connection saved on this computer, each with `server_label`, the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say", body = CrewConnectionList),
+        (status = 200, description = "Every connection saved on this computer, each with `link`, how it stands: `state` is `connected`, `reconnecting` (it was cut, or Biorouter just started, and Crew connects it again by itself), `retrying` (that failed three times or more, and goes on), `needs_you` (only the person or a change on this computer helps), `off` (disconnected, or never connected) or `ended`; `reason` says why it is not up. `status` stays `connected` or `disconnected` for older clients. `server_label` is the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), as last known: the list never waits for a name, and `GET /crew/changes` says `server_name` when one changes; and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say", body = CrewConnectionList),
         (status = 400, description = "`crew_request_refused`: Crew's saved settings could not be read", body = CrewError),
         (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError)
     ),
@@ -447,6 +463,31 @@ pub async fn list_connections(headers: HeaderMap) -> CrewResult<CrewConnectionLi
         .into_iter()
         .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(Json(CrewConnectionList { connections }))
+}
+
+/// Try the workspaces that wait to connect again: this computer woke up or has a network again,
+/// or the person came to Biorouter or opened Crew.
+#[utoipa::path(
+    post,
+    operation_id = "crew_try_now",
+    path = "/crew/try-now",
+    request_body = CrewTryNow,
+    responses(
+        (status = 204, description = "Noted. What waits is tried again, as far as the limits that protect the person's accounts allow. Nothing here waits for that, and nothing the person disconnected is connected. `GET /crew/changes` says how it goes"),
+        (status = 400, description = "`crew_request_invalid`: a body that is not JSON", body = CrewError),
+        (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError),
+        (status = 415, description = "`crew_request_invalid`: the body is not sent as `application/json`", body = CrewError),
+        (status = 422, description = "`crew_request_invalid`: `why` is missing or not one of its words; `detail` says which", body = CrewError)
+    ),
+    tag = "Crew"
+)]
+pub async fn try_now(
+    headers: HeaderMap,
+    CrewJson(body): CrewJson<CrewTryNow>,
+) -> Result<StatusCode, CrewRouteError> {
+    require_person(&headers)?;
+    manager()?.try_now(body.why.into());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// One saved connection, as `GET /crew/connections` lists it.
@@ -611,22 +652,47 @@ pub async fn delete_workspace(
     }))
 }
 
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ConnectQuery {
+    /// Connect only to ask the workspace something. That is not a person's Connect: whether it is
+    /// to stay connected is as it was, and one that is not is disconnected again after a short
+    /// while.
+    #[serde(default)]
+    pub look: bool,
+}
+
 #[utoipa::path(
     post,
     operation_id = "crew_connect",
     path = "/crew/connections/{id}/connect",
-    params(("id" = String, Path, description = "The saved connection")),
+    params(("id" = String, Path, description = "The saved connection"), ConnectQuery),
     responses(
         (status = 200, description = "The connection, connected and verified against its pinned workspace key", body = CrewConnectionView),
-        (status = 400, description = "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, or `crew_request_refused`", body = CrewError),
+        (status = 400, description = "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, `crew_request_invalid` for an unknown query parameter, or `crew_request_refused`", body = CrewError),
         (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError),
         (status = 409, description = "`crew_workspace_deleted`: the workspace's host deleted it (its server said so, or the bridge found the tombstone its server left), so the connection is never dialled again and can only be removed from this computer; `workspace` names it", body = CrewError)
     ),
     tag = "Crew"
 )]
-pub async fn connect(headers: HeaderMap, Path(id): Path<String>) -> CrewResult<CrewConnectionView> {
+pub async fn connect(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    query: Result<Query<ConnectQuery>, QueryRejection>,
+) -> CrewResult<CrewConnectionView> {
     require_person(&headers)?;
-    let connected = manager()?.connect(&id).await.map_err(connect_refusal)?;
+    let Query(ConnectQuery { look }) = query.map_err(|rejection| {
+        let (status, text) = (rejection.status(), rejection.body_text());
+        CrewRouteError::new(status, wire::REQUEST_INVALID_CODE, text)
+    })?;
+    let manager = manager()?;
+    let connected = if look {
+        manager.look(&id).await
+    } else {
+        manager.connect(&id).await
+    };
+    let connected = connected.map_err(connect_refusal)?;
     Ok(Json(connection_view(&connected).await?))
 }
 
@@ -676,7 +742,8 @@ fn connect_refusal(error: anyhow::Error) -> CrewRouteError {
     responses(
         (status = 200, description = "Disconnected. Disconnecting a connection that is not connected changes nothing", body = CrewDisconnected),
         (status = 400, description = "`crew_request_refused`: no saved connection has that ID", body = CrewError),
-        (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError)
+        (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError),
+        (status = 500, description = "`crew_disconnect_not_saved`: it is disconnected, but that could not be written to this computer's disk, so it may connect again when Biorouter restarts", body = CrewError)
     ),
     tag = "Crew"
 )]
@@ -2728,6 +2795,7 @@ pub fn routes(state: Arc<AppState>) -> Router {
             get(host_start_state).delete(host_start_cancel),
         )
         .route("/crew/resolve", post(resolve))
+        .route("/crew/try-now", post(try_now))
         .route(
             "/crew/connections",
             get(list_connections).post(save_connection),
@@ -4214,10 +4282,18 @@ mod provenance_tests {
             "device_id": "d", "public_key": "p"
         }))
         .unwrap();
+        let link = || biorouter::crew::CrewLink {
+            state: biorouter::crew::CrewLinkState::Off,
+            reason: None,
+            since: 0,
+            next_try: None,
+            background_reads: false,
+        };
         let view = |code| {
             serde_json::to_value(saved_connection_view(
                 &connection,
                 code,
+                link(),
                 "example.test".into(),
                 None,
             ))
@@ -4240,6 +4316,7 @@ mod provenance_tests {
         let stopped = serde_json::to_value(saved_connection_view(
             &connection,
             None,
+            link(),
             "example.test".into(),
             Some(biorouter::crew::ServerStorage {
                 state: "storage_failed".into(),

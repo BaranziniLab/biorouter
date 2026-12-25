@@ -9,9 +9,8 @@
 //!
 //! Now the daemon asks again by itself, with no person involved:
 //!
-//! - **whenever the connection comes back** — a person's Connect, a keepalive re-dial, a request
-//!   that re-dials a bridge found gone: every one of them ends in `connect_locked`, which arms
-//!   the retries for that connection;
+//! - **whenever the connection comes back**, through a person's Connect or the keeper's own dial:
+//!   both arm the retries for that connection (`dial.rs`);
 //! - **and, while it stays up, with growing gaps** ([`KeepaliveTiming::revocation_retry_first`],
 //!   doubling up to [`KeepaliveTiming::revocation_retry_max`]) when an attempt fails for a reason
 //!   a retry can fix, until the workspace confirms every unconfirmed stop on the connection.
@@ -129,8 +128,9 @@ impl Registry {
 pub(super) enum RetryPass {
     /// Nothing is left to ask: every stop is confirmed, or the workspace refused the rest.
     Settled,
-    /// The connection is down; the next connect asks again.
-    Disconnected,
+    /// The connection is down, or its device key was not read for the person yet. The next
+    /// connect, or that first read, asks again.
+    NotNow,
     /// Some stops are still unconfirmed for a reason a later try may fix.
     Pending,
 }
@@ -367,6 +367,10 @@ impl CrewManager {
         if pending.is_empty() {
             return RetryPass::Settled;
         }
+        // The person's first use of the workspace here arms a pass of its own.
+        if !self.background_reads(id) {
+            return RetryPass::NotNow;
+        }
         let mut outcome = RetryPass::Settled;
         for (session, run_id) in pending {
             if !self.revocation_retry_armed(id, token) {
@@ -376,7 +380,7 @@ impl CrewManager {
             // keepalive's or a person's, and that connect arms a pass of its own. (A bridge
             // that is up but stale is checked before use, as for every request.)
             if !self.transports.lock().await.contains_key(id) {
-                return RetryPass::Disconnected;
+                return RetryPass::NotNow;
             }
             match self.confirm_revocation(id, &session, &run_id).await {
                 Ok(_) => {
@@ -435,7 +439,7 @@ async fn revocation_retries(manager: Weak<CrewManager>, id: String, token: u64) 
             .await
         {
             RetryPass::Pending => {}
-            RetryPass::Settled | RetryPass::Disconnected => break,
+            RetryPass::Settled | RetryPass::NotNow => break,
         }
         let timing = strong.keepalive_timing();
         gap = Some(

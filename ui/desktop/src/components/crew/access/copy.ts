@@ -272,13 +272,19 @@ export const accessCopy = {
   /** An active grant whose Crew connection is down (Q2-08). */
   chatOffline: (destination: string) =>
     `Crew is offline. This chat can’t read or post in ${destination} until you connect.`,
+  /** The same, when the server wants a password or a code, which only the person can give. */
+  chatOfflineSignIn: (destination: string) =>
+    `Crew needs you to sign in. This chat can’t read or post in ${destination} until you do.`,
   /**
-   * The same, when the connection went down for a network reason: the daemon dials it again by
-   * itself once the network is back (Q4-01), so the person need not act (live QA round 4, Q4-06).
+   * The same, when the server cannot be reached: the daemon goes on dialling it by itself (Q4-01),
+   * so the person need not act (live QA round 4, Q4-06). The computer's own network may be fine.
    */
-  chatOfflineNetwork: 'Crew is offline. It will reconnect by itself when the network is back.',
+  chatOfflineNetwork:
+    'Crew is offline. It will reconnect by itself when the server can be reached.',
+  /** The same, while Crew connects the workspace again by itself for any other reason. */
+  chatOfflineReconnecting: 'Crew is reconnecting by itself.',
   chatConnectInCrew: 'Connect in Crew',
-  /** Beside {@link accessCopy.chatOfflineNetwork}: the same one-hop connect, not a requirement. */
+  /** Beside the two sentences above: the same one-hop connect, not a requirement. */
   chatConnectNow: 'Connect now',
   chatNewChat: 'Start a new chat',
   chatGrantAgain: 'Grant access again',

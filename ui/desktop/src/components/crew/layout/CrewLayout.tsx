@@ -8,6 +8,7 @@ import { OnboardingDialogs, useJoinProbe } from '../onboarding';
 import { DetailsPane } from '../pane';
 import { CrewSidebar } from '../sidebar';
 import { useCrew } from '../state/CrewControllerContext';
+import { useNoKeyboardAfterLeaving } from '../state/messageBoxFocus';
 import { ChannelStage } from './ChannelStage';
 import { MainScreen } from './MainScreen';
 import { useChannelAddedToast } from './useChannelAddedToast';
@@ -73,6 +74,7 @@ export function CrewLayout({ action }: { action?: ReactNode }) {
   useJoinProbe();
   useJoinedToast();
   useChannelAddedToast();
+  useNoKeyboardAfterLeaving();
   const highlight = useTaskHighlight();
   const { screen } = crew;
   const slot = useCrewColumn();

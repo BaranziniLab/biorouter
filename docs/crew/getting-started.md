@@ -35,7 +35,7 @@ Use a jump host, a server you pass through to reach the lab server, only if IT g
 
 Biorouter's background service (the daemon) keeps your workspaces connected. On a Mac or Linux computer it starts by itself when you first open Biorouter, and it keeps running after you quit, so Crew stays connected. The desktop app and `biorouter crew` connect to it without asking you anything.
 
-- After your computer restarts, the service starts again when you open Biorouter or run a `biorouter crew` command.
+- After your computer restarts, the service starts again when you open Biorouter or run a `biorouter crew` command. A few seconds later, it connects the workspaces you had connected ([When you reopen Biorouter](connections-and-troubleshooting.md#when-you-reopen-biorouter)).
 - After you update Biorouter, the new version replaces the older service the next time you open Biorouter. Replacing it may interrupt a running agent task or file transfer, so check [your tasks](agents-and-chat-access.md#follow-a-task) and [your transfers](messages-and-files.md#transfer-states) afterward.
 - On Windows, quitting Biorouter stops the service.
 
@@ -102,7 +102,7 @@ If support staff ask for an ID, **Copy for support** in the menu of that person,
 | Invitation | The host's message that lets you join. It is valid for 24 hours. |
 | Jump host | A server you pass through to reach the lab server. See [Jump hosts](#jump-hosts). |
 | Known hosts file | The list of servers SSH trusts on this computer, usually `~/.ssh/known_hosts`. Crew connects only to a server listed there. |
-| Online | A person whose computer is connected to the workspace now, or made a request in the last three minutes. A dot after the name marks them in member lists. |
+| Online | A person whose computer is connected to the workspace now, or made a request in the last three minutes. Crew keeps the computer connected by itself, so the person may be away. A dot after the name marks them in member lists. |
 | Open workspace, managed workspace | The workspace's governance, which the host chooses. In an open workspace every member manages teams and channels and lets people in. In a managed one, owners and creators manage them and only the host lets people in. A new workspace is open. See [Roles and permissions](teams-channels-and-people.md#roles-and-permissions). |
 | Restricted, Public-safe | Channel labels. Only private models read "Restricted". Public models may read "Public-safe" when the workspace allows. Neither limits who is in the channel. |
 | System keychain | Your computer's own password store, such as the macOS Keychain. Crew keeps your keys there unless you set up a vault. |

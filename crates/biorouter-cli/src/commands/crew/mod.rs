@@ -51,7 +51,8 @@ const RESTART_FOR_CONTEXT_DRAFT: &str =
 /// The same, for full agent access, which an older daemon cannot save (OW-6).
 const RESTART_FOR_FULL_ACCESS: &str =
     "Restart the shared Biorouter daemon to let agents work as you on the server.";
-/// How often `crew join` asks where joining stands, as the desktop's join screen does.
+/// How often `crew join` asks where joining stands, as the desktop's join screen does, and a
+/// watch whose connection dropped asks whether it is back.
 const JOIN_POLL: Duration = Duration::from_secs(5);
 /// How often a setup job is asked where it stands, as the desktop's Host dialog asks.
 const SETUP_POLL: Duration = Duration::from_millis(500);
@@ -1157,7 +1158,25 @@ impl Client {
         }
     }
 
-    /// The real daemon, for the streaming and terminal routes a test stand-in cannot serve.
+    /// [`CrewClient::observe`]; a test stand-in answers `path` with the list of its frames.
+    async fn observe<F, Fut>(
+        &self,
+        path: &str,
+        request: &ObserveRequest,
+        on_frame: F,
+    ) -> Result<Option<String>>
+    where
+        F: FnMut(ObserveEvent) -> Fut,
+        Fut: std::future::Future<Output = Result<std::ops::ControlFlow<Option<String>>>>,
+    {
+        match &self.daemon {
+            Daemon::Shared(client) => client.observe(path, request, on_frame).await,
+            #[cfg(test)]
+            Daemon::Fake(fake) => fake.observe(path, request, on_frame).await,
+        }
+    }
+
+    /// The real daemon, for the terminal routes a test stand-in cannot serve.
     fn shared(&self) -> Result<&CrewClient> {
         match &self.daemon {
             Daemon::Shared(client) => Ok(client),
@@ -1888,15 +1907,19 @@ struct Api {
     /// Each channel a selector named, by ID, as the resolver labelled it (`#methods`): what a
     /// refusal about that channel names.
     channel_labels: std::sync::Mutex<std::collections::HashMap<String, String>>,
-    /// Where a streamed command's text lines go ([`Self::print`]).
+    /// Where what a streamed command prints goes ([`Self::print`]).
     printed: Printed,
 }
 
-/// Where a streamed command's text lines go: standard output, or in tests a list the test reads.
+/// Where what a streamed command prints goes: the terminal, or in tests lists the test reads,
+/// of standard output and of standard error.
 enum Printed {
     Terminal,
     #[cfg(test)]
-    Kept(std::sync::Mutex<Vec<String>>),
+    Kept {
+        out: std::sync::Mutex<Vec<String>>,
+        err: std::sync::Mutex<Vec<String>>,
+    },
 }
 
 impl Api {
@@ -1905,8 +1928,31 @@ impl Api {
         match &self.printed {
             Printed::Terminal => print_lines(lines),
             #[cfg(test)]
-            Printed::Kept(kept) => {
-                kept.lock().expect("printed lines").extend_from_slice(lines);
+            Printed::Kept { out, .. } => {
+                out.lock().expect("printed lines").extend_from_slice(lines);
+                Ok(())
+            }
+        }
+    }
+
+    /// Say `line` on standard error, beside what a streamed command prints.
+    fn note(&self, line: &str) {
+        match &self.printed {
+            Printed::Terminal => eprintln!("{line}"),
+            #[cfg(test)]
+            Printed::Kept { err, .. } => err.lock().expect("printed lines").push(line.to_owned()),
+        }
+    }
+
+    /// Print one value of a streamed command as it comes, in the format asked for.
+    fn print_value(&self, value: &Value, options: &HumanOptions) -> Result<()> {
+        let format = output::stream_format(self.format);
+        match &self.printed {
+            Printed::Terminal => emit_with(value, format, options),
+            #[cfg(test)]
+            Printed::Kept { out, .. } => {
+                let printed = output::formatted(value, format, options)?;
+                out.lock().expect("printed lines").push(printed);
                 Ok(())
             }
         }
@@ -2380,6 +2426,7 @@ impl Api {
     /// does not (CLIDOCS-F6): a disconnected connection is named, with the command that
     /// connects it, in place of the daemon's "authenticate and connect in Crew", which is
     /// written for the desktop. The refusal stays its source, so JSON keeps the daemon's code.
+    /// A connection that came back meanwhile, or is on its way, needs no connect.
     async fn worded_failure(&self, error: anyhow::Error) -> anyhow::Error {
         if !disconnected(&error) || error.chain().any(|cause| cause.is::<Worded>()) {
             return error;
@@ -2387,7 +2434,16 @@ impl Api {
         let Ok(connection) = self.connection().await else {
             return error;
         };
-        let name = connection_name(&connection);
+        Worded {
+            sentence: self.down_sentence(&connection),
+            source: error,
+        }
+        .into()
+    }
+
+    /// What a command that needs `connection` up says when it was not, and what to do.
+    fn down_sentence(&self, connection: &Value) -> String {
+        let name = connection_name(connection);
         let command = |verb: &str| {
             if self.selected.is_some() {
                 format!(
@@ -2400,11 +2456,23 @@ impl Api {
         };
         // L6: once the host deleted the workspace its server stops, so the connection is
         // down for good; connecting again cannot help, and removing it here is what is left.
-        let sentence = if connection["workspace_deleted"].as_bool() == Some(true) {
+        let link = &connection["link"]["state"];
+        if is_deleted(connection) {
             format!(
                 "The host deleted {} on the server. Remove it from this computer with {}.",
                 name_text(&name),
                 command("connections remove")
+            )
+        } else if is_over(connection) {
+            format!(
+                "{} If your host let you in again, run {}.",
+                output::membership_ended(&name_text(&name)),
+                command("connect")
+            )
+        } else if link == "connected" || output::comes_back(connection) {
+            format!(
+                "Reconnecting to {}. Nothing was sent; try again in a moment.",
+                name_text(&name)
             )
         } else {
             format!(
@@ -2412,12 +2480,7 @@ impl Api {
                 name_text(&name),
                 command("connect")
             )
-        };
-        Worded {
-            sentence,
-            source: error,
         }
-        .into()
     }
 
     /// `"Bob Lee" (@bob)`, always both, for a decision about a person; from the snapshot, else
@@ -3095,29 +3158,37 @@ fn update_crew_first(error: anyhow::Error, connection: &Value) -> anyhow::Error 
 /// first: a member who was offline when the host deleted the workspace learns it here, from
 /// the connect's `crew_workspace_deleted`, instead of being warned about host controls the
 /// workspace no longer has. A connect that fails otherwise leaves the snapshot unknown.
+///
+/// That connect is only a look: whether the person wants the connection stays as it was, and the
+/// daemon ends one they do not want by itself, so nothing is left to undo, also after a Ctrl-C.
+/// What is over is not looked at: nobody there answers this account any more.
 async fn removal_view(api: &Api) -> Result<(Value, bool, Option<Value>)> {
-    let deleted = |connection: &Value| connection["workspace_deleted"].as_bool() == Some(true);
-    let connection = api.connection().await?;
-    if deleted(&connection) {
-        return Ok((connection, true, None));
+    let mut connection = api.connection().await?;
+    if is_over(&connection) {
+        let deleted = is_deleted(&connection);
+        return Ok((connection, deleted, None));
     }
-    match api.snapshot().await {
-        Ok(snapshot) => Ok((connection, false, Some(snapshot))),
-        Err(error) if disconnected(&error) => {
-            let connected = api.connect().await.is_ok();
-            let connection = api.connection().await?;
-            if deleted(&connection) {
-                return Ok((connection, true, None));
-            }
-            let snapshot = if connected {
-                api.snapshot().await.ok()
-            } else {
-                None
-            };
-            Ok((connection, false, snapshot))
+    let mut snapshot = api.snapshot().await;
+    if snapshot.as_ref().is_err_and(disconnected) {
+        let looked = api.connection_action("connect?look=true", json!({})).await;
+        connection = api.connection().await?;
+        if looked.is_ok() && !is_over(&connection) {
+            snapshot = api.snapshot().await;
         }
-        Err(_) => Ok((connection, false, None)),
     }
+    let deleted = is_deleted(&connection);
+    Ok((connection, deleted, snapshot.ok()))
+}
+
+/// Whether the host deleted the workspace of `connection`.
+fn is_deleted(connection: &Value) -> bool {
+    connection["workspace_deleted"].as_bool() == Some(true)
+        || connection["link"]["reason"] == "deleted"
+}
+
+/// Whether the workspace of `connection` is gone, or no longer has this account.
+fn is_over(connection: &Value) -> bool {
+    is_deleted(connection) || connection["link"]["state"] == "ended"
 }
 
 /// `connections remove` (CLI-1): delete the saved connection and this computer's device key.
@@ -3134,7 +3205,7 @@ async fn remove_connection(
     let shown = name_text(&name);
     let own_device = own_device_id(&connection);
     let standing = match &snapshot {
-        _ if deleted => HostStanding::NotHost,
+        _ if is_over(&connection) => HostStanding::NotHost,
         Some(snapshot) => host_standing(snapshot, own_device),
         None => HostStanding::Unknown,
     };
@@ -8230,24 +8301,112 @@ async fn send_message(api: &Api, args: SendArgs) -> Result<Reply> {
 
 async fn watch(api: &Api, args: WatchArgs) -> Result<Reply> {
     let channel = api.your_channel(&args.channel).await?;
-    let (mut cursor, initial) = watch_start(api, &channel.id, &args).await?;
+    let start = watch_start(api, &channel.id, &args).await?;
     let path = api.path("/observe").await?;
-    let client = api.client.shared()?;
-    let state = std::sync::Mutex::new(WatchState::default());
     let watched = api.label(&channel, "the channel", "channel ID");
+    tokio::select! {
+        ended = follow(api, &path, &channel.id, start, &watched) => match ended? {},
+        signal = tokio::signal::ctrl_c() => { signal?; Ok(Reply::Streamed) }
+    }
+}
+
+/// Print what comes to a channel until an error ends the watch. Each observation goes on where
+/// the one before it stopped.
+async fn follow(
+    api: &Api,
+    path: &str,
+    channel_id: &str,
+    (mut cursor, mut initial): (Option<String>, Initial),
+    watched: &str,
+) -> Result<std::convert::Infallible> {
+    let state = std::sync::Mutex::new(WatchState::default());
+    let mut tries = 0;
     loop {
         let request = ObserveRequest {
-            channel_id: Some(channel.id.clone()),
+            channel_id: Some(channel_id.to_owned()),
             after: cursor.clone(),
             initial: match &initial {
                 Initial::Latest => Initial::Latest,
                 Initial::All => Initial::All,
             },
         };
-        cursor = tokio::select! {
-            result = client.observe(&path, &request, |event| watch_event(api, &state, &watched, event)) => result?,
-            signal = tokio::signal::ctrl_c() => { signal?; return Ok(Reply::Streamed); }
-        };
+        let began = std::time::Instant::now();
+        let ended = api
+            .client
+            .observe(path, &request, |event| {
+                watch_event(api, &state, watched, event)
+            })
+            .await;
+        let printed = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .printed
+            .take();
+        if let Some(last) = printed {
+            // A channel that was empty has no cursor, and all that is in it by now is new.
+            cursor = last;
+            initial = Initial::All;
+        }
+        if ended.is_ok() || began.elapsed() > WATCH_STANDS {
+            tries = 0;
+        }
+        match ended {
+            Ok(next) => cursor = next,
+            Err(error) => wait_to_watch(api, watched, error, &mut tries).await?,
+        }
+    }
+}
+
+/// After `error` ended an observation: wait until another can go on, or end the watch. A
+/// connection that dropped ends the observation, not the watch, for as long as Crew connects it
+/// again by itself. Says so on standard error, so what a script reads stays the messages.
+async fn wait_to_watch(
+    api: &Api,
+    watched: &str,
+    error: anyhow::Error,
+    tries: &mut usize,
+) -> Result<()> {
+    let stopped = error.downcast_ref::<WatchStopped>();
+    // Any other code is a refusal for good.
+    let Some(stopped) = stopped.filter(|stopped| stopped.code == OBSERVATION_REFUSED) else {
+        return Err(error);
+    };
+    let mut lost = false;
+    loop {
+        let connection = api.connection().await?;
+        match connection["link"]["state"].as_str() {
+            Some("connected") if lost => {
+                *tries = 0;
+                api.note("Connected again.");
+                return Ok(());
+            }
+            // It came back before this looked, or it is silent and not yet counted as down.
+            Some("connected") if *tries < WATCH_TRIES => {
+                *tries += 1;
+                tokio::time::sleep(api.poll).await;
+                return Ok(());
+            }
+            // An older daemon does not say how it stands.
+            Some("connected") | None => return Err(error),
+            Some("reconnecting" | "retrying") => {
+                if !lost {
+                    api.note("Connection lost. Waiting for Crew to reconnect.");
+                }
+                lost = true;
+            }
+            Some(_) => {
+                return Err(WatchStopped {
+                    message: format!(
+                        "Stopped watching {watched}: {}",
+                        api.down_sentence(&connection)
+                    ),
+                    code: stopped.code.clone(),
+                    clear: stopped.clear,
+                }
+                .into())
+            }
+        }
+        tokio::time::sleep(api.poll).await;
     }
 }
 
@@ -8280,12 +8439,25 @@ async fn watch_start(
     Ok((newest["cursor"].as_str().map(str::to_owned), Initial::All))
 }
 
+/// The daemon's code for an observation that ended without a reason of its own, as it does when
+/// the connection drops.
+const OBSERVATION_REFUSED: &str = "observation_refused";
+/// How many times in a row a watch that was refused on a connection that reads connected asks
+/// again. With [`JOIN_POLL`] between them that is longer than a silent connection takes to read
+/// as down.
+const WATCH_TRIES: usize = 3;
+/// An observation that went on for this long was not refused at its start, so the tries before
+/// it no longer count.
+const WATCH_STANDS: Duration = Duration::from_secs(60);
+
 /// What `crew watch` carries from frame to frame: the names the last state frame gave, and the
-/// attachments already looked up.
+/// attachments already looked up. `printed` is where the next observation goes on: the cursor
+/// after what this one printed, `Some(None)` for a channel without messages.
 #[derive(Default)]
 struct WatchState {
     names: Directory,
     attachments: AttachmentNames,
+    printed: Option<Option<String>>,
 }
 
 async fn watch_event(
@@ -8306,7 +8478,11 @@ async fn watch_event(
                 locked().names = Directory::from_snapshot(&snapshot);
             }
         }
-        ObserveEvent::Messages { mut messages, .. } => {
+        ObserveEvent::Messages {
+            mut messages,
+            cursor,
+            ..
+        } => {
             // The lookups wait on the daemon, so the state is not held across them.
             let mut attachments = std::mem::take(&mut locked().attachments);
             attachments.name_in(api, &mut messages).await;
@@ -8317,8 +8493,9 @@ async fn watch_event(
             };
             let options = api.human(names);
             for message in messages {
-                emit_with(&message, output::stream_format(api.format), &options)?;
+                api.print_value(&message, &options)?;
             }
+            locked().printed = Some(cursor);
         }
         ObserveEvent::Reconnect { cursor } => return Ok(std::ops::ControlFlow::Break(cursor)),
         // Printed once, by the failure path: a sentence in text, and in JSON one line that is
@@ -9433,6 +9610,27 @@ mod tests {
             answer
         }
 
+        /// The frames `path` is answered with, handed over one by one as the daemon's stream is.
+        pub(super) async fn observe<F, Fut>(
+            &self,
+            path: &str,
+            request: &ObserveRequest,
+            mut on_frame: F,
+        ) -> Result<Option<String>>
+        where
+            F: FnMut(ObserveEvent) -> Fut,
+            Fut: std::future::Future<Output = Result<std::ops::ControlFlow<Option<String>>>>,
+        {
+            let frames = self.answer("POST", path, Some(serde_json::to_value(request)?))?;
+            for frame in frames.as_array().expect("frames") {
+                let frame = serde_json::from_value(frame.clone())?;
+                if let std::ops::ControlFlow::Break(cursor) = on_frame(frame).await? {
+                    return Ok(cursor);
+                }
+            }
+            bail!("The stand-in's frames ended")
+        }
+
         fn sent(&self) -> Vec<Sent> {
             self.requests.lock().expect("requests").clone()
         }
@@ -9652,7 +9850,10 @@ mod tests {
             setup_poll: Duration::ZERO,
             connection_id: tokio::sync::OnceCell::new(),
             channel_labels: std::sync::Mutex::default(),
-            printed: Printed::Kept(Mutex::default()),
+            printed: Printed::Kept {
+                out: Mutex::default(),
+                err: Mutex::default(),
+            },
         };
         (api, fake)
     }
@@ -9660,7 +9861,15 @@ mod tests {
     /// The text lines a command streamed so far ([`Api::print`]).
     fn printed(api: &Api) -> Vec<String> {
         match &api.printed {
-            Printed::Kept(kept) => kept.lock().expect("printed lines").clone(),
+            Printed::Kept { out, .. } => out.lock().expect("printed lines").clone(),
+            Printed::Terminal => Vec::new(),
+        }
+    }
+
+    /// What a command said on standard error so far ([`Api::note`]).
+    fn noted(api: &Api) -> Vec<String> {
+        match &api.printed {
+            Printed::Kept { err, .. } => err.lock().expect("printed lines").clone(),
             Printed::Terminal => Vec::new(),
         }
     }
@@ -12651,6 +12860,50 @@ mod tests {
         );
     }
 
+    /// A person is asked to connect only where nothing else does. A refusal that crossed with
+    /// Crew's own try says to run the command again, and an ended one says what ended.
+    #[tokio::test]
+    async fn a_refusal_while_crew_reconnects_asks_for_no_connect() {
+        const CONNECT: &str =
+            "UCSF HPC is disconnected. Run biorouter crew connect, then try again.";
+        const AGAIN: &str = "Reconnecting to UCSF HPC. Nothing was sent; try again in a moment.";
+        for (state, reason, says) in [
+            ("reconnecting", None, AGAIN),
+            ("retrying", Some("network"), AGAIN),
+            ("connected", None, AGAIN),
+            ("needs_you", Some("sign_in_needed"), CONNECT),
+            ("needs_you", Some("stalled"), CONNECT),
+            ("off", Some("person"), CONNECT),
+            (
+                "ended",
+                Some("membership_ended"),
+                "This computer is no longer a member of UCSF HPC. If your host let you in again, run biorouter crew connect.",
+            ),
+            (
+                "ended",
+                Some("deleted"),
+                "The host deleted UCSF HPC on the server. Remove it from this computer with biorouter crew connections remove.",
+            ),
+        ] {
+            let handler = move |method: &str, path: &str, body: Option<&Value>| -> Result<Value> {
+                if path.ends_with("/request") {
+                    return Err(refuse(409, Some(NOT_CONNECTED), LEGACY_DISCONNECTED));
+                }
+                let mut answer = standard(method, path, body)?;
+                if path == "/crew/connections" {
+                    answer["connections"][0]["link"] = json!({"state": state, "reason": reason});
+                }
+                Ok(answer)
+            };
+            let (api, _) = api_with(OutputFormat::Text, handler);
+            let error = run(&api, history("methods")).await.expect_err("refused");
+            let error = api.worded_failure(error).await;
+            let shown = failure(&error, OutputFormat::Text, "req-1", false).to_string();
+            assert_eq!(shown, says, "{state} {reason:?}");
+            assert_eq!(error_code(&error).as_deref(), Some(NOT_CONNECTED));
+        }
+    }
+
     /// CLI-6: a watch starts at the newest page by default, after the newest message with
     /// `--new-only`, at the oldest with `--from-start`, and at a cursor with `--after`.
     #[tokio::test]
@@ -12702,6 +12955,254 @@ mod tests {
             fake.broker_call("messages.history").expect("newest"),
             json!({"channel_id": METHODS, "latest": true, "limit": 1})
         );
+    }
+
+    /// A watch of `#methods` on a daemon that answers the nth observation with `streams[n]`, and
+    /// each look at the connection after a stream's end with the next of `links`: a `(state,
+    /// reason)`, or `None` as an older daemon sends no `link`. The last of either stays.
+    /// Answers how the watch ended, what each observation asked for (`after`, `initial`), what
+    /// was printed and what was said on standard error.
+    async fn watched(
+        format: OutputFormat,
+        streams: Vec<Value>,
+        links: Vec<Option<(&'static str, Option<&'static str>)>>,
+    ) -> (anyhow::Error, Vec<Value>, Vec<String>, Vec<String>) {
+        let observed = std::sync::atomic::AtomicUsize::new(0);
+        let looked = std::sync::atomic::AtomicUsize::new(0);
+        let (api, fake) = api_with(format, move |method, path, body| {
+            if path.ends_with("/observe") {
+                let nth = observed.fetch_add(1, Ordering::SeqCst);
+                return Ok(streams[nth.min(streams.len() - 1)].clone());
+            }
+            let mut answer = standard(method, path, body)?;
+            if path == "/crew/connections" && observed.load(Ordering::SeqCst) > 0 {
+                let nth = looked.fetch_add(1, Ordering::SeqCst);
+                if let Some((state, reason)) = links[nth.min(links.len() - 1)] {
+                    answer["connections"][0]["link"] = json!({"state": state, "reason": reason});
+                }
+            }
+            Ok(answer)
+        });
+        let args = WatchArgs {
+            channel: "methods".into(),
+            after: None,
+            from_start: false,
+            new_only: false,
+        };
+        let error = match watch(&api, args).await {
+            Ok(_) => panic!("only an error ends a watch here"),
+            Err(error) => error,
+        };
+        let asked = fake
+            .sent()
+            .into_iter()
+            .filter(|sent| sent.path.ends_with("/observe"))
+            .map(|sent| {
+                let body = sent.body.expect("observe body");
+                json!([body["after"], body["initial"]])
+            })
+            .collect();
+        (error, asked, printed(&api), noted(&api))
+    }
+
+    /// A frame of `texts`, each a message whose cursor is its text.
+    fn messages_frame(texts: &[&str]) -> Value {
+        let messages: Vec<Value> = texts
+            .iter()
+            .map(|text| {
+                json!({"id": format!("id-{text}"), "sequence": text, "channel_id": METHODS,
+                    "actor_id": BOB, "body": text, "created_at": 1_790_214_015})
+            })
+            .collect();
+        json!({"type": "messages", "channel_id": METHODS, "messages": messages,
+            "cursor": texts.last(), "reset": false})
+    }
+
+    /// How the daemon ends an observation whose connection dropped.
+    fn dropped_frame() -> Value {
+        json!({"type": "error", "code": "observation_refused", "error": "Live updates stopped",
+            "clear": true})
+    }
+
+    fn lost_channel_frame() -> Value {
+        json!({"type": "error", "code": "channel_access_changed",
+            "error": "You no longer have access to this channel", "clear": true})
+    }
+
+    fn state_frame() -> Value {
+        json!({"type": "state", "connection_id": CONNECTION, "connection_mode": "private",
+            "connection_policy_epoch": 1, "connection_institution_id": "ucsf",
+            "snapshot": snapshot(), "runs": []})
+    }
+
+    const LOST: &str = "Connection lost. Waiting for Crew to reconnect.";
+    const AGAIN: &str = "Connected again.";
+
+    /// A drop ends the daemon's observation, not the watch: it waits while Crew connects again,
+    /// and goes on after the last message it printed. Only standard error says so.
+    #[tokio::test]
+    async fn watch_continues_from_its_cursor_after_a_drop() {
+        for format in [OutputFormat::Text, OutputFormat::StreamJson] {
+            let (error, asked, out, err) = watched(
+                format,
+                vec![
+                    json!([
+                        state_frame(),
+                        messages_frame(&["m-1", "m-2"]),
+                        dropped_frame()
+                    ]),
+                    json!([state_frame(), messages_frame(&["m-3"]), dropped_frame()]),
+                    json!([
+                        state_frame(),
+                        messages_frame(&["m-4"]),
+                        lost_channel_frame()
+                    ]),
+                ],
+                vec![
+                    Some(("reconnecting", None)),
+                    Some(("reconnecting", Some("network"))),
+                    Some(("retrying", Some("network"))),
+                    Some(("connected", None)),
+                    Some(("reconnecting", None)),
+                    Some(("connected", None)),
+                ],
+            )
+            .await;
+            assert_eq!(
+                error.to_string(),
+                "Stopped watching #methods: You no longer have access to this channel."
+            );
+            assert_eq!(
+                asked,
+                [
+                    json!([null, "latest"]),
+                    json!(["m-2", "all"]),
+                    json!(["m-3", "all"])
+                ]
+            );
+            assert_eq!(err, [LOST, AGAIN, LOST, AGAIN]);
+            // Every message once, as a watch without a drop prints them.
+            let (_, _, whole, quiet) = watched(
+                format,
+                vec![json!([
+                    state_frame(),
+                    messages_frame(&["m-1", "m-2", "m-3", "m-4"]),
+                    lost_channel_frame()
+                ])],
+                vec![None],
+            )
+            .await;
+            assert_eq!(out, whole);
+            assert_eq!(out.len(), 4, "{out:?}");
+            assert!(quiet.is_empty(), "{quiet:?}");
+        }
+    }
+
+    /// What was posted while the connection was down is printed also where the watch had no
+    /// message to go on from: a channel that was empty is read from its first message.
+    #[tokio::test]
+    async fn a_watch_misses_nothing_posted_during_a_drop() {
+        for (before, then) in [
+            (
+                json!([state_frame(), messages_frame(&[]), dropped_frame()]),
+                "all",
+            ),
+            // Nothing was seen, so it starts as it did.
+            (json!([state_frame(), dropped_frame()]), "latest"),
+        ] {
+            let (_, asked, out, err) = watched(
+                OutputFormat::Text,
+                vec![
+                    before,
+                    json!([messages_frame(&["m-1"]), lost_channel_frame()]),
+                ],
+                vec![Some(("reconnecting", None)), Some(("connected", None))],
+            )
+            .await;
+            assert_eq!(asked, [json!([null, "latest"]), json!([null, then])]);
+            assert_eq!(out.len(), 1, "{out:?}");
+            assert_eq!(err, [LOST, AGAIN]);
+        }
+    }
+
+    /// A watch ends where nothing brings the connection back, and says what to do; and at once
+    /// when it was refused for good.
+    #[tokio::test]
+    async fn a_watch_ends_where_crew_does_not_reconnect() {
+        const DOWN: &str = "Stopped watching #methods: UCSF HPC is disconnected. Run biorouter crew connect, then try again.";
+        for (link, says) in [
+            (Some(("needs_you", Some("sign_in_needed"))), DOWN),
+            (Some(("off", Some("person"))), DOWN),
+            (
+                Some(("ended", Some("deleted"))),
+                "Stopped watching #methods: The host deleted UCSF HPC on the server. Remove it from this computer with biorouter crew connections remove.",
+            ),
+            // An older daemon does not say whether it connects again.
+            (None, "Stopped watching #methods: Live updates stopped."),
+        ] {
+            let stream = || vec![json!([messages_frame(&["m-1"]), dropped_frame()])];
+            let (error, asked, _, err) = watched(OutputFormat::Text, stream(), vec![link]).await;
+            assert_eq!(error.to_string(), says);
+            assert_eq!(asked.len(), 1);
+            assert!(err.is_empty(), "{link:?}: {err:?}");
+            let body = failure_body(&error, says, "req-1");
+            assert_eq!(body["code"], "observation_refused");
+            assert_eq!(body["clear"], true);
+
+            // Also after a while of waiting.
+            let links = vec![Some(("reconnecting", None)), link];
+            let (error, asked, _, err) = watched(OutputFormat::Text, stream(), links).await;
+            assert_eq!(error.to_string(), says);
+            assert_eq!(asked.len(), 1);
+            assert_eq!(err, [LOST]);
+        }
+        let (error, asked, _, err) = watched(
+            OutputFormat::Text,
+            vec![json!([messages_frame(&["m-1"]), lost_channel_frame()])],
+            vec![Some(("reconnecting", None))],
+        )
+        .await;
+        assert_eq!(
+            error.to_string(),
+            "Stopped watching #methods: You no longer have access to this channel."
+        );
+        assert_eq!(asked.len(), 1);
+        assert!(err.is_empty(), "{err:?}");
+    }
+
+    /// A connection that went silent reads connected for some seconds more, and one that came
+    /// back at once reads connected again, so a refusal on it is tried again. Not for ever: a
+    /// refusal of another kind would go on without a word.
+    #[tokio::test]
+    async fn a_watch_refused_on_a_live_connection_tries_a_few_times() {
+        let connected = || vec![Some(("connected", None))];
+        let (error, asked, out, err) = watched(
+            OutputFormat::Text,
+            vec![
+                json!([messages_frame(&["m-1"]), dropped_frame()]),
+                json!([dropped_frame()]),
+                json!([messages_frame(&["m-2"]), lost_channel_frame()]),
+            ],
+            connected(),
+        )
+        .await;
+        assert!(error.to_string().contains("You no longer have access"));
+        assert_eq!(asked.last(), Some(&json!(["m-1", "all"])));
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(err.is_empty(), "{err:?}");
+
+        let (error, asked, _, err) = watched(
+            OutputFormat::Text,
+            vec![json!([state_frame(), dropped_frame()])],
+            connected(),
+        )
+        .await;
+        assert_eq!(
+            error.to_string(),
+            "Stopped watching #methods: Live updates stopped."
+        );
+        assert_eq!(asked.len(), 1 + WATCH_TRIES);
+        assert!(err.is_empty(), "{err:?}");
     }
 
     /// CLI-5: a watch the daemon ended prints one error value, the frame and the failure in
@@ -16623,7 +17124,7 @@ mod tests {
                 (_, path) if path.ends_with("/request") => {
                     Err(refuse(409, Some(NOT_CONNECTED), LEGACY_DISCONNECTED))
                 }
-                ("POST", path) if path.ends_with("/connect") => {
+                ("POST", path) if path.ends_with("/connect?look=true") => {
                     seen.store(true, Ordering::SeqCst);
                     Err(refuse(
                         409,
@@ -16655,6 +17156,66 @@ mod tests {
             .expect("removed"),
         );
         assert_eq!(lines, ["Removed crew-lab from this computer."]);
+    }
+
+    /// A removal connects once, to see who hosts the workspace. That look is not a Connect of
+    /// the person, so whatever they answer, and also when they end the command in the middle of
+    /// it, nothing is left to undo. What is over is not looked at: there is nobody to ask.
+    #[tokio::test]
+    async fn a_removal_that_does_not_go_on_leaves_a_disconnected_connection_so() {
+        const LOOK: &str = "/connect?look=true";
+        let cases = [
+            ("off", "person", true, vec![LOOK]),
+            ("off", "person", false, vec![LOOK]),
+            ("retrying", "network", false, vec![LOOK]),
+            ("ended", "membership_ended", true, vec![]),
+            ("ended", "deleted", true, vec![]),
+        ];
+        let mut asked = Vec::new();
+        for (state, reason, connects, _) in &cases {
+            let (state, reason, connects) = (*state, *reason, *connects);
+            let up = AtomicBool::new(false);
+            let handler = move |method: &str, path: &str, body: Option<&Value>| -> Result<Value> {
+                let connected = up.load(Ordering::SeqCst);
+                match (method, path) {
+                    ("GET", "/crew/connections") => Ok(json!({"connections": [{
+                        "id": CONNECTION, "name": "crew-lab", "ssh_target": "bob@leo",
+                        "workspace_id": "w", "link": {"state": state, "reason": reason},
+                        "status": if connected { "connected" } else { "disconnected" }
+                    }]})),
+                    ("POST", path) if path.ends_with("/connect") || path.ends_with(LOOK) => {
+                        up.store(connects, Ordering::SeqCst);
+                        ensure!(connects, "unreachable");
+                        Ok(json!({}))
+                    }
+                    (_, path) if path.ends_with("/request") && !connected => {
+                        Err(refuse(409, Some(NOT_CONNECTED), LEGACY_DISCONNECTED))
+                    }
+                    _ => standard(method, path, body),
+                }
+            };
+            let (mut api, fake) = api_with(OutputFormat::Text, handler);
+            api.selected = Some(CONNECTION.into());
+            let remove = ConnectionCommand::Remove {
+                confirm: Some("another name".into()),
+                give_up_host_controls: false,
+            };
+            run(&api, CrewCommand::Connections(remove))
+                .await
+                .expect_err("the name is wrong");
+            let sent = fake.sent();
+            let of_it = sent
+                .iter()
+                .filter_map(|sent| sent.path.split_once(CONNECTION))
+                .map(|(_, action)| action.to_owned())
+                .filter(|action| action.contains("connect"));
+            asked.push((state, reason, of_it.collect::<Vec<_>>()));
+        }
+        let wanted = cases.map(|(state, reason, _, sent)| {
+            let sent = sent.into_iter().map(str::to_owned);
+            (state, reason, sent.collect::<Vec<_>>())
+        });
+        assert_eq!(asked, wanted);
     }
 
     /// L8: `files list` reads a channel's history newest first, page by page, and lists each

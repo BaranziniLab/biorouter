@@ -44,6 +44,7 @@ import { useConfiguredModels } from '../pane/useConfiguredModels';
 import { crewActionCopy } from '../state/copy';
 import { POST_NOTE_CODES, postDestination } from '../state/crewSend';
 import { draftTooLongToKeep } from '../state/draftStash';
+import { useKeyboardAfterDrop } from '../state/messageBoxFocus';
 import type { AgentPaneSeed, CrewActionError, DraftFile, DraftReference } from '../state/types';
 import { useCrew, useCrewErrorSlot, useCrewSurfaceReset } from '../state/CrewControllerContext';
 import { postedLabel, useAttachmentIndexVersion } from '../files/attachmentIndex';
@@ -572,6 +573,7 @@ export function Composer({ note, inputRef, agentPaneId }: ComposerProps) {
   } else {
     body = (
       <ComposerCard
+        destination={destination}
         dictationKey={`crew:channel:${destination}`}
         name={name}
         body={draft.body}
@@ -986,6 +988,8 @@ function composerNote({
 }
 
 interface ComposerCardProps {
+  /** The channel this box writes to, as `postDestination` names it. */
+  destination: string;
   dictationKey: string;
   name: string;
   body: string;
@@ -1085,6 +1089,7 @@ export function useRestoredDraftCaret(
 }
 
 function ComposerCard({
+  destination,
   dictationKey,
   name,
   body,
@@ -1149,6 +1154,7 @@ function ComposerCard({
   }, [body]);
 
   const caret = useRestoredDraftCaret(textarea, body);
+  useKeyboardAfterDrop(textarea, destination);
   const dictationTarget = () => {
     const field = textarea.current;
     const at = Math.min(field?.selectionStart ?? body.length, body.length);

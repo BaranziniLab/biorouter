@@ -787,7 +787,10 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // never fired — after the CLI had printed "Scheduled job added".
     app_state.agent_manager.watch_schedule_file();
 
-    serve(app, listener, shared_runtime, orphaned).await
+    // `biorouter serve` has its own person and page, and with no user-action key nobody could
+    // disconnect here what this daemon connected.
+    let keeps_crew = settings.serve_ui.is_none() && user_action_digest.is_some();
+    serve(app, listener, shared_runtime, orphaned, keeps_crew).await
 }
 
 async fn serve(
@@ -795,6 +798,7 @@ async fn serve(
     listener: tokio::net::TcpListener,
     shared_runtime: Option<biorouter::daemon_runtime::RuntimeOwner>,
     orphaned: CancellationToken,
+    keeps_crew: bool,
 ) -> Result<()> {
     // `into_make_service_with_connect_info` is what puts the real peer address
     // in request extensions, so the auth throttle can key on it instead of the
@@ -825,6 +829,8 @@ async fn serve(
     } else {
         None
     };
+    // From here on a client can reach this daemon, and none waits for a workspace.
+    let crew = keeps_crew.then(|| biorouter::crew::keep_connected(stop.clone()));
     let tcp_server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -850,6 +856,11 @@ async fn serve(
         } else {
             task.abort();
         }
+    }
+
+    // It ended its dials when `stop` came, and still writes down that they are over.
+    if let Some(crew) = crew {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), crew).await;
     }
 
     // A decision request whose caller stopped waiting (a timed-out monitor, a

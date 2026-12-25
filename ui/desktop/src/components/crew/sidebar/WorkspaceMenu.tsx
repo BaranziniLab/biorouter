@@ -20,18 +20,20 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '../../ui/dropdown-menu';
-import { StatusDot, type StatusDotTone } from '../../ui/status-dot';
+import { StatusDot } from '../../ui/status-dot';
 import { connectErrorText } from '../channel/ConnectionBar';
-import type { CrewConnection } from '../crewApi';
 import { groupedFingerprint, useWorkspaceKeyFingerprint } from '../dialogs/fingerprint';
 import { isOpenWorkspace } from '../dialogs/governance';
 import { connectionNames, PersonName, personLabel } from '../identity';
-import { connectFailureHost, isWorkspaceDeleted, savedFailureKind } from '../state/connectFailure';
+import { connectFailureHost, savedFailureKind } from '../state/connectFailure';
 import { useJoinContext } from '../onboarding/joinContext';
 import { sshUsername } from '../onboarding/joinText';
 import { useCrew } from '../state/CrewControllerContext';
-import { crewStatusCopy } from '../state/copy';
-import { CONNECTION_STATUS, type ConnectionStatusKey } from '../state/crewStatus';
+import {
+  CONNECTION_STATUS,
+  savedConnectionStatus,
+  type ConnectionStatusKey,
+} from '../state/crewStatus';
 import { sidebarCopy } from './copy';
 import { useMenuCopyItem, type MenuCopyItem, type MenuCopyState } from './menuCopy';
 import { useSidebarAnnounce, writeClipboard } from './SidebarAnnouncer';
@@ -39,39 +41,6 @@ import { serverLabel, usePendingHost, useSidebarView } from './sidebarView';
 import './crew-sidebar.css';
 
 const copy = sidebarCopy.workspaceMenu;
-
-/** A saved connection's dot in the Switch section, from the only state the daemon keeps for it. */
-function savedStatusTone(connection: CrewConnection): StatusDotTone {
-  if (isWorkspaceDeleted(connection)) return CONNECTION_STATUS['workspace-deleted'].tone;
-  switch (connection.status) {
-    case 'connected':
-      return 'success';
-    case 'authentication_required':
-      return 'warning';
-    case 'error':
-      return 'danger';
-    default:
-      return 'idle';
-  }
-}
-
-/**
- * The word beside that dot, for a screen reader (colour is never the only signal). A workspace its
- * host deleted says so, as the status row does once it is selected (G8).
- */
-function savedStatusWord(connection: CrewConnection): string {
-  if (isWorkspaceDeleted(connection)) return crewStatusCopy.workspaceDeleted;
-  switch (connection.status) {
-    case 'connected':
-      return crewStatusCopy.connected;
-    case 'authentication_required':
-      return crewStatusCopy.signInNeeded;
-    case 'error':
-      return crewStatusCopy.cantConnect;
-    default:
-      return crewStatusCopy.offline;
-  }
-}
 
 /**
  * Statuses in which the connection itself is up and only verification is outstanding. Telling
@@ -432,9 +401,11 @@ export function WorkspaceMenu({
             }}
           >
             {connections.map((item) => {
-              const current = item.id === connectionId;
-              const tone = current && presentation ? presentation.tone : savedStatusTone(item);
-              const word = current && presentation ? presentation.word : savedStatusWord(item);
+              // The dot, and its word for a screen reader: colour is never the only signal.
+              const { tone, word } =
+                item.id === connectionId && presentation
+                  ? presentation
+                  : savedConnectionStatus(item);
               return (
                 <DropdownMenuRadioItem key={item.id} value={item.id} disabled={crew.busy}>
                   <StatusDot tone={tone} />

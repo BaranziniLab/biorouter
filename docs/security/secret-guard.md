@@ -660,7 +660,7 @@ shell, so the rule does not touch it.
   check (`FreeTextFields`, `extension_manager.rs:1639`);
 - Crew: a Crew tool call passes the dispatch scan like any other, and a full-access request is
   read again against the server account before it is sent (`refuse_remote_secrets`,
-  `crates/biorouter/src/crew/mod.rs:5925`), as a `remote.shell` command and as a
+  `crates/biorouter/src/crew/mod.rs:5971`), as a `remote.shell` command and as a
   `remote.execute` argument list.
 
 Like the rest of the guard, the rule prevents accidents by a cooperative model: it reads what a

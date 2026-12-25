@@ -1,105 +1,70 @@
-//! D-KEEPALIVE: an idle Crew connection stays up.
+//! D-KEEPALIVE: an idle Crew connection stays up, and one that is gone is noticed.
 //!
 //! The broker drops a bridge that sends nothing for 300 s (`serve_client`'s read timeout in
-//! `biorouter-crew/src/broker.rs`). Nothing observes while Crew is off screen, so before this a
-//! connection that sat idle for five minutes died, the daemon learnt it only when the next
-//! request failed, and the person had to press Retry and then Connect (Q2-01, five critics).
+//! `biorouter-crew/src/broker.rs`), and nothing observes while Crew is off screen (Q2-01). So
+//! while a bridge is this connection's live one, a task started by the connect sends `hello` over
+//! it whenever it has been idle for [`KeepaliveTiming::idle`], well inside those 300 s. The answer
+//! is verified exactly as a refresh verifies it (the pinned workspace key and node, over a fresh
+//! nonce), so it is also a check that the bridge still reaches the workspace it pinned. It needs
+//! no device key and writes nothing to the workspace.
 //!
-//! Two things keep it up, both over what the person already authenticated, and neither skips a
-//! gate:
+//! **An ended bridge is noticed within [`KeepaliveTiming::ended_check`] (Q4-08).** Between ticks
+//! the task looks, every few seconds, at whether its bridge's `ssh` has exited: local process
+//! state, nothing is sent.
 //!
-//! - **A heartbeat.** While a bridge is this connection's live one, a task started by the
-//!   connect sends `hello` over it whenever it has been idle for [`KeepaliveTiming::idle`], well
-//!   inside the broker's 300 s. The answer is verified exactly as a refresh verifies it (the
-//!   pinned workspace key and node, over a fresh nonce), so the heartbeat is also a check that
-//!   the bridge still reaches the workspace it pinned. It needs no device key and writes nothing
-//!   to the workspace.
-//! - **A transparent re-dial.** When a heartbeat finds the bridge gone (this computer slept,
-//!   the network dropped, the broker restarted), or a request finds it ended or idle past
-//!   [`KeepaliveTiming::probe_before_use`] before writing anything, the daemon connects again
-//!   the way Connect does: `BatchMode=yes` over the same SSH settings and control socket, and a
-//!   freshly verified `hello`. So it never prompts: when SSH needs a password or a code, the
-//!   re-dial fails with that classified reason, the connection reads disconnected with it, and
-//!   Sign in is the person's to open. A re-dial never follows a person's Disconnect (or an edit
-//!   or removal), never runs while a sign-in is pending, and a failure that is not about the
-//!   network or the workspace server's being down (sign-in, a refused key, a host key, a
-//!   missing bridge, a workspace that no longer verifies) is final. A network failure, or a
-//!   workspace server that is not running (it restarted, or its computer rebooted), is tried
-//!   again [`KeepaliveTiming::retry_delays`] times, with growing gaps, and then every
-//!   [`KeepaliveTiming::late_retry_every`] for up to [`KeepaliveTiming::late_retry_for`]
-//!   (Q3-11: a network that came back after the quick retries left the connection down until
-//!   someone pressed Connect). The connection shows the real reason all the while.
+//! **A bridge found gone is retired, and the keeper dials again** (`keeper.rs` says when,
+//! `dial.rs` how). Whoever finds it does the same: this task, a request that finds it before
+//! writing, or a request it broke under ([`CrewManager::retire_dropped`]). That request is never
+//! sent again: its outcome is unknown.
 //!
-//! **The retries are armed whoever finds the drop (Q4-01).** The schedule
-//! ([`CrewManager::schedule_redials`]) used to be armed only by the keepalive's own re-dial, so a
-//! drop that a request found first (Crew's own view, reading the connection while the network
-//! was down) retired the bridge, ended the keepalive with it, and left nothing to dial again
-//! when the network came back. Now the same schedule is armed, with the same rules, by each of
-//! the three ways a drop is found: a heartbeat or an ended bridge the keepalive notices, a
-//! request that finds its bridge gone before writing (or whose bridge breaks while carrying it:
-//! the request is never sent again, only the connection is dialled), and a person's Connect that
-//! fails for a network reason. It is armed under the connection's lifecycle guard, in the same
-//! hold as the failure it follows, so a Disconnect can only come after it and always disarms it.
-//! Each arming replaces the last one's token, so there is never more than one schedule, and it
-//! is never armed for a device whose membership ended ([`MEMBERSHIP_ENDED`]) until a dial
-//! succeeds again.
-//!
-//! **A drop is dialled at once, but the daemon's own dials are spaced (W2-DMN-6).** A heartbeat,
-//! an ended bridge or a request that finds a drop dials again straight away rather than after
-//! the schedule's first gap. A bridge the daemon dialled itself within that first gap
-//! ([`KeepaliveTiming::retry_delays`]`[0]`) that breaks again is not dialled at once, whoever
-//! finds it: it is retired and waits the gaps, as every drop did before, and a request meanwhile
-//! is told the connection is coming back. Otherwise a bridge that breaks right after it
-//! connects (a relay that resets each new session, a remote bridge killed by a signal) would be
-//! dialled, answer `hello`, break on the membership check and be dialled again, as fast as SSH
-//! can connect, for as long as it kept doing so. With the limit, the daemon's own dials of a
-//! connection are at least that first gap apart. A person's Connect is never held back.
-//!
-//! **An ended bridge is noticed within [`KeepaliveTiming::ended_check`] (Q4-08).** Between
-//! ticks the keepalive looks, every few seconds, at whether its bridge's `ssh` has exited. That
-//! is local process state, nothing is sent, and the heartbeat and idle rules are unchanged; it
-//! only means a dead bridge reads offline (and is dialled again) in seconds rather than at the
-//! next 30 s tick.
+//! **A request never dials and never checks a bridge itself** ([`CrewManager::live_bridge`]).
+//! One that finds the bridge gone, or unused for longer than
+//! [`KeepaliveTiming::probe_before_use`] (this computer slept), waits up to
+//! [`KeepaliveTiming::request_wait`] for the keeper's dial, or for a check that goes on without
+//! it, and is then told that the connection is coming back, with nothing sent.
 //!
 //! Only a bridge that is **gone** is dialled again. A heartbeat the bridge carried and whose
 //! answer was refused (a different node, a `hello` that lost the v2 signature it had, one that
-//! does not verify, the broker refusing it) says nothing about the network: a re-dial would only
-//! take a second answer from the same place, and `connect` accepts a v1-only `hello`, so a
+//! does not verify, the broker refusing it) says nothing about the network: another dial would
+//! only take a second answer from the same place, and `connect` accepts a v1-only `hello`, so a
 //! downgrade the refresh path refuses would be adopted without a word. That refusal is final
 //! instead: the bridge is retired with it, and it is left showing.
-//!
-//! Nothing here re-sends a request whose outcome is unknown: a heartbeat is only ever a
-//! `hello`, and a request re-dials only when nothing has been written to the old bridge.
 //!
 //! **A membership that ended stops everything (Q3-12).** A heartbeat is a keyless `hello`, so
 //! it cannot see that the workspace revoked this computer: a revoked device's bridge used to be
 //! heartbeated and re-dialled indefinitely, and read `connected`, while every read was refused.
 //! Now a person-signed request the workspace refuses because it no longer knows this device
 //! (`unauthorized: unknown device`, a device whose account is gone, `principal_revoked`) is
-//! identity-final, like a workspace that no longer verifies: the idle re-dial is disarmed, the
-//! bridge is retired (so its keepalive ends), and the connection reads disconnected with
-//! [`MEMBERSHIP_ENDED`] beside its `last_error`. Nothing dials it again by itself; a person's
-//! Connect still may, and verifies from scratch. Only a device the workspace accepted in this
-//! process can have a membership that *ended*: one it never knew is still joining (the join
-//! page keeps its bridge up while the host approves), and its refusals change nothing here. So
-//! that a revocation is noticed without waiting for someone to use Crew, every successful
-//! keepalive re-dial of such a device is followed by one person-signed read.
+//! identity-final, like a workspace that no longer verifies: the bridge is retired (so its
+//! keepalive ends), and the connection reads disconnected with [`MEMBERSHIP_ENDED`] beside its
+//! `last_error`. Nothing dials it again by itself; a person's Connect still may, and verifies
+//! from scratch. Only a device the workspace accepted in this process can have a membership that
+//! *ended*: one it never knew is still joining (the join page keeps its bridge up while the host
+//! approves), and its refusals change nothing here. So that a revocation is noticed without
+//! waiting for someone to use Crew, every dial of the keeper that connects such a device is
+//! followed by one person-signed read.
 //!
 //! **A deleted workspace stops everything too (L6, L7).** When its host deletes it, the
 //! workspace's server answers `workspace_deleted` for 30 s, then erases it and stops, leaving a
 //! tombstone where its socket was. A member whose daemon sent nothing in those 30 s (the
 //! heartbeat waits [`KeepaliveTiming::idle`]), or who was offline, used to meet only a server
-//! that was not running, and was told it was reconnecting for an hour. Now a dial whose bridge
-//! reads the tombstone ([`SshFailureKind::WorkspaceDeleted`]), a verified `hello` that says
+//! that was not running. Now a dial whose bridge reads the tombstone
+//! ([`SshFailureKind::WorkspaceDeleted`](super::SshFailureKind)), a verified `hello` that says
 //! `deleted`, and a request the workspace refuses as deleted each mark the connection deleted:
-//! the retries are disarmed, nothing dials it again (a person's Connect included), and every
-//! request is answered `crew_workspace_deleted`.
+//! nothing dials it again (a person's Connect included), and every request is answered
+//! `crew_workspace_deleted`.
 
-use super::{transport, CrewManager, SshFailure, SshFailureKind, WorkspaceIdentityError};
+use super::keeper::Kind;
+use super::stay_connected::Ended;
+use super::{
+    keeper, transport, CancellationToken, CrewManager, SshFailure, WorkspaceIdentityError,
+};
 use anyhow::Result;
-use std::sync::{Arc, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::time::Instant;
 
 /// How the keepalive paces itself. The defaults keep every idle gap under the broker's 300 s:
 /// a bridge idle for `idle` is noticed within `tick`, so the longest silence is about 150 s.
@@ -109,19 +74,18 @@ pub(super) struct KeepaliveTiming {
     pub tick: Duration,
     /// How long a bridge may sit idle before a heartbeat is sent.
     pub idle: Duration,
-    /// A request to a bridge idle this long (the heartbeat was not running: this computer
-    /// slept) checks it with a heartbeat first, and re-dials if that fails, before writing.
+    /// A bridge idle this long (the heartbeat was not running: this computer slept) is checked
+    /// with a heartbeat before a request is written to it.
     pub probe_before_use: Duration,
-    /// The gaps before each retry of a re-dial that failed for a network reason.
+    /// How long a request waits for a connection that is coming back, or for that check.
+    pub request_wait: Duration,
+    /// The gaps after the first dials that failed for a network reason.
     pub retry_delays: [Duration; 3],
-    /// Once `retry_delays` are spent on network failures, how often to try again (Q3-11).
+    /// Once `retry_delays` are spent, how often to try again, without end (Q3-11).
     pub late_retry_every: Duration,
-    /// How long those later tries go on; zero for none.
-    pub late_retry_for: Duration,
     /// While the last try met no workspace server (`crew_broker_not_running`: the host stopped
-    /// or restarted it, or its computer rebooted), how often to try again instead of the growing
-    /// gaps, for as long as the schedule would have gone on (T3-BE-15). Its host restarting it
-    /// is the likely next event, and members used to notice only 2 to 3 minutes later.
+    /// or restarted it, or its computer rebooted), how often to try again at first instead of
+    /// the growing gaps (T3-BE-15): its host restarting it is the likely next event.
     pub broker_down_every: Duration,
     /// How often, between ticks, the keepalive checks whether its bridge's `ssh` has exited:
     /// local process state only, never a request (Q4-08).
@@ -131,6 +95,8 @@ pub(super) struct KeepaliveTiming {
     pub revocation_retry_first: Duration,
     /// The largest gap between those tries.
     pub revocation_retry_max: Duration,
+    /// How long a connection the person does not want stays up for a look at it.
+    pub look_for: Duration,
 }
 
 impl Default for KeepaliveTiming {
@@ -139,35 +105,23 @@ impl Default for KeepaliveTiming {
             tick: Duration::from_secs(30),
             idle: Duration::from_secs(120),
             probe_before_use: Duration::from_secs(170),
+            request_wait: Duration::from_secs(4),
             retry_delays: [
                 Duration::from_secs(20),
                 Duration::from_secs(60),
                 Duration::from_secs(180),
             ],
             late_retry_every: Duration::from_secs(5 * 60),
-            late_retry_for: Duration::from_secs(60 * 60),
             broker_down_every: Duration::from_secs(30),
             ended_check: Duration::from_secs(5),
             revocation_retry_first: Duration::from_secs(5),
             revocation_retry_max: Duration::from_secs(5 * 60),
+            look_for: Duration::from_secs(20),
         }
     }
 }
 
 impl KeepaliveTiming {
-    /// Every gap a re-dial that keeps failing for a network reason waits before its next try:
-    /// the quick retries, then the later ones.
-    pub(super) fn redial_gaps(&self) -> impl Iterator<Item = Duration> {
-        let late = if self.late_retry_every.is_zero() {
-            0
-        } else {
-            (self.late_retry_for.as_nanos() / self.late_retry_every.as_nanos()) as usize
-        };
-        self.retry_delays
-            .into_iter()
-            .chain(std::iter::repeat_n(self.late_retry_every, late))
-    }
-
     /// How long the keepalive sleeps between looks at its bridge: [`Self::ended_check`], never
     /// longer than a tick, and never zero.
     fn nap(&self) -> Duration {
@@ -180,16 +134,55 @@ impl KeepaliveTiming {
     }
 }
 
-/// What a re-dial of a dropped bridge came to.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Redial {
-    /// Connected again over a freshly verified bridge.
-    Reconnected,
-    /// Someone else already replaced the bridge (a person's Connect): use theirs.
-    Replaced,
-    /// The connection is no longer this bridge's to repair: it was disconnected (by a person,
-    /// an edit or a failure already recorded), or a sign-in is pending.
-    NotOurs,
+/// How often a request that waits for its bridge looks again.
+pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
+/// `id`'s published bridge, held for one request.
+pub(super) struct LiveBridge {
+    pub(super) bridge: Arc<Mutex<transport::Transport>>,
+    pub(super) held: OwnedMutexGuard<transport::Transport>,
+}
+
+/// How long one request has left to wait, from its first wait on.
+pub(super) struct Patience {
+    limit: Duration,
+    until: Option<Instant>,
+}
+
+impl Patience {
+    fn left(&mut self) -> Duration {
+        let now = Instant::now();
+        let until = *self.until.get_or_insert(now + self.limit);
+        until.saturating_duration_since(now)
+    }
+}
+
+/// What a check of a bridge came to.
+pub(super) enum Checked {
+    /// It is fine, or somebody replaced it meanwhile.
+    Alive,
+    /// Gone, and retired.
+    Gone,
+    /// Its answer was refused, and it was retired with that.
+    Refused(anyhow::Error),
+}
+
+/// Marks a bridge as being checked while it is kept.
+struct Checking<'a>(&'a CrewManager, usize);
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        let mut checking = self.0.checking.lock();
+        let checking = checking
+            .as_mut()
+            .unwrap_or_else(|poisoned| poisoned.get_mut());
+        checking.remove(&self.1);
+    }
+}
+
+/// What stands for `bridge` while something holds on to it.
+fn address_of(bridge: &Arc<Mutex<transport::Transport>>) -> usize {
+    Arc::as_ptr(bridge) as usize
 }
 
 /// What one heartbeat found.
@@ -197,14 +190,14 @@ pub(super) enum Redial {
 pub(super) enum Heartbeat {
     /// A `hello` that verified against the pinned workspace and node, over this bridge.
     Alive,
-    /// The bridge could not carry the `hello` (it ended, timed out or broke): dialling again
-    /// may help.
-    Gone(anyhow::Error),
+    /// The bridge could not carry the `hello` (it ended, timed out or broke): another dial may
+    /// help.
+    Gone,
     /// The bridge carried the `hello` and its answer was refused. Final: never re-dialled.
     Refused(anyhow::Error),
 }
 
-/// The last-error text of a bridge the keepalive found gone, until the re-dial says more.
+/// The last-error text of a bridge found gone, until the next dial says more.
 const IDLE_DROPPED: &str = "The connection to this workspace dropped while it was idle.";
 
 /// `last_error_code` of a connection whose device the workspace no longer knows (Q3-12): the
@@ -212,12 +205,12 @@ const IDLE_DROPPED: &str = "The connection to this workspace dropped while it wa
 /// match `last_error`'s words.
 pub const MEMBERSHIP_ENDED: &str = "crew_membership_ended";
 
-/// The read a keepalive re-dial sends to learn whether the workspace still knows this device:
+/// The read that follows a dial of the keeper, to learn whether the workspace still knows this device:
 /// the cheapest a device can sign (one account lookup), and the one the join status already
 /// uses to tell a member from a stranger.
 const MEMBERSHIP_PROBE: &str = "profile.suggest";
 
-/// The membership read of a re-dial on a connection whose account devices this computer
+/// That read on a connection whose account devices this computer
 /// watches (AO-10): the snapshot, whose `actor.devices` is how new devices are seen.
 const DEVICES_PROBE: &str = "workspace.snapshot";
 
@@ -248,34 +241,6 @@ pub(super) fn membership_refused(error: &anyhow::Error) -> bool {
             ))
 }
 
-/// Whether a re-dial that failed with `error` may be tried again later: a network failure, or
-/// a workspace server that is not running (its computer rebooted, or it was stopped or
-/// restarted), which is the server's state for now and says nothing about this computer's
-/// sign-in or the workspace's identity. After a reboot, SSH answers before the host reopens
-/// Biorouter, so the first dial that gets through meets no server: were that final, every
-/// member would stay offline until someone pressed Connect. Anything that needs a person
-/// (sign-in, a refused key, a host key, a missing bridge) or that says the workspace is not the
-/// one pinned is final, and is left showing.
-pub(super) fn worth_retrying(error: &anyhow::Error) -> bool {
-    if error
-        .chain()
-        .any(|cause| cause.is::<WorkspaceIdentityError>())
-    {
-        return false;
-    }
-    error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<SshFailure>())
-        .is_some_and(|failure| {
-            matches!(
-                failure.kind,
-                SshFailureKind::Unreachable
-                    | SshFailureKind::BrokerNotRunning
-                    | SshFailureKind::Other
-            ) && failure.code != "ssh_sign_in_refused"
-        })
-}
-
 impl CrewManager {
     pub(super) fn keepalive_timing(&self) -> KeepaliveTiming {
         *self
@@ -286,6 +251,9 @@ impl CrewManager {
 
     #[cfg(test)]
     pub(super) fn set_keepalive_timing(&self, timing: KeepaliveTiming) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.set_pace(keeper::Pace::from(timing));
+        }
         *self
             .keepalive
             .lock()
@@ -317,14 +285,15 @@ impl CrewManager {
             .is_some_and(|current| Arc::ptr_eq(current, transport))
     }
 
-    /// One verified `hello` over `transport` (see [`CrewManager::hello_over`]). Retires
-    /// nothing. Whether a failure is [`Heartbeat::Gone`] or [`Heartbeat::Refused`] is the
+    /// One verified `hello` over `transport`, `held` for it (see [`CrewManager::hello_over`]).
+    /// Retires nothing. Whether a failure is [`Heartbeat::Gone`] or [`Heartbeat::Refused`] is the
     /// bridge's own word: it is gone when it can no longer carry a request, and an answer it
     /// carried that was refused leaves it usable.
     pub(super) async fn heartbeat(
         &self,
         id: &str,
         transport: &Arc<Mutex<transport::Transport>>,
+        held: OwnedMutexGuard<transport::Transport>,
     ) -> Heartbeat {
         let c = match self.connection(id).await {
             Ok(c) => c,
@@ -333,10 +302,9 @@ impl CrewManager {
         let Some(pinned) = c.node_id.clone() else {
             return Heartbeat::Refused(anyhow::anyhow!("Connect to this workspace first."));
         };
-        match self.hello_over(id, &c, &pinned, transport).await {
+        match self.hello_over(id, &c, &pinned, transport, held).await {
             (Ok(_), true) => Heartbeat::Alive,
-            (Ok(_), false) => Heartbeat::Gone(anyhow::anyhow!("Crew SSH transport is unusable")),
-            (Err(error), false) => Heartbeat::Gone(error),
+            (_, false) => Heartbeat::Gone,
             (Err(error), true) => Heartbeat::Refused(error),
         }
     }
@@ -354,233 +322,232 @@ impl CrewManager {
         if !self.is_current_transport(id, refused).await {
             return Ok(false);
         }
-        tracing::warn!(connection = id, error = %error, "Crew heartbeat answer refused; not dialling again");
         self.retire_locked(id, refused, &error.to_string()).await;
+        if !self.workspace_deleted(id) {
+            self.tell_keeper_refused(id, Kind::IdentityMismatch);
+        }
         Ok(true)
     }
 
-    /// `id`'s bridge, checked first when it may have gone while nobody was looking: it has
-    /// ended, or it sat idle past [`KeepaliveTiming::probe_before_use`]. A stale bridge gets a
-    /// heartbeat; one found gone is dialled again (without a prompt) before the caller writes
-    /// anything, so a request never meets a bridge the broker already dropped. One whose
-    /// heartbeat answer was refused is retired with that reason, and the request fails with it.
+    /// `id`'s bridge, held for one request: usable as far as this computer can tell, and checked
+    /// first when it may have gone while nobody was looking (it sat idle past
+    /// [`KeepaliveTiming::probe_before_use`]). Dials nothing and checks nothing itself: it asks
+    /// the keeper, or starts a check that goes on without it, and gives up after
+    /// [`KeepaliveTiming::request_wait`]. While another request is on the bridge, this one
+    /// queues.
     ///
-    /// Every request over a connection's bridge takes it from here, so a bridge that died
-    /// while this computer slept is re-dialled whichever request finds it first; and when that
-    /// re-dial fails for a network reason, the retries are armed here too (Q4-01, see
-    /// [`Self::redial_dropped`]), since the keepalive of the bridge it retired has ended. A
-    /// bridge the daemon dialled itself a moment ago is not dialled again for the request
-    /// ([`Self::dialled_recently`]): it is retired, the retries are armed, and the request is
-    /// told the connection is coming back, with nothing sent (W2-DMN-6).
-    pub(super) async fn live_transport(
-        &self,
-        id: &str,
-    ) -> Result<Arc<Mutex<transport::Transport>>> {
-        let transport = self.transport(id).await?;
-        let (ended, idle) = {
-            let mut locked = transport.lock().await;
-            (locked.has_ended(), locked.idle_for())
-        };
-        if !ended && idle < self.keepalive_timing().probe_before_use {
-            return Ok(transport);
-        }
-        if !ended {
-            match self.heartbeat(id, &transport).await {
-                Heartbeat::Alive => return Ok(transport),
-                Heartbeat::Refused(error) => {
-                    if self.retire_refused(id, &transport, &error).await? {
-                        return Err(error);
-                    }
-                    // Replaced meanwhile (a person's Connect): use theirs, if there is one.
-                    return self.transport(id).await;
+    /// Every request over a connection's bridge takes it from here, so none is ever written to
+    /// a bridge the broker already dropped. The caller must not hold the connection's lifecycle
+    /// guard: what it waits for needs that.
+    pub(super) async fn live_bridge(&self, id: &str) -> Result<LiveBridge> {
+        let timing = self.keepalive_timing();
+        let mut patience = self.patience();
+        let mut asked = false;
+        loop {
+            let published = self.transports.lock().await.get(id).cloned();
+            let Some(bridge) = published else {
+                self.wait_for_a_dial(id, patience.left(), &mut asked)
+                    .await?;
+                continue;
+            };
+            let Some(mut held) = self.wait_for_a_turn(&bridge, &mut patience).await else {
+                return Err(self.coming_back(id).await);
+            };
+            if !self.is_current_transport(id, &bridge).await {
+                continue;
+            }
+            let ended = held.has_ended() || !held.is_usable();
+            if !ended && held.idle_for() < timing.probe_before_use {
+                return Ok(LiveBridge { bridge, held });
+            }
+            let left = patience.left();
+            if left.is_zero() {
+                return Err(self.coming_back(id).await);
+            }
+            if ended {
+                drop(held);
+                self.retire_dropped(id, &bridge, IDLE_DROPPED, left).await;
+                continue;
+            }
+            let checked = match self.this.get().and_then(Weak::upgrade) {
+                Some(manager) => {
+                    let (id, bridge) = (id.to_owned(), bridge.clone());
+                    let task = tokio::spawn(async move { manager.check(&id, &bridge, held).await });
+                    let done = tokio::time::timeout(left, task).await;
+                    done.map(|done| done.unwrap_or_else(|error| Err(error.into())))
                 }
-                Heartbeat::Gone(error) => {
-                    tracing::info!(connection = id, error = %error, "Crew bridge found gone before a request; dialling again");
-                }
+                None => tokio::time::timeout(left, self.check(id, &bridge, held)).await,
+            };
+            match checked {
+                Ok(Ok(Checked::Alive | Checked::Gone)) => {}
+                Ok(Ok(Checked::Refused(error)) | Err(error)) => return Err(error),
+                Err(_) => return Err(self.coming_back(id).await),
             }
         }
-        // A bridge that ended after its host deleted the workspace is not dialled again: the
-        // workspace's server has stopped for good (L6).
-        if self.workspace_deleted(id) {
-            return Err(self.workspace_deleted_refusal(id).await.into());
-        }
-        if self.dialled_recently(id) {
-            self.redial_after_a_gap(id, &transport).await;
-        } else {
-            self.redial_dropped(id, &transport).await?;
-        }
-        self.transport(id).await
     }
 
-    /// Dial `id` again in place of `failed`, a bridge found gone, the way Connect does it.
-    /// Only while `failed` is still `id`'s bridge and no sign-in is pending; a failure is
-    /// recorded as the connection's `last_error` and returned. Whoever found the drop (the
-    /// keepalive, or a request), a failure worth retrying arms the retries
-    /// ([`Self::schedule_redials`]) before the lifecycle guard is let go, so a Disconnect can
-    /// only follow the arming, and disarms it.
-    pub(super) async fn redial_dropped(
+    pub(super) fn patience(&self) -> Patience {
+        Patience {
+            limit: self.keepalive_timing().request_wait,
+            until: None,
+        }
+    }
+
+    /// `id`'s bridge as it is, held for one request of a caller that holds the connection's
+    /// lifecycle guard. That caller waits for a check with [`Self::wait_for_a_check`] first.
+    pub(super) async fn published_bridge(
         &self,
         id: &str,
-        failed: &Arc<Mutex<transport::Transport>>,
-    ) -> Result<Redial> {
+        patience: &mut Patience,
+    ) -> Result<LiveBridge> {
+        let bridge = self.transport(id).await?;
+        match self.wait_for_a_turn(&bridge, patience).await {
+            Some(held) => Ok(LiveBridge { bridge, held }),
+            None => Err(self.coming_back(id).await),
+        }
+    }
+
+    /// Wait until `id`'s bridge is not being checked any more, no longer than `patience`. For a
+    /// caller that is about to take the connection's lifecycle guard: with that held, nobody
+    /// could disconnect meanwhile, nor could a dial replace a bridge that stays silent.
+    pub(super) async fn wait_for_a_check(&self, id: &str, patience: &mut Patience) -> Result<()> {
+        loop {
+            let bridge = self.transports.lock().await.get(id).cloned();
+            if !bridge.is_some_and(|bridge| self.is_being_checked(&bridge)) {
+                return Ok(());
+            }
+            let left = patience.left();
+            if left.is_zero() {
+                return Err(self.coming_back(id).await);
+            }
+            tokio::time::sleep(LOOK_AGAIN.min(left)).await;
+        }
+    }
+
+    /// Ask the keeper for `id`, once, and look again in a moment. An error when it will not be
+    /// connected within `left`.
+    async fn wait_for_a_dial(&self, id: &str, left: Duration, asked: &mut bool) -> Result<()> {
+        let keeper = self.keeper.get().filter(|_| !self.workspace_deleted(id));
+        if let Some(keeper) = keeper {
+            // A dial that is on its way, or due now, answers this request too.
+            let waits = || {
+                self.comes_back(id)
+                    .flatten()
+                    .is_some_and(|wait| !wait.is_zero())
+            };
+            if !std::mem::replace(asked, true) && waits() {
+                keeper.event(keeper::By::Request, keeper::About::Link(id.to_owned()));
+            }
+            if !left.is_zero() && keeper.may_connect_within(id, left) {
+                tokio::time::sleep(LOOK_AGAIN.min(left)).await;
+                return Ok(());
+            }
+        }
+        // Published in this moment, if it is there after all.
+        self.transport(id).await.map(drop)
+    }
+
+    /// Wait for `bridge`: as long as other requests are on it, but no longer than `patience`
+    /// while it is being checked. `None` then.
+    async fn wait_for_a_turn(
+        &self,
+        bridge: &Arc<Mutex<transport::Transport>>,
+        patience: &mut Patience,
+    ) -> Option<OwnedMutexGuard<transport::Transport>> {
+        let mut turn = std::pin::pin!(bridge.clone().lock_owned());
+        loop {
+            if let Ok(held) = tokio::time::timeout(LOOK_AGAIN, &mut turn).await {
+                return Some(held);
+            }
+            if self.is_being_checked(bridge) && patience.left().is_zero() {
+                return None;
+            }
+        }
+    }
+
+    /// Whether `bridge` is held to find out if it still answers, and by no request.
+    pub(super) fn is_being_checked(&self, bridge: &Arc<Mutex<transport::Transport>>) -> bool {
+        let checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        checking.contains_key(&address_of(bridge))
+    }
+
+    /// End a check of `bridge`, whose answer nobody needs any more: it lets go of it now.
+    pub(super) fn end_check(&self, bridge: &Arc<Mutex<transport::Transport>>) {
+        let checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(check) = checking.get(&address_of(bridge)) {
+            check.cancel();
+        }
+    }
+
+    /// Whether `bridge`, idle for a while and `held` for this, still reaches the workspace. One
+    /// that does not is retired. The caller does not hold the connection's lifecycle guard.
+    pub(super) async fn check(
+        &self,
+        id: &str,
+        bridge: &Arc<Mutex<transport::Transport>>,
+        held: OwnedMutexGuard<transport::Transport>,
+    ) -> Result<Checked> {
+        let ended = CancellationToken::new();
+        let checking = Checking(self, address_of(bridge));
+        self.checking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(address_of(bridge), ended.clone());
+        let heard = tokio::select! {
+            heard = self.heartbeat(id, bridge, held) => heard,
+            () = ended.cancelled() => return Ok(Checked::Alive),
+        };
+        drop(checking);
+        match heard {
+            Heartbeat::Alive => Ok(Checked::Alive),
+            // Not about the network: final, shown, and never dialled again.
+            Heartbeat::Refused(error) => Ok(if self.retire_refused(id, bridge, &error).await? {
+                Checked::Refused(error)
+            } else {
+                Checked::Alive
+            }),
+            Heartbeat::Gone => {
+                self.retire_gone(id, bridge, IDLE_DROPPED).await?;
+                Ok(Checked::Gone)
+            }
+        }
+    }
+
+    /// `gone`, which carries nothing any more: retire it with `message` while it is still `id`'s
+    /// bridge, and have the keeper dial again.
+    async fn retire_gone(
+        &self,
+        id: &str,
+        gone: &Arc<Mutex<transport::Transport>>,
+        message: &str,
+    ) -> Result<()> {
         let _lifecycle = self.connection_guard(id).await?;
-        match self.transports.lock().await.get(id) {
-            Some(current) if Arc::ptr_eq(current, failed) => {}
-            Some(_) => return Ok(Redial::Replaced),
-            None => return Ok(Redial::NotOurs),
+        if self.retire_locked(id, gone, message).await {
+            self.tell_keeper_dropped(id);
         }
-        if super::authentication::ensure_connect_available(id).is_err() {
-            self.retire_locked(id, failed, IDLE_DROPPED).await;
-            return Ok(Redial::NotOurs);
-        }
-        self.note_own_dial(id);
-        match self.connect_locked(id).await {
-            Ok(_) => Ok(Redial::Reconnected),
-            Err(error) => {
-                let saved = error.to_string();
-                self.retire_locked(id, failed, &saved).await;
-                self.note_error_code(id, &error, &saved);
-                tracing::info!(connection = id, error = %error, "Crew bridge dropped and could not be dialled again");
-                if worth_retrying(&error) {
-                    self.schedule_redials(id);
-                }
-                Err(error)
+        Ok(())
+    }
+
+    /// [`Self::retire_gone`], which goes on without the caller after `wait`: a person may be
+    /// connecting, and holds the connection's lifecycle guard for as long as that takes.
+    pub(super) async fn retire_dropped(
+        &self,
+        id: &str,
+        gone: &Arc<Mutex<transport::Transport>>,
+        message: &'static str,
+        wait: Duration,
+    ) {
+        let _ = match self.this.get().and_then(Weak::upgrade) {
+            Some(manager) => {
+                let (id, gone) = (id.to_owned(), gone.clone());
+                let task =
+                    tokio::spawn(async move { manager.retire_gone(&id, &gone, message).await });
+                tokio::time::timeout(wait, task).await.map(drop)
             }
-        }
-    }
-
-    /// A request's bridge broke while carrying it, and the caller (holding the lifecycle
-    /// guard) just retired it (Q4-01). The request is never sent again: its outcome is unknown,
-    /// and its caller was told so. For a network failure the connection is dialled again at
-    /// once, as a drop the keepalive finds is, and only a dial that fails waits the growing gaps
-    /// (W2-DMN-6). Before, the first try waited the schedule's 20 s, then 60 s, and every send
-    /// meanwhile was told to authenticate although nothing needed signing in. A bridge the
-    /// daemon dialled itself within the first gap waits the gaps instead
-    /// ([`Self::dialled_recently`]), so one that breaks under every first request is never
-    /// dialled in a tight loop.
-    pub(super) fn request_bridge_failed(&self, id: &str, error: &anyhow::Error) {
-        if !worth_retrying(error) {
-            return;
-        }
-        let now = !self.dialled_recently(id);
-        if now {
-            tracing::info!(connection = id, error = %error, "Crew bridge failed while carrying a request; dialling again now");
-        } else {
-            tracing::info!(connection = id, error = %error, "Crew bridge failed again soon after the daemon dialled it; dialling again after a gap");
-        }
-        self.start_redials(id, now);
-    }
-
-    /// A person's Connect failed with `error`; the caller still holds the lifecycle guard
-    /// (Q4-01). For a network failure while no bridge is up, the daemon keeps trying on the same
-    /// schedule, so a network that comes back reconnects without a second click. Any other
-    /// failure (sign-in, a host key, the workspace's identity, a refusal) is final: it also ends
-    /// a schedule a drop armed earlier, because the latest dial is the one that says why.
-    pub(super) async fn connect_failed(&self, id: &str, error: &anyhow::Error) {
-        if !worth_retrying(error) {
-            self.disarm_idle_redial(id);
-            return;
-        }
-        if self.transports.lock().await.contains_key(id) {
-            return;
-        }
-        tracing::info!(connection = id, error = %error, "Crew connect failed for a network reason; trying again by itself");
-        self.schedule_redials(id);
-    }
-
-    /// Arm the retries of a connection whose bridge is down after a network failure, and start
-    /// them (Q4-01): the gaps of [`KeepaliveTiming::redial_gaps`], each try made only while the
-    /// schedule is still owed ([`Self::retry_idle_redial`]). The caller holds `id`'s lifecycle
-    /// guard. Arming replaces any earlier schedule's token, so that one stops at its next try and
-    /// there is never more than one. Nothing is armed for a device the workspace no longer
-    /// knows ([`MEMBERSHIP_ENDED`]), or by a manager built without [`CrewManager::shared`].
-    pub(super) fn schedule_redials(&self, id: &str) {
-        self.start_redials(id, false);
-    }
-
-    /// [`Self::schedule_redials`], with a first try at once when `now`.
-    fn start_redials(&self, id: &str, now: bool) {
-        if self.membership_ended(id) {
-            tracing::info!(
-                connection = id,
-                "Not dialling a Crew connection again by itself: this computer is no longer a member"
-            );
-            return;
-        }
-        if self.workspace_deleted(id) {
-            tracing::info!(
-                connection = id,
-                "Not dialling a Crew connection again by itself: its host deleted the workspace"
-            );
-            return;
-        }
-        let Some(manager) = self.this.get().cloned() else {
-            return;
+            None => tokio::time::timeout(wait, self.retire_gone(id, gone, message))
+                .await
+                .map(drop),
         };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let token = self.arm_idle_redial(id);
-        runtime.spawn(redial_schedule(manager, id.to_owned(), token, now));
-    }
-
-    /// Record that the daemon is dialling `id` by itself now: a re-dial, never a person's
-    /// Connect.
-    fn note_own_dial(&self, id: &str) {
-        self.own_dials
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned(), std::time::SystemTime::now());
-    }
-
-    /// Whether the daemon dialled `id` by itself less than the first retry gap ago, by the wall
-    /// clock (a monotonic clock stops while this computer sleeps). A drop found now waits the
-    /// gaps rather than being dialled at once (W2-DMN-6). A clock that went back since reads as
-    /// long ago: the dial it allows is recorded, so the next one is limited again.
-    pub(super) fn dialled_recently(&self, id: &str) -> bool {
-        let gap = self.keepalive_timing().retry_delays[0];
-        self.own_dials
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .and_then(|at| at.elapsed().ok())
-            .is_some_and(|since| since < gap)
-    }
-
-    /// How long until `id`'s armed schedule dials next, by the wall clock; `None` when no
-    /// schedule is armed or it has not said (T3-BE-16).
-    pub(super) fn next_redial_in(&self, id: &str) -> Option<Duration> {
-        let armed = *self
-            .idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)?;
-        let (token, at) = *self
-            .next_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)?;
-        (token == armed).then(|| {
-            at.duration_since(std::time::SystemTime::now())
-                .unwrap_or(Duration::ZERO)
-        })
-    }
-
-    /// Record that `id`'s schedule armed with `token` dials next in `delay`.
-    fn note_next_redial(&self, id: &str, token: u64, delay: Duration) {
-        self.next_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned(), (token, std::time::SystemTime::now() + delay));
-    }
-
-    /// Whether `id` is being dialled again by itself: a schedule is armed and no bridge is up.
-    /// A request meanwhile is told so (`crew_reconnecting`), not asked to sign in (W2-DMN-6).
-    pub(super) fn redial_pending(&self, id: &str) -> bool {
-        self.idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(id)
     }
 
     /// Keep `error`'s typed code beside the `last_error` it was saved as (`saved`), so the
@@ -593,6 +560,8 @@ impl CrewManager {
             .any(|cause| cause.is::<WorkspaceIdentityError>())
         {
             Some("crew_workspace_identity_mismatch")
+        } else if error.is::<MembershipOver>() {
+            Some(MEMBERSHIP_ENDED)
         } else {
             error
                 .chain()
@@ -604,119 +573,6 @@ impl CrewManager {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id.to_owned(), (code, saved.to_owned()));
-        }
-    }
-
-    /// Whether the workspace said this device is no longer a member ([`Self::end_membership`])
-    /// and nothing has connected since (a connect clears it).
-    fn membership_ended(&self, id: &str) -> bool {
-        self.error_codes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .is_some_and(|(code, _)| *code == MEMBERSHIP_ENDED)
-    }
-
-    fn arm_idle_redial(&self, id: &str) -> u64 {
-        let token = rand::random::<u64>();
-        self.idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned(), token);
-        token
-    }
-
-    fn idle_redial_armed(&self, id: &str, token: u64) -> bool {
-        self.idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            == Some(&token)
-    }
-
-    /// No idle re-dial is owed to `id` any more: someone connected or disconnected it.
-    pub(super) fn disarm_idle_redial(&self, id: &str) {
-        self.idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
-    }
-
-    /// Disarm `id`'s schedule only while it is still the one armed with `token`: a schedule
-    /// that ends never removes the one that replaced it.
-    fn disarm_idle_redial_if(&self, id: &str, token: u64) {
-        let mut armed = self
-            .idle_redial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if armed.get(id) == Some(&token) {
-            armed.remove(id);
-        }
-    }
-
-    /// A later try of a re-dial that failed for a network reason, while it is still owed:
-    /// `None` when it is not (someone connected or disconnected meanwhile, another finder
-    /// armed a newer schedule, the membership ended, the host deleted the workspace, or a
-    /// sign-in is pending).
-    async fn retry_idle_redial(&self, id: &str, token: u64) -> Option<Result<()>> {
-        let _lifecycle = self.connection_guard(id).await.ok()?;
-        if !self.idle_redial_armed(id, token)
-            || self.membership_ended(id)
-            || self.workspace_deleted(id)
-            || self.transports.lock().await.contains_key(id)
-            || super::authentication::ensure_connect_available(id).is_err()
-        {
-            return None;
-        }
-        self.note_own_dial(id);
-        match self.connect_locked(id).await {
-            Ok(_) => Some(Ok(())),
-            Err(error) => {
-                let saved = error.to_string();
-                let mut registry = self.registry.lock().await;
-                if let Some(connection) = registry.connections.iter_mut().find(|c| c.id == id) {
-                    connection.status = "disconnected".into();
-                    connection.last_error = Some(saved.clone());
-                }
-                drop(registry);
-                self.note_error_code(id, &error, &saved);
-                Some(Err(error))
-            }
-        }
-    }
-
-    /// After the keepalive found `failed` gone (never one whose answer was refused): dial again
-    /// now. A dial that connects is followed by a membership check
-    /// ([`Self::probe_membership`]); one that fails for a network reason has armed the later
-    /// tries ([`Self::redial_dropped`]). A bridge the daemon dialled itself a moment ago is not
-    /// dialled at once again ([`Self::dialled_recently`]): it is retired and waits the gaps.
-    async fn recover_dropped(&self, id: &str, failed: &Arc<Mutex<transport::Transport>>) {
-        if self.dialled_recently(id) {
-            self.redial_after_a_gap(id, failed).await;
-            return;
-        }
-        if let Ok(Redial::Reconnected) = self.redial_dropped(id, failed).await {
-            self.probe_membership(id).await;
-        }
-    }
-
-    /// `failed`, a bridge the daemon dialled itself less than the first retry gap ago, has
-    /// gone again: retire it while it is still `id`'s, and arm the retries so the next dial
-    /// comes after the first gap, never at once (W2-DMN-6). Nothing is armed while a sign-in
-    /// is pending, as [`Self::redial_dropped`] arms nothing then.
-    async fn redial_after_a_gap(&self, id: &str, failed: &Arc<Mutex<transport::Transport>>) {
-        let Ok(_lifecycle) = self.connection_guard(id).await else {
-            return;
-        };
-        if !self.retire_locked(id, failed, IDLE_DROPPED).await {
-            return;
-        }
-        tracing::info!(
-            connection = id,
-            "Crew bridge dropped again soon after the daemon dialled it; dialling again after a gap"
-        );
-        if super::authentication::ensure_connect_available(id).is_ok() {
-            self.schedule_redials(id);
         }
     }
 
@@ -803,26 +659,30 @@ impl CrewManager {
         }
     }
 
-    /// Record that the workspace accepted a person-signed request from `id`'s device.
+    /// Record that the workspace accepted a person-signed request from `id`'s device, here and
+    /// for the next start.
     pub(super) fn note_member(&self, id: &str) {
-        self.members
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned());
+        let known = self.members_here().insert(id.to_owned(), true);
+        if known != Some(true) && !self.choices.read().was_member(id) {
+            self.save_member(id);
+        }
     }
 
-    fn was_member(&self, id: &str) -> bool {
-        self.members
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(id)
+    /// Whether the workspace accepted this device before, in this process or an earlier one.
+    pub(super) fn was_member(&self, id: &str) -> bool {
+        let here = self.members_here().get(id).copied();
+        here.unwrap_or_else(|| self.choices.read().was_member(id))
     }
 
-    fn forget_member(&self, id: &str) {
+    /// The membership ended, so what an earlier process saved no longer counts either.
+    pub(super) fn forget_member(&self, id: &str) {
+        self.members_here().insert(id.to_owned(), false);
+    }
+
+    fn members_here(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
         self.members
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
     }
 
     /// The typed code beside `connection`'s `last_error`, while that error is still the one
@@ -864,7 +724,7 @@ impl CrewManager {
     }
 
     /// The workspace refused `refused`'s device as no longer a member (see the module
-    /// documentation). Identity-final: no re-dial is owed any more, and the bridge, while it is
+    /// documentation). Identity-final: nothing dials it again by itself, and the bridge, while it is
     /// still `id`'s, is retired with a sentence and [`MEMBERSHIP_ENDED`], which ends its
     /// keepalive. `false` (and the bridge, and this device's membership, left alone) when a
     /// person's Connect already replaced it: that bridge answers for itself, still as a member,
@@ -875,7 +735,6 @@ impl CrewManager {
         refused: &Arc<Mutex<transport::Transport>>,
     ) -> Result<bool> {
         let _lifecycle = self.connection_guard(id).await?;
-        self.disarm_idle_redial(id);
         // A late refusal from a bridge already replaced says nothing about the one that
         // replaced it: that bridge keeps its standing, so its own refusal still ends it.
         if !self.is_current_transport(id, refused).await {
@@ -884,10 +743,7 @@ impl CrewManager {
         // A person's Connect verifies from scratch: until the workspace accepts this device
         // again, its refusals are those of a computer still joining.
         self.forget_member(id);
-        let message = format!(
-            "This computer is no longer a member of {}.",
-            self.workspace_label(id).await
-        );
+        let message = MembershipOver(self.workspace_label(id).await).to_string();
         tracing::warn!(
             connection = id,
             "The Crew workspace no longer knows this device; disconnecting and not dialling again"
@@ -897,20 +753,22 @@ impl CrewManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.to_owned(), (MEMBERSHIP_ENDED, message.clone()));
         self.retire_locked(id, refused, &message).await;
+        self.tell_keeper_refused(id, Kind::Ended(Ended::Membership));
         Ok(true)
     }
 
-    /// After a keepalive re-dial: one person-signed read, so that a device the workspace
+    /// After the keeper connected `id`: one person-signed read, so that a device the workspace
     /// revoked while this computer slept or was offline is noticed now rather than at the next
-    /// request someone makes. Only for a device the workspace accepted in this process; the
-    /// read's refusal, if any, is handled where every signed request's is.
+    /// request someone makes. Only for a device the workspace accepted before, and only when
+    /// reading its key asks nobody ([`CrewManager::background_reads`]). The read's refusal, if
+    /// any, is handled where every signed request's is.
     ///
     /// For a connection whose account devices this computer watches, the read is the snapshot
     /// itself ([`DEVICES_PROBE`]): it is refused for a device the workspace no longer knows
     /// exactly as [`MEMBERSHIP_PROBE`] is, and it reports a device added while the bridge was
-    /// down (AO-10), still with one request per re-dial.
+    /// down (AO-10), still with one request per dial.
     pub(super) async fn probe_membership(&self, id: &str) {
-        if !self.was_member(id) {
+        if !self.was_member(id) || !self.background_reads(id) {
             return;
         }
         let probe = if self.watches_devices(id).await {
@@ -927,68 +785,10 @@ impl CrewManager {
     }
 }
 
-/// The retries one finder armed with `token` (see [`CrewManager::schedule_redials`]): each gap,
-/// then one try while the schedule is still owed. Ends at a connect, at a failure that is not
-/// about the network, when the schedule is no longer owed (a Disconnect, an edit or removal, a
-/// newer schedule, a pending sign-in), or when the gaps run out; and disarms its own token, never
-/// a newer one.
-///
-/// While the last try met no workspace server (`crew_broker_not_running`), the next try comes
-/// after [`KeepaliveTiming::broker_down_every`] rather than the next growing gap, until the time
-/// the whole schedule would have taken is used up (T3-BE-15): a host restarting the server is
-/// then noticed within that interval. Any other failure keeps the growing gaps.
-///
-/// The schedule ends once that time is used up, whichever pace used it. The steady tries spend
-/// it without taking gaps from the growing list, so a failure of another kind after them would
-/// otherwise take every gap still listed, each cut to the zero time left, and dial back to back
-/// until the list ran out (W2-DMN-6: the daemon's own dials are always spaced).
-async fn redial_schedule(manager: Weak<CrewManager>, id: String, token: u64, now: bool) {
-    let Some((mut gaps, broker_down_every)) = manager.upgrade().map(|manager| {
-        let timing = manager.keepalive_timing();
-        let gaps = now
-            .then_some(Duration::ZERO)
-            .into_iter()
-            .chain(timing.redial_gaps())
-            .collect::<Vec<_>>();
-        (gaps.into_iter(), timing.broker_down_every)
-    }) else {
-        return;
-    };
-    // How long the schedule goes on, from now, whatever pace the tries take.
-    let mut left: Duration = gaps.clone().sum();
-    let mut delay = gaps.next();
-    while let Some(wait) = delay {
-        let wait = wait.min(left);
-        left = left.saturating_sub(wait);
-        if let Some(manager) = manager.upgrade() {
-            manager.note_next_redial(&id, token, wait);
-        }
-        tokio::time::sleep(wait).await;
-        let Some(manager) = manager.upgrade() else {
-            return;
-        };
-        match manager.retry_idle_redial(&id, token).await {
-            None => break,
-            Some(Ok(())) => {
-                manager.probe_membership(&id).await;
-                break;
-            }
-            Some(Err(error)) if worth_retrying(&error) => {
-                delay = if left.is_zero() {
-                    None
-                } else if broker_not_running(&error) && !broker_down_every.is_zero() {
-                    Some(broker_down_every)
-                } else {
-                    gaps.next()
-                };
-            }
-            Some(Err(_)) => break,
-        }
-    }
-    if let Some(manager) = manager.upgrade() {
-        manager.disarm_idle_redial_if(&id, token);
-    }
-}
+/// The account behind this computer is no longer in the workspace of this name.
+#[derive(Debug, thiserror::Error)]
+#[error("This computer is no longer a member of {0}.")]
+pub(super) struct MembershipOver(pub(super) String);
 
 /// Whether the workspace refused a person-signed request because it does not know the device
 /// that signed it (`unauthorized: unknown device`), the one refusal AO-9 asks `account.status`
@@ -999,20 +799,10 @@ pub(super) fn device_unknown(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Whether `error` says the workspace's server was not running: SSH and the bridge worked, and
-/// nothing answered on the workspace's socket.
-fn broker_not_running(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<SshFailure>())
-        .is_some_and(|failure| failure.kind == SshFailureKind::BrokerNotRunning)
-}
-
-/// The keepalive of one bridge: heartbeat it while it is idle, and dial again when it is gone.
+/// The keepalive of one bridge: heartbeat it while it is idle, and retire it when it is gone.
 /// Between ticks it checks, every [`KeepaliveTiming::ended_check`], whether the bridge's `ssh`
 /// has exited (Q4-08); idleness is only looked at on a tick. Ends when the bridge is no longer
-/// the connection's (a disconnect, a reconnect, a removal); a successful re-dial's own connect
-/// starts the next bridge's keepalive.
+/// the connection's (a disconnect, a reconnect, a removal).
 async fn keepalive(
     manager: Weak<CrewManager>,
     id: String,
@@ -1037,29 +827,20 @@ async fn keepalive(
             since_tick = Duration::ZERO;
         }
         // A bridge in use is neither ended nor idle; look again next time.
-        let (ended, idle) = match transport.try_lock() {
-            Ok(mut locked) => (locked.has_ended(), locked.idle_for()),
-            Err(_) => continue,
+        let Ok(mut held) = transport.clone().try_lock_owned() else {
+            continue;
         };
-        if !ended && (!tick || idle < timing.idle) {
+        if held.has_ended() {
+            drop(held);
+            let _ = manager.retire_gone(&id, &transport, IDLE_DROPPED).await;
+            return;
+        }
+        if !tick || held.idle_for() < timing.idle {
             continue;
         }
-        if ended {
-            tracing::info!(connection = %id, "Crew bridge ended; dialling again");
-        } else {
-            match manager.heartbeat(&id, &transport).await {
-                Heartbeat::Alive => continue,
-                // Not about the network: final, shown, and never dialled again.
-                Heartbeat::Refused(error) => {
-                    let _ = manager.retire_refused(&id, &transport, &error).await;
-                    return;
-                }
-                Heartbeat::Gone(error) => {
-                    tracing::info!(connection = %id, error = %error, "Crew bridge found gone while idle; dialling again");
-                }
-            }
+        match manager.check(&id, &transport, held).await {
+            Ok(Checked::Alive) => {}
+            _ => return,
         }
-        manager.recover_dropped(&id, &transport).await;
-        return;
     }
 }

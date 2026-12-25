@@ -1,10 +1,10 @@
 # Connections and troubleshooting
 
 > **What this is.** How Crew connects to your lab's workspace, how to sign in, set Crew up in your server account and change connection settings, what a deleted workspace looks like, and what each status and error message asks you to do.
-> **Status:** Current. Checked against the Crew code on 2026-11-07, after the account ownership change ([design](design/account-ownership.md)) and the second part of the chat-parity build. Edited since for the account ownership follow-ups, last on 2026-11-13, without a fresh line-by-line check; its quoted strings, codes and data paths pass `node scripts/check-crew-manual.mjs` as of 2026-11-15.
+> **Status:** Current. Checked against the Crew code on 2026-11-07, after the account ownership change ([design](design/account-ownership.md)) and the second part of the chat-parity build. Edited since for the account ownership follow-ups, last on 2026-11-13, without a fresh line-by-line check; its quoted strings, codes and data paths pass `node scripts/check-crew-manual.mjs` as of 2026-12-24. The parts on staying connected were checked against the code on 2026-12-24.
 > **Audience:** Lab members who use Crew in the Biorouter desktop app. No SSH or terminal experience is needed.
 
-Your lab's workspace runs on a shared lab server. Your computer reaches it over SSH, the secure login that lab servers use. The Biorouter background service on your computer keeps the connection open and checks the server's identity.
+Your lab's workspace runs on a shared lab server. Your computer reaches it over SSH, the secure login that lab servers use. The Biorouter background service on your computer keeps the connection open, connects again by itself when it is lost, and checks the server's identity.
 
 A word in braces stands for a name that Crew fills in. For example, "Connect to {workspace}" appears as "Connect to chen-lab". {server} is the server's name in your SSH settings file (`~/.ssh/config`), or its address if that file has no entry. {server address} is always the address.
 
@@ -13,16 +13,16 @@ A word in braces stands for a name that Crew fills in. For example, "Connect to 
 | Status | What it means and what to do |
 |---|---|
 | "Connected" | You are connected, and Crew verified the workspace. |
-| "Connecting…", "Checking connection", "Updating…" or "Reconnecting…" | Wait. If the Sign in window is open, sign in. |
+| "Connecting…", "Checking connection", "Updating…" or "Reconnecting…" | Wait. If the Sign in window is open, sign in. After a drop, or when Biorouter has just started, Crew [connects by itself](#automatic-reconnection). |
 | "Updates unavailable" | Live updates stopped. Choose **Retry** in the connection bar. |
 | **Sign-in needed** | Choose the word to [sign in](#sign-in-to-the-server). |
 | "Can’t verify server" | See [Server identity checks](#server-identity-checks). |
 | "Not set up on this server" | Choose **Set up Crew for my account**. See [Crew missing from your server account](#crew-missing-from-your-server-account). |
 | "Not joined yet" | This computer has not joined the workspace yet. Choose **Join** if Crew shows it. On a server with an older Crew, your host has not let you in yet. See [Joining a workspace](joining-a-workspace.md). |
-| "Offline" | You are not connected. This follows a computer restart, **Disconnect**, a saved change to your server login, port, identity file or jump hosts in **Connection settings…**, or a dropped connection. After a drop, Crew [reconnects by itself](#automatic-reconnection). Otherwise, choose **Connect to {workspace}**. |
+| "Offline" | You are not connected, and Crew is not trying. You chose **Disconnect**, or Crew [waits for you](#when-crew-waits-for-you). To connect, choose **Connect to {workspace}**. |
 | "Connected" with "The workspace server has stopped saving changes. Reading still works." | The server's disk is full or failing. You can read, but posts, uploads and other changes are refused. See [A server that stopped saving](#a-server-that-stopped-saving). |
 | "Deleted by host" | The host deleted the workspace. Only removing it from this computer is left. See [A deleted workspace](#a-deleted-workspace). |
-| "Can’t connect" | The last attempt failed. The main area says why, such as "Crew isn’t running on {server}" or "{server} refused this computer’s SSH key". See [Messages and what to do](#messages-and-what-to-do). |
+| "Can’t connect" | The last attempt failed. The main area says why, such as "Crew isn’t running on {server}" or "{server} refused this computer’s SSH key". When waiting can help, Crew also [keeps trying by itself](#automatic-reconnection). See [Messages and what to do](#messages-and-what-to-do). |
 | "The host deleted {workspace}." in the connection bar | The workspace no longer exists. See [A deleted workspace](#a-deleted-workspace). |
 
 ## Connect and disconnect
@@ -39,11 +39,15 @@ The status row shows "Connected", and your channels appear. A failed attempt add
 
 On a Mac or a Linux computer, quitting Biorouter leaves the background service running and the workspace connected. When you reopen Biorouter, it connects to the service without asking you anything ([The background service](getting-started.md#the-background-service)). A pending join shows the same code, or finishes by itself.
 
-After your computer restarts, and on Windows after every quit, the service stops. To connect again, open Biorouter and choose **Connect to {workspace}**. The status row shows "Connected".
+When your computer restarts, and on Windows when you quit Biorouter, the service stops. It starts again when you open Biorouter, and after a few seconds it connects every workspace you had connected, without a click. The same happens the first time you open Biorouter after an update. If a server wants a password or a code, [sign in](#sign-in-to-the-server). A workspace you disconnected stays off. On a Mac, and on some Linux computers, unread counts and notifications start only [once you open the workspace in Crew](messages-and-files.md#unread-messages).
 
 ### Disconnect from a workspace
 
-Choose the workspace name, then **Disconnect**. Crew does not ask you to confirm. The status changes to "Offline", and Crew does not reconnect by itself. A pending join keeps its code.
+Choose the workspace name, then **Disconnect**. Crew does not ask you to confirm. The status changes to "Offline". The workspace stays off, also after you restart Biorouter or your computer, until you connect or sign in to it again. A pending join keeps its code.
+
+- "Disconnected for now. Crew couldn’t save this, so it may connect again when Biorouter restarts." means that this computer could not write the change, for example because its disk is full. Free some space, then choose **Disconnect** again.
+- An older Biorouter does not remember **Disconnect**. So the first time the updated service starts, it connects every workspace this computer has connected before. Disconnect the ones you do not want, once.
+- If you also run an older Biorouter on this computer, what you connect and disconnect there is not remembered either.
 
 ### Connection tools in the workspace menu
 
@@ -53,22 +57,47 @@ The workspace menu shows who you are signed in as, such as "Signed in as @bob on
 
 ## Automatic reconnection
 
-After a network drop, or while the workspace is stopped on the server, the background service reconnects by itself for up to an hour, and your channels come back without a click. It never asks for a password or a code, and never opens the Sign in window. To try at once, choose **Connect to {workspace}**.
+Once you connect a workspace, Crew keeps it connected until you choose **Disconnect**. After a network drop or a night with your laptop closed, the background service connects again by itself, however long that takes, and your channels come back without a click. It never asks for a password or a code, and never opens the Sign in window. To try at once, choose **Connect to {workspace}**.
 
-- After a drop, it tries again after 20 seconds, then 1 minute and 3 minutes later, then every 5 minutes. Meanwhile the main area says "Reconnecting to {workspace}" and "The connection dropped, and Crew has been dialling it again by itself since {time}. That can take a few minutes, and nothing reaches the workspace until then. You can connect now instead.", with **Connect now**.
-- While the workspace is stopped on the server, it tries every 30 seconds, so it connects within about a minute of the host starting Crew. A member reads "The workspace server isn’t running. Once {host} starts Crew, this computer connects by itself within a few minutes, or you can connect now."
+It tries at once when your computer wakes up, when its network changes, when you open Crew or come back to Biorouter, and when a chat needs the workspace. Otherwise, how soon it tries again depends on what it met:
 
-Crew does not reconnect by itself in these cases. Choose **Connect to {workspace}**, or follow the screen in the main area.
+| What Crew met | When it tries again |
+|---|---|
+| The connection dropped, or the server cannot be reached | At once, then after 20 seconds, then 1 minute and 3 minutes later, then every 5 minutes. |
+| The workspace is stopped on the server | It tries every 30 seconds for 10 minutes, then every 5 minutes. |
+| The server closes the connection before you are signed in, Crew does not start in your server account, or your account already has as many connections to the workspace as it allows | After 30 seconds, then 2 minutes and 8 minutes later, then every 10 minutes for 2 hours, then every 30 minutes. Trying more often could make the server block you. |
 
-- **Disconnect**, or a saved change to your server login, port, identity file or jump hosts in **Connection settings…**.
-- A network outage longer than an hour.
-- A server that wants a password or a code. If yours always asks, you sign in after every drop.
-- A server that refused this computer's SSH key.
-- A server Crew cannot verify, or where Crew is not set up.
-- Removal from the workspace.
-- A stopped background service. See [When you reopen Biorouter](#when-you-reopen-biorouter).
+Each wait is a little shorter or longer than that, so that a lab's computers do not all try at the same moment. These tries have no end.
 
-A chat with Crew access shows "Crew is offline." with **Connect now** or **Connect in Crew**. Both open Crew and connect. See [When Crew goes offline](agents-and-chat-access.md#when-crew-goes-offline).
+At first, the main area says "Reconnecting to {workspace}" and "Crew has been reconnecting by itself since {time}. Nothing reaches the workspace until it connects. You can connect now instead.", with **Connect now**. Once the first tries have failed, the title says what is wrong, and Crew goes on:
+
+- "Can’t reach {server}": "Crew keeps trying by itself. If your institution needs a VPN, check that it is on."
+- "Can’t connect to {server}": the reason, when Crew knows it, and "Crew keeps trying by itself."
+
+The workspace itself may be stopped on the server. A member reads "The workspace server isn’t running. Once {host} starts Crew, this computer connects by itself within a few minutes, or you can connect now."
+
+On a Mac or a Linux computer, one sign-in serves every workspace on the same server and login: when you sign in to one, Crew connects the others over it. Windows has no such shared sign-in.
+
+Staying connected also means that others see you online for longer, also when you are not using Crew ([What other people can see](privacy-and-security.md#what-other-people-can-see)).
+
+### When Crew waits for you
+
+Some things only you can do. Crew then stops its regular tries and waits for you. In some cases it still tries now and then, as the points below say. It opens no window and sends no notification. Choose **Connect to {workspace}**, or follow the screen in the main area.
+
+- **You chose Disconnect.** The workspace stays off until you connect it again.
+- **The server wants a password or a code.** Sign in. If yours asks every time, you sign in after every drop. Until you do, Crew may try again when you come back to Biorouter or change network, within the limits below.
+- **The server asks you to approve each login**, for example on your phone. Crew cannot see that question, only that the server does not finish. After two tries in a row like that, at least 10 minutes apart, it waits for you. The main area then says "{server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect." Each time you connect, it may try once more after the next drop.
+- **Your SSH agent asks you before each use.** Crew does not ask 1Password, Secretive, Bitwarden or gpg-agent in the background, and does not use a security key that wants a touch. On Windows, it asks only the SSH agent that comes with Windows. It connects by itself only with a key file that needs no question, or over a sign-in that is still open.
+- **The server refused earlier tries, and Crew does not know what it wants now.** This happens after a restart, or when other logins on the same server used up the limit below. The main area says "Sign in to {server}" and "The server refused a sign-in earlier, so Crew waits for you." Sign in.
+- **The server refused this computer's SSH key.** Here too, Crew may try again when you come back to Biorouter or change network, within the limits below.
+- **Crew cannot verify the server.** The main area says "Can’t verify the connection to {server}" and "An identity check failed, so Crew waits for you. Connect to see what it found." After you connect, follow [Server identity checks](#server-identity-checks). Crew tries once more on each new network, because a hotel's sign-in page is a common cause.
+- **The workspace has never connected on this computer.** Its address may be wrong, so Crew tries for an hour after you connect it, then waits for you.
+- **You were removed from the workspace, or its host deleted it.** Crew does not try again.
+- **The background service is stopped.** Open Biorouter. See [When you reopen Biorouter](#when-you-reopen-biorouter).
+
+Crew limits its own tries, so that a server that refuses them does not lock your account. In 24 hours it lets a server refuse two for each login, at least 20 minutes apart, and four for all logins there together. Both counts start again when you connect or sign in without typing anything, because your key is enough or you approve the login on your phone. When a limit is reached, Crew waits for you, for that login or for every login on that server.
+
+A chat with Crew access says "Crew is reconnecting by itself.", "Crew needs you to sign in." or "Crew is offline.", with **Connect now** or **Connect in Crew**. Both open Crew and connect. See [When Crew goes offline](agents-and-chat-access.md#when-crew-goes-offline).
 
 ## Sign in to the server
 
@@ -93,7 +122,7 @@ The chat can also open the Sign in window when the server refused this computer'
 
 ## Server identity checks
 
-Every server has a host key that proves its identity. Your computer keeps the keys it trusts in its known hosts file, `~/.ssh/known_hosts`. Crew connects only to a server whose key is there, and checks that the workspace key matches your invitation. Crew adds a key only when you choose **Trust this key** for a new key you checked, never a changed one. A failed check shows "Can’t verify server" and one of three screens.
+Every server has a host key that proves its identity. Your computer keeps the keys it trusts in its known hosts file, `~/.ssh/known_hosts`. Crew connects only to a server whose key is there, and checks that the workspace key matches your invitation. Crew adds a key only when you choose **Trust this key** for a new key you checked, never a changed one. A failed check shows "Can’t verify server" in the status row. When you connect, one of three screens says what failed.
 
 ### An unverified server
 
@@ -186,7 +215,7 @@ Choose the workspace name, then **Connection settings…**.
 Choose **Save connection**. A saved change ends the Crew access of chats on that server. In such a chat, choose **Grant access again**, or start a new chat.
 
 - A change to **Privacy**, **Institution**, **Connection name**, the agent access level or the work folder keeps the route to the server. If the workspace was connected, Crew reconnects at once.
-- A change to **Your server login**, **Port**, **Identity file** or **Jump hosts** disconnects the workspace. Choose **Connect to {workspace}** afterwards.
+- A change to **Your server login**, **Port**, **Identity file** or **Jump hosts** ends the connection and the sign-in that went with it. If you had the workspace connected, Crew then connects by itself with the new settings. If the server wants a password or a code, [sign in](#sign-in-to-the-server).
 
 A value Crew refuses gets a note under its field, which opens **Advanced** if it is there. An institution that does not match the workspace's gets, for example, "This connection is for stanford, but chen-lab belongs to ucsf. Use ucsf here."
 
@@ -208,7 +237,7 @@ When the host deletes a workspace, Crew on the server refuses every request for 
 
 From a terminal, commands answer `The host deleted this workspace on the server. Remove it from this computer with biorouter crew connections remove.` (code `crew_workspace_deleted`), and `connections remove` removes it without the host warning, since there is no workspace left to host.
 
-The file lasts until the server clears its temporary files, which many servers do when they restart. If you stayed offline until after that, Crew can't tell a deleted workspace from a stopped one, and shows the message for a stopped workspace (see [Automatic reconnection](#automatic-reconnection)). Ask your host, and remove the workspace from this computer if they deleted it.
+The file lasts until the server clears its temporary files, which many servers do when they restart. If you stayed offline until after that, Crew can't tell a deleted workspace from a stopped one, shows the message for a stopped workspace and keeps trying (see [Automatic reconnection](#automatic-reconnection)). Ask your host, and remove the workspace from this computer if they deleted it.
 
 ## A server that stopped saving
 
@@ -227,8 +256,8 @@ For messages on the join screen, see [Problems while you wait](joining-a-workspa
 
 | Message | What to do |
 |---|---|
-| "Can’t reach…" or "Couldn’t reach…" | Check that you are online, and on the VPN (virtual private network) if your institution requires one. Crew keeps trying for an hour. |
-| "Crew isn’t running on {server}" | The workspace is stopped on the server, for example after the server restarted. If you host it, the screen shows the line that starts it, with **Copy**: run it on the server, as [After the server restarts](hosting-a-workspace.md#after-the-server-restarts) shows. Otherwise, the screen says "The workspace server isn’t running. Once {host} starts Crew, this computer connects by itself within a few minutes, or you can connect now." Ask your host to start Crew if they have not. Crew tries every 30 seconds, so it connects within about a minute of the start. |
+| "Can’t reach…" or "Couldn’t reach…" | Check that you are online, and on the VPN (virtual private network) if your institution requires one. Crew keeps trying by itself, and tries at once when your network changes. |
+| "Crew isn’t running on {server}" | The workspace is stopped on the server, for example after the server restarted. If you host it, the screen shows the line that starts it, with **Copy**: run it on the server, as [After the server restarts](hosting-a-workspace.md#after-the-server-restarts) shows. Otherwise, the screen says "The workspace server isn’t running. Once {host} starts Crew, this computer connects by itself within a few minutes, or you can connect now." Ask your host to start Crew if they have not. Crew [keeps trying](#automatic-reconnection), so it connects within a few minutes of the start. |
 | "{server} refused this computer’s SSH key" | The server offered no password or code, so the Sign in window cannot help. Check **Your server login** and **Identity file** in **Connection settings…**, and ask IT which login and key to use. If your key has a passphrase and no SSH agent holds it, a chat can open the Sign in window for you to type that passphrase ([Sign in for a chat](#sign-in-for-a-chat)). |
 | "Can’t connect…", "Crew can’t connect." or "It didn’t connect" | Your server name may reach a different machine from the one that runs Crew. Ask your host. Otherwise, check **Connection settings…** with IT. |
 | "…asked you to sign in" | [Sign in](#sign-in-to-the-server). |

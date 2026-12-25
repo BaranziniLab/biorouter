@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectionBarCopy } from '../channel/copy';
 import { CrewHttpError } from '../crewApi';
 import { MEMBERSHIP_ENDED_CODE } from '../state/connectFailure';
+import { CREW_CHANGED_DEBOUNCE_MS } from '../state/useCrewChanges';
 import {
-  OFFLINE_FOLLOW_INTERVAL_MS,
-  OFFLINE_FOLLOW_WINDOW_MS,
+  CONNECTIONS_RELOAD_DEBOUNCE_MS,
+  CONNECTIONS_SAFETY_READ_MS,
   RECONNECTING_AFTER_MS,
 } from '../state/useCrewConnections';
 import { installResizeObserverStub } from '../test/crewTestUtils';
@@ -18,6 +19,7 @@ import {
   renderCrew,
   renderedStatuses,
   richMessages,
+  tellOfLinkChange,
   type ScriptedDaemon,
 } from './harness';
 
@@ -40,14 +42,11 @@ vi.mock('../CrewAuthentication', () => ({ default: () => <div /> }));
 installResizeObserverStub();
 
 /**
- * Live QA round 4, Q4-02 (P1) and Q4-07 (SECURITY-SENSITIVE). The daemon now re-dials a dropped
- * bridge, and a Connect that failed on the network, every few minutes for an hour (Q4-01,
- * D-KEEPALIVE). Crew used to stop reading the saved record 5 minutes after a loss, and never read
- * it after a failed Connect, so "Can't connect" stayed on screen long after the daemon had
- * reconnected while the chat already said Crew was live. Now, while Crew shows the connection
- * offline, it reads the record every 15 s (while the window is visible) for up to an hour, and
- * observes again the moment the daemon says connected. It only ever READS: nothing here connects
- * except the person's own click.
+ * Live QA round 4, Q4-02 (P1) and Q4-07 (SECURITY-SENSITIVE). The daemon connects a dropped
+ * workspace again by itself for as long as the person wants it, and "Can't connect" must not stay
+ * on screen after it did. It says so in the change feed, and Crew reads the saved record and
+ * observes again; a read once a minute covers a change that was missed. Crew only ever READS:
+ * nothing here connects except the person's own click.
  */
 
 const DAEMON_SENTENCE =
@@ -103,6 +102,21 @@ function dropTheBridge(
 /** The daemon's own re-dial got through: the record says connected again. */
 function daemonRedialled() {
   saved = { ...connection, status: 'connected' };
+}
+
+/** The re-dial got through and the change feed says so, as the daemon tells it. */
+async function daemonRedialledAndSaidSo() {
+  daemonRedialled();
+  tellOfLinkChange(connection.id);
+  await wait(CREW_CHANGED_DEBOUNCE_MS);
+}
+
+const HOUR_MS = 60 * 60_000;
+/** Nothing follows a connection by reading in a loop: over `ms`, one read a minute at the most. */
+async function expectQuiet(ms: number) {
+  const before = reads();
+  await wait(ms);
+  expect(reads() - before).toBeLessThanOrEqual(Math.ceil(ms / CONNECTIONS_SAFETY_READ_MS));
 }
 
 beforeEach(() => {
@@ -168,7 +182,7 @@ afterEach(() => {
 });
 
 describe('following the daemon’s re-dial while Crew shows a connection offline (Q4-02)', () => {
-  it('after the person’s Connect failed: back by itself within 15 s of the re-dial, no click', async () => {
+  it('after the person’s Connect failed: back by itself once the daemon is, no click', async () => {
     saved = { ...connection, status: 'disconnected' };
     renderCrew();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
@@ -186,8 +200,7 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
     networkUp = true;
     await wait(40_000);
     expect(currentCrew().status).toBe('cant-connect');
-    daemonRedialled();
-    await wait(15_000);
+    await daemonRedialledAndSaidSo();
 
     await channelReady();
     expect(currentCrew().status).toBe('connected');
@@ -195,13 +208,10 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
     expect(observations()).toBeGreaterThan(before);
     // The one connect is still the person's own.
     expect(connects()).toBe(1);
-    // And the reads stop once it is back.
-    const after = reads();
-    await wait(10 * 60_000);
-    expect(reads()).toBe(after);
+    await expectQuiet(10 * 60_000);
   });
 
-  it('after a drop while watching: back by itself within 15 s of the re-dial, never a connect', async () => {
+  it('after a drop while watching: back by itself once the daemon is, never a connect', async () => {
     renderCrew();
     await channelReady();
 
@@ -210,9 +220,21 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
 
     await wait(40_000);
     expect(currentCrew().screen).toBe('offline');
-    daemonRedialled();
-    await wait(15_000);
+    await daemonRedialledAndSaidSo();
 
+    await channelReady();
+    expect(currentCrew().status).toBe('connected');
+    expect(connects()).toBe(0);
+  });
+
+  it('comes back within a minute when the change was missed', async () => {
+    renderCrew();
+    await channelReady();
+    dropTheBridge();
+    await waitFor(() => expect(currentCrew().screen).toBe('offline'));
+
+    daemonRedialled();
+    await wait(CONNECTIONS_SAFETY_READ_MS);
     await channelReady();
     expect(currentCrew().status).toBe('connected');
     expect(connects()).toBe(0);
@@ -231,7 +253,7 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
 
     daemonRedialled();
     setVisibility('visible');
-    await wait(0);
+    await wait(CONNECTIONS_RELOAD_DEBOUNCE_MS);
     expect(reads()).toBeGreaterThan(hidden);
     await channelReady();
     expect(connects()).toBe(0);
@@ -248,13 +270,13 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
     act(() => {
       window.dispatchEvent(new Event('online'));
     });
-    await wait(0);
+    await wait(CONNECTIONS_RELOAD_DEBOUNCE_MS);
     expect(reads()).toBe(before + 1);
     await channelReady();
     expect(connects()).toBe(0);
   });
 
-  it('reads nothing after this window’s own Disconnect', async () => {
+  it('never observes again, or connects, after this window’s own Disconnect', async () => {
     renderCrew();
     await channelReady();
     await act(async () => {
@@ -262,28 +284,30 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
     });
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
 
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(before);
+    const observed = observations();
+    await expectQuiet(HOUR_MS);
+    expect(observations()).toBe(observed);
     expect(connects()).toBe(0);
+    expect(currentCrew().screen).toBe('offline');
   });
 
-  it('ends at a Disconnect pressed while it follows', async () => {
+  it('nor after a Disconnect pressed while the daemon was still trying', async () => {
     renderCrew();
     await channelReady();
     dropTheBridge();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
-    await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+    await wait(40_000);
 
     await act(async () => {
       await currentCrew().disconnect();
     });
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(before);
+    const observed = observations();
+    await expectQuiet(HOUR_MS);
+    expect(observations()).toBe(observed);
+    expect(connects()).toBe(0);
   });
 
-  it('never follows a membership the workspace ended', async () => {
+  it('never observes a membership the workspace ended again', async () => {
     renderCrew();
     await channelReady();
     dropTheBridge({
@@ -293,30 +317,30 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
     });
     await waitFor(() => expect(currentCrew().refreshError).not.toBeNull());
 
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(before);
+    const observed = observations();
+    // Not even when the saved record says connected.
+    saved = { ...connection, status: 'connected', last_error_code: MEMBERSHIP_ENDED_CODE };
+    tellOfLinkChange(connection.id);
+    await wait(CREW_CHANGED_DEBOUNCE_MS);
+    await expectQuiet(HOUR_MS);
+    expect(observations()).toBe(observed);
     expect(connects()).toBe(0);
   });
 
-  it('stops after an hour, the daemon’s own retry window', async () => {
+  it('comes back however long it took: the daemon has no hour to keep to', async () => {
     renderCrew();
     await channelReady();
     dropTheBridge();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
 
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    const followed = reads() - before;
-    const expected = OFFLINE_FOLLOW_WINDOW_MS / OFFLINE_FOLLOW_INTERVAL_MS;
-    expect(followed).toBeGreaterThanOrEqual(expected - 2);
-    expect(followed).toBeLessThanOrEqual(expected);
-
-    const ended = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(ended);
-    expect(connects()).toBe(0);
+    await expectQuiet(9 * HOUR_MS);
     expect(currentCrew().screen).toBe('offline');
+    expect(connects()).toBe(0);
+
+    await daemonRedialledAndSaidSo();
+    await channelReady();
+    expect(currentCrew().status).toBe('connected');
+    expect(connects()).toBe(0);
   });
 });
 
@@ -325,8 +349,8 @@ describe('following the daemon’s re-dial while Crew shows a connection offline
  * seconds later. The daemon re-dialled fifteen seconds after that, and Crew still said "Offline"
  * eleven and a half minutes on, with the window visible and no click: the follow was armed only
  * by a loss Crew was on screen for, or by a failed Connect. Only Bob's own Connect cleared it, and
- * that replaced a working bridge. Now Crew follows the saved record whenever it finds the selected
- * connection disconnected — and still only reads: nothing here connects.
+ * that replaced a working bridge. Now Crew observes the selected connection again whenever its saved
+ * record turns connected, and still only reads: nothing here connects.
  */
 describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
   it('follows the daemon’s re-dial when Crew opens on a disconnected connection, with no click', async () => {
@@ -337,16 +361,12 @@ describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
     // The daemon's re-dial lands 25 s after Crew opened; nobody clicks anything.
     await wait(25_000);
     expect(currentCrew().screen).toBe('offline');
-    daemonRedialled();
-    await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+    await daemonRedialledAndSaidSo();
 
     await channelReady();
     expect(currentCrew().status).toBe('connected');
     expect(connects()).toBe(0);
-    // And the reads stop once it is back.
-    const after = reads();
-    await wait(10 * 60_000);
-    expect(reads()).toBe(after);
+    await expectQuiet(10 * 60_000);
   });
 
   it('follows it when the drop happened while Crew was not on screen', async () => {
@@ -359,8 +379,7 @@ describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
 
     renderCrew();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
-    daemonRedialled();
-    await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+    await daemonRedialledAndSaidSo();
 
     await channelReady();
     expect(currentCrew().status).toBe('connected');
@@ -379,9 +398,7 @@ describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
 
     renderCrew();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(before);
+    await expectQuiet(HOUR_MS);
     expect(connects()).toBe(0);
     expect(currentCrew().screen).toBe('offline');
   });
@@ -403,8 +420,7 @@ describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
 
     renderCrew();
     await waitFor(() => expect(currentCrew().screen).toBe('offline'));
-    daemonRedialled();
-    await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+    await daemonRedialledAndSaidSo();
     await channelReady();
     expect(currentCrew().status).toBe('connected');
     // The one connect is the person's own.
@@ -415,9 +431,7 @@ describe('Crew opened after the connection dropped elsewhere (NEW-2)', () => {
     saved = { ...connection, status: 'disconnected', last_error_code: MEMBERSHIP_ENDED_CODE };
     renderCrew();
     await waitFor(() => expect(currentCrew().connectionsState).toBe('loaded'));
-    const before = reads();
-    await wait(OFFLINE_FOLLOW_WINDOW_MS);
-    expect(reads()).toBe(before);
+    await expectQuiet(HOUR_MS);
     expect(connects()).toBe(0);
   });
 });
@@ -462,8 +476,7 @@ describe('a failed Connect’s note after Crew reconnects by itself (NEW-1)', ()
 
     // The network returns and the daemon's own retry gets through; nobody clicks.
     networkUp = true;
-    daemonRedialled();
-    await wait(15_000);
+    await daemonRedialledAndSaidSo();
     await channelReady();
     expect(currentCrew().status).toBe('connected');
 

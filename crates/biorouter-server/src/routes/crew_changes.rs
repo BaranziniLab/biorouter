@@ -45,13 +45,14 @@ const WORKSPACE_REQUEST_LIMIT: usize = 2 * 1024 * 1024;
 const UNSHOWN_WORKSPACE_CHANGES: [&str; 1] = ["channel.read"];
 
 /// The Crew routes that take a POST but change nothing: watching a workspace, resolving names,
-/// planning a sign-in and previewing an image. They are asked often, and a change announced for
+/// planning a sign-in, previewing an image, and saying that now is a good time to connect. They are asked often, and a change announced for
 /// each would have every open Crew view read everything again for nothing.
-const READS_BY_POST: [&str; 4] = [
+const READS_BY_POST: [&str; 5] = [
     "/crew/connections/{id}/observe",
     "/crew/resolve",
     "/crew/connections/{id}/auth-plan",
     "/crew/transfers/preview",
+    "/crew/try-now",
 ];
 
 /// The kind a change made through a route is announced with, when the route does what one
@@ -136,7 +137,7 @@ fn refusal(code: &str, error: &str) -> Response {
     path = "/crew/changes",
     params(CrewChangesQuery),
     responses(
-        (status = 200, description = "The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, or a setup job's new state. With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it", body = CrewChangesDelta),
+        (status = 200, description = "The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, a setup job's new state, a connection that stands differently (`link`), or a server that reads by another name (`server_name`). With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it", body = CrewChangesDelta),
         (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError)
     ),
     tag = "Crew"

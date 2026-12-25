@@ -1648,7 +1648,9 @@ export type CrewChange = {
     /**
      * What changed: a `crew__change` action (`channels_create`, `grants_revoke`, `rejoin`), a
      * setup job's new state (`setup_running`, `setup_needs_sign_in`, `setup_finished`,
-     * `setup_failed`, `setup_cancelled`), or `route` for any other change a Crew route made.
+     * `setup_failed`, `setup_cancelled`), `link` when a connection stands differently (its
+     * `link` in `GET /crew/connections`), `server_name` when servers read by another name, or
+     * `route` for any other change a Crew route made.
      */
     kind: string;
     /**
@@ -1719,6 +1721,7 @@ export type CrewConnectionView = Connection & {
      */
     account_identity?: boolean | null;
     last_error_code?: CrewErrorCode | null;
+    link: CrewLink;
     /**
      * Devices of the person's account added since this computer last saw the account's
      * devices, with how and when each was added, until the person acknowledges them
@@ -1730,7 +1733,8 @@ export type CrewConnectionView = Connection & {
     /**
      * What to call the connection's server on screen (D-ALIAS): the person's own SSH alias
      * for its address when one maps to it, else the host. Display only, and never saved, so
-     * it never enters the connection's binding or an invitation.
+     * it never enters the connection's binding or an invitation. A name that is not known yet
+     * is looked up meanwhile, and `GET /crew/changes` then says `server_name`.
      */
     server_label: string;
     server_storage?: ServerStorage | null;
@@ -1901,7 +1905,7 @@ export type CrewError = {
  * SSH settings check refuses the route to a server (a jump host without
  * `StrictHostKeyChecking yes`, say); no route answers it.
  */
-export type CrewErrorCode = 'crew_user_action_required' | 'crew_human_authority_unavailable' | 'crew_request_invalid' | 'crew_request_refused' | 'crew_credential_store_unavailable' | 'crew_credential_store_refused' | 'crew_registry_unreadable' | 'crew_connection_not_found' | 'crew_connection_required' | 'crew_not_connected' | 'crew_membership_ended' | 'crew_ssh_auth_required' | 'crew_ssh_key_refused' | 'crew_ssh_host_key_unknown' | 'crew_ssh_host_key_changed' | 'crew_ssh_unreachable' | 'crew_ssh_failed' | 'crew_ssh_settings_refused' | 'crew_bridge_missing' | 'crew_broker_not_running' | 'crew_handoff_failed' | 'crew_workspace_identity_mismatch' | 'crew_workspace_deleted' | 'crew_device_key_missing' | 'crew_device_not_recognized' | 'crew_account_unsupported' | 'crew_not_sent' | 'crew_outcome_unknown' | 'crew_reconnecting' | 'crew_mode_mismatch' | 'crew_institution_mismatch' | 'crew_public_model_refused' | 'crew_channel_not_in_workspace' | 'crew_model_fixed' | 'crew_typed_run_required' | 'crew_invalid_selector' | 'unknown_name' | 'ambiguous_name' | 'crew_idempotency_conflict' | 'crew_start_outcome_unknown' | 'crew_cancel_persistence_failed' | 'crew_session_unavailable' | 'crew_revocation_unconfirmed' | 'crew_revocation_not_saved' | 'crew_grant_not_found' | 'crew_grant_other_connection' | 'crew_grant_replaced' | 'crew_grant_ended' | 'crew_usage_limit_reached' | 'crew_read_consent_required' | 'crew_not_found' | 'crew_profile_refused' | 'crew_transfer_refused' | 'crew_file_is_credential' | 'crew_file_name_hidden' | 'crew_file_name_invisible' | 'crew_folder_shared' | 'crew_destination_is_folder' | 'crew_destination_exists' | 'crew_file_is_program' | 'observer_capacity_reached' | 'crew_invitation_invalid' | 'crew_invitation_conflict' | 'crew_connection_exists' | 'crew_join_unsupported' | 'crew_join_not_approved' | 'crew_join_code_mismatch' | 'crew_join_not_invited' | 'crew_join_expired' | 'crew_join_replaced' | 'crew_join_account_changed' | 'crew_join_device_conflict' | 'crew_join_identity_conflict' | 'crew_join_refused' | 'crew_join_removed' | 'crew_host_setup_unknown' | 'crew_host_setup_used' | 'crew_host_start_busy' | 'crew_host_start_not_found' | 'crew_host_start_timed_out' | 'crew_host_start_cancelled' | 'crew_setup_busy' | 'crew_setup_not_found' | 'crew_setup_cancelled' | 'crew_setup_timed_out' | 'crew_setup_sign_in_expired' | 'crew_setup_not_waiting_for_sign_in' | 'crew_setup_server_unreadable' | 'crew_setup_start_failed' | 'crew_setup_changed' | 'crew_host_storage_unsafe' | 'crew_host_name_in_use' | 'crew_server_probe_unsupported' | 'crew_install_artifact_unavailable' | 'crew_install_unsupported_platform' | 'crew_install_dependency_missing' | 'crew_install_incompatible' | 'crew_install_unexpected_target' | 'crew_install_checksum_tool_missing' | 'crew_install_no_space' | 'crew_install_permission_denied' | 'crew_install_busy' | 'crew_install_transfer_incomplete' | 'crew_install_checksum_mismatch' | 'crew_install_outcome_unknown';
+export type CrewErrorCode = 'crew_user_action_required' | 'crew_human_authority_unavailable' | 'crew_request_invalid' | 'crew_request_refused' | 'crew_credential_store_unavailable' | 'crew_credential_store_refused' | 'crew_registry_unreadable' | 'crew_connection_not_found' | 'crew_connection_required' | 'crew_not_connected' | 'crew_disconnect_not_saved' | 'crew_membership_ended' | 'crew_ssh_auth_required' | 'crew_ssh_key_refused' | 'crew_ssh_host_key_unknown' | 'crew_ssh_host_key_changed' | 'crew_ssh_unreachable' | 'crew_ssh_failed' | 'crew_ssh_settings_refused' | 'crew_bridge_missing' | 'crew_broker_not_running' | 'crew_handoff_failed' | 'crew_workspace_identity_mismatch' | 'crew_workspace_deleted' | 'crew_device_key_missing' | 'crew_device_not_recognized' | 'crew_account_unsupported' | 'crew_not_sent' | 'crew_outcome_unknown' | 'crew_reconnecting' | 'crew_mode_mismatch' | 'crew_institution_mismatch' | 'crew_public_model_refused' | 'crew_channel_not_in_workspace' | 'crew_model_fixed' | 'crew_typed_run_required' | 'crew_invalid_selector' | 'unknown_name' | 'ambiguous_name' | 'crew_idempotency_conflict' | 'crew_start_outcome_unknown' | 'crew_cancel_persistence_failed' | 'crew_session_unavailable' | 'crew_revocation_unconfirmed' | 'crew_revocation_not_saved' | 'crew_grant_not_found' | 'crew_grant_other_connection' | 'crew_grant_replaced' | 'crew_grant_ended' | 'crew_usage_limit_reached' | 'crew_read_consent_required' | 'crew_not_found' | 'crew_profile_refused' | 'crew_transfer_refused' | 'crew_file_is_credential' | 'crew_file_name_hidden' | 'crew_file_name_invisible' | 'crew_folder_shared' | 'crew_destination_is_folder' | 'crew_destination_exists' | 'crew_file_is_program' | 'observer_capacity_reached' | 'crew_invitation_invalid' | 'crew_invitation_conflict' | 'crew_connection_exists' | 'crew_join_unsupported' | 'crew_join_not_approved' | 'crew_join_code_mismatch' | 'crew_join_not_invited' | 'crew_join_expired' | 'crew_join_replaced' | 'crew_join_account_changed' | 'crew_join_device_conflict' | 'crew_join_identity_conflict' | 'crew_join_refused' | 'crew_join_removed' | 'crew_host_setup_unknown' | 'crew_host_setup_used' | 'crew_host_start_busy' | 'crew_host_start_not_found' | 'crew_host_start_timed_out' | 'crew_host_start_cancelled' | 'crew_setup_busy' | 'crew_setup_not_found' | 'crew_setup_cancelled' | 'crew_setup_timed_out' | 'crew_setup_sign_in_expired' | 'crew_setup_not_waiting_for_sign_in' | 'crew_setup_server_unreadable' | 'crew_setup_start_failed' | 'crew_setup_changed' | 'crew_host_storage_unsafe' | 'crew_host_name_in_use' | 'crew_server_probe_unsupported' | 'crew_install_artifact_unavailable' | 'crew_install_unsupported_platform' | 'crew_install_dependency_missing' | 'crew_install_incompatible' | 'crew_install_unexpected_target' | 'crew_install_checksum_tool_missing' | 'crew_install_no_space' | 'crew_install_permission_denied' | 'crew_install_busy' | 'crew_install_transfer_incomplete' | 'crew_install_checksum_mismatch' | 'crew_install_outcome_unknown';
 
 /**
  * `DELETE /crew/files/{capability_id}`.
@@ -1973,6 +1977,35 @@ export type CrewInstitutionRefusal = {
      */
     workspace_institution?: string | null;
 };
+
+/**
+ * How a connection stands. Times are in seconds since 1970.
+ */
+export type CrewLink = {
+    /**
+     * Whether Biorouter may read this workspace by itself. When it may not, reading would make
+     * this computer ask the person for the device key.
+     */
+    background_reads: boolean;
+    /**
+     * When it is tried again by itself. Absent while it is being tried, and when nothing is
+     * planned.
+     */
+    next_try?: number | null;
+    reason?: CrewLinkReason | null;
+    /**
+     * Since when it has been in this state, as far as this Biorouter saw.
+     */
+    since: number;
+    state: CrewLinkState;
+};
+
+/**
+ * Why a connection is not up.
+ */
+export type CrewLinkReason = 'network' | 'broker_stopped' | 'closed_early' | 'account_full' | 'stalled' | 'local_fault' | 'bridge_missing' | 'bridge_ended' | 'sign_in_needed' | 'key_refused' | 'refused_earlier' | 'host_key_unknown' | 'host_key_changed' | 'identity_mismatch' | 'policy_refused' | 'person' | 'deleted' | 'membership_ended';
+
+export type CrewLinkState = 'connected' | 'reconnecting' | 'retrying' | 'needs_you' | 'off' | 'ended';
 
 /**
  * One chat's consent to read a connection's workspace as the person, as
@@ -2192,6 +2225,18 @@ export type CrewTransferForgotten = {
 export type CrewTransferList = {
     transfers: Array<Receipt>;
 };
+
+/**
+ * `POST /crew/try-now`.
+ */
+export type CrewTryNow = {
+    why: CrewTryNowReason;
+};
+
+/**
+ * What happened on this computer.
+ */
+export type CrewTryNowReason = 'woke' | 'unlocked' | 'network' | 'app' | 'crew';
 
 /**
  * What a [`CrewStepRequest::Vault`] card does with Crew's vault.
@@ -13705,7 +13750,7 @@ export type CrewChangesError = CrewChangesErrors[keyof CrewChangesErrors];
 
 export type CrewChangesResponses = {
     /**
-     * The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, or a setup job's new state. With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it
+     * The changes after `since`, by kind and ID only: a `crew__change` that ran, a change a Crew route made, a setup job's new state, a connection that stands differently (`link`), or a server that reads by another name (`server_name`). With no `since`, where the feed stands now and no changes. `truncated` means the reader fell behind or the daemon restarted: read everything again. A change names no name and no content; read what changed through the route that shows it
      */
     200: CrewChangesDelta;
 };
@@ -13734,7 +13779,7 @@ export type CrewListConnectionsError = CrewListConnectionsErrors[keyof CrewListC
 
 export type CrewListConnectionsResponses = {
     /**
-     * Every connection saved on this computer, each with `server_label`, the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say
+     * Every connection saved on this computer, each with `link`, how it stands: `state` is `connected`, `reconnecting` (it was cut, or Biorouter just started, and Crew connects it again by itself), `retrying` (that failed three times or more, and goes on), `needs_you` (only the person or a change on this computer helps), `off` (disconnected, or never connected) or `ended`; `reason` says why it is not up. `status` stays `connected` or `disconnected` for older clients. `server_label` is the person's own name for its server (their SSH alias when one maps to the address, else the host; display only), as last known: the list never waits for a name, and `GET /crew/changes` says `server_name` when one changes; and `last_error_code` when the daemon has a code for `last_error`: `crew_membership_ended` (the workspace refused this computer or its person as no longer a member, so the daemon stops dialling it), an SSH failure's code or `crew_workspace_identity_mismatch`. `server_storage` says when a connected workspace's server has stopped saving changes (`code` `storage_full` or `storage_failed`, `since` when); `null` while it saves or when that is not known. `server_access` says what agents can do on the server as the last connect found (whether full access is available, whether commands can be confined, the bridge's version, account and home); `null` before the first connect. `workspace_deleted` is `true` once the workspace answered `crew_workspace_deleted`: its host deleted it, so the person can only remove it from this computer. `new_devices` lists devices of the person's account added since this computer last saw them, with how and when each was added, until `POST /crew/connections/{id}/devices/acknowledge`. `account_identity` is `true` when the workspace's server takes joining by account (any computer that signs in to the server as the account can open the workspace again, so removing the host's last computer no longer ends the host controls), `false` for an older server, and `null` while not connected. `server_version` is the workspace broker's version as its last verified `hello` said (unsigned, display only), `null` while not connected or from an older broker that does not say
      */
     200: CrewConnectionList;
 };
@@ -14079,13 +14124,20 @@ export type CrewConnectData = {
          */
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Connect only to ask the workspace something. That is not a person's Connect: whether it is
+         * to stay connected is as it was, and one that is not is disconnected again after a short
+         * while.
+         */
+        look?: boolean;
+    };
     url: '/crew/connections/{id}/connect';
 };
 
 export type CrewConnectErrors = {
     /**
-     * `code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, or `crew_request_refused`
+     * `code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, `crew_request_invalid` for an unknown query parameter, or `crew_request_refused`
      */
     400: CrewError;
     /**
@@ -14226,6 +14278,10 @@ export type CrewDisconnectErrors = {
      * No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key
      */
     403: CrewError;
+    /**
+     * `crew_disconnect_not_saved`: it is disconnected, but that could not be written to this computer's disk, so it may connect again when Biorouter restarts
+     */
+    500: CrewError;
 };
 
 export type CrewDisconnectError = CrewDisconnectErrors[keyof CrewDisconnectErrors];
@@ -16000,6 +16056,43 @@ export type CrewTransferResumeResponses = {
 };
 
 export type CrewTransferResumeResponse = CrewTransferResumeResponses[keyof CrewTransferResumeResponses];
+
+export type CrewTryNowData = {
+    body: CrewTryNow;
+    path?: never;
+    query?: never;
+    url: '/crew/try-now';
+};
+
+export type CrewTryNowErrors = {
+    /**
+     * `crew_request_invalid`: a body that is not JSON
+     */
+    400: CrewError;
+    /**
+     * No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key
+     */
+    403: CrewError;
+    /**
+     * `crew_request_invalid`: the body is not sent as `application/json`
+     */
+    415: CrewError;
+    /**
+     * `crew_request_invalid`: `why` is missing or not one of its words; `detail` says which
+     */
+    422: CrewError;
+};
+
+export type CrewTryNowError = CrewTryNowErrors[keyof CrewTryNowErrors];
+
+export type CrewTryNowResponses = {
+    /**
+     * Noted. What waits is tried again, as far as the limits that protect the person's accounts allow. Nothing here waits for that, and nothing the person disconnected is connected. `GET /crew/changes` says how it goes
+     */
+    204: void;
+};
+
+export type CrewTryNowResponse = CrewTryNowResponses[keyof CrewTryNowResponses];
 
 export type DecideData = {
     body: DecideRequest;

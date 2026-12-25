@@ -570,7 +570,7 @@ describe('a chat whose Crew connection is offline', () => {
 
     const note = await screen.findByTestId('crew-chat-access-offline');
     expect(note).toHaveTextContent(
-      'Crew is offline. It will reconnect by itself when the network is back.'
+      'Crew is offline. It will reconnect by itself when the server can be reached.'
     );
     expect(note).not.toHaveTextContent('until you connect');
     expect(screen.getByTestId('blocked')).toHaveTextContent('false');
@@ -642,6 +642,41 @@ describe('a chat whose Crew connection is offline', () => {
     expect(
       within(note).getByRole('button', { name: accessCopy.chatConnectInCrew })
     ).toBeInTheDocument();
+  });
+
+  it('says Crew is reconnecting while it goes on by itself, and asks again when it stops', async () => {
+    rememberChannelLabels('conn-1', new Map([['channel-1', '#general']]), ['channel-1']);
+    const row = (state: string, reason: string) => ({
+      ...connection,
+      status: 'disconnected',
+      last_error: 'Crew isn’t running on hpc.',
+      last_error_code: 'crew_broker_not_running',
+      link: { background_reads: true, reason, since: 1_800_000_000, state },
+    });
+    const daemon = {
+      connections: [row('retrying', 'broker_stopped')],
+      grants: () => [grantRow({ session_id: 'chat-1' })],
+    };
+    installDaemon(daemon);
+    renderChat();
+
+    const note = await screen.findByTestId('crew-chat-access-offline');
+    expect(note).toHaveTextContent('Crew is reconnecting by itself.');
+    expect(within(note).getByRole('button', { name: 'Connect now' })).toBeVisible();
+    expect(within(note).getByRole('button', { name: accessCopy.revokeButton })).toBeVisible();
+    expect(screen.getByTestId('blocked')).toHaveTextContent('false');
+
+    // Nothing but the link moved: the bar still follows it.
+    daemon.connections = [row('needs_you', 'sign_in_needed')];
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('crew-chat-access-offline')).toHaveTextContent(
+        'Crew needs you to sign in. This chat can’t read or post in #general until you do.'
+      )
+    );
+    expect(screen.getByRole('button', { name: 'Connect in Crew' })).toBeVisible();
   });
 
   it('classifies the cause from the daemon’s answer and the computer’s network', () => {
