@@ -158,6 +158,7 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// `-O check` finds and `-O exit` ends; masters are not counted as spawns. With
 /// `ends-when-asked` under the root, one ends right after it answered a check, and with
 /// `silent-once` the next check gets no answer, or with `slow-check` one after a second. While
+/// `no-room` is there, a master answers and takes no bridge. While
 /// `needs-sign-in` is there, a bridge that goes over no master is refused. Every bridge leaves
 /// its arguments in `args-<spawn>`, and the name of the socket it went over in `over-<spawn>`.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
@@ -251,6 +252,7 @@ case "$asked" in
     [ -n "$over" ] && rm -f "$signed_in" "$socket" && kill "$over"
     exit 0 ;;
 esac
+[ -e "$root/no-room" ] && over=''
 n=$(cat "$root/spawns" 2>/dev/null || echo 0)
 n=$((n+1))
 printf '%s\n' "$n" > "$root/spawns"
@@ -6347,6 +6349,80 @@ async fn a_slow_sign_in_is_asked_again_before_the_person_is() {
     assert_eq!(spawns(&f.root), before + 1);
     let own = Some(socket_of(&f, CONNECTION_ID));
     assert_eq!(went_over(&f.root, before + 1), own);
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
+/// The same for a sign-in that was made for another workspace.
+#[tokio::test]
+async fn a_slow_shared_sign_in_is_asked_again_before_the_person_is() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = after_a_typed_sign_in("slow-shared").await;
+    also_saved(&f, SECOND, |_| ()).await;
+    f.manager.connect(SECOND).await.unwrap();
+    let before = spawns(&f.root);
+    let shared = Some(socket_of(&f, CONNECTION_ID));
+    assert_eq!(went_over(&f.root, before), shared);
+    fs::write(f.root.join("silent-once"), "").unwrap();
+    end_bridge(&f.root, before);
+    let is_back = async || {
+        assert_ne!(state_of(&f.manager, SECOND), LinkState::NeedsYou);
+        spawns(&f.root) > before && is_up(&f.manager, SECOND).await
+    };
+    until_within(Duration::from_secs(30), "it is back", is_back).await;
+    assert!(!f.root.join("silent-once").exists());
+    assert_eq!(spawns(&f.root), before + 1);
+    assert_eq!(went_over(&f.root, before + 1), shared);
+    for id in [CONNECTION_ID, SECOND] {
+        f.manager.disconnect(id).await.unwrap();
+    }
+}
+
+/// A server lets only so many bridges share a sign-in. The dial after one that was turned away
+/// signs in afresh although a sign-in is there: a key that works then has worked, and the limits
+/// hold.
+#[tokio::test]
+async fn a_dial_round_a_live_sign_in_is_a_sign_in_of_its_own() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = after_a_typed_sign_in("no-room").await;
+    fs::remove_file(f.root.join("needs-sign-in")).unwrap();
+    fs::write(f.root.join("no-room"), "").unwrap();
+    let logins = f.manager.keeper.get().unwrap().logins_of(CONNECTION_ID);
+    let on_record = |refused_at: &[u64], silent: u32| {
+        let record = |saved: &mut Saved| {
+            saved.servers.clear();
+            for login in &logins {
+                let login = saved.logins.entry(login.clone()).or_default();
+                login.refused_at = refused_at.to_vec();
+                login.silent = silent;
+            }
+        };
+        f.manager.choices.change(record).unwrap();
+    };
+
+    // The login did not answer once.
+    on_record(&[], 1);
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    until(async || spawns(&f.root) > before + 1 && is_up(&f.manager, CONNECTION_ID).await).await;
+    assert_eq!(spawns(&f.root), before + 2);
+    assert!(runs(signed_in_as(&f, CONNECTION_ID)));
+    until(async || {
+        let logins = &f.manager.choices.read().logins;
+        logins.values().all(|login| login.silent == 0)
+    })
+    .await;
+
+    // The server refused it a minute ago.
+    on_record(&[dial::since_1970().as_secs() - 70], 0);
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
+    a_while().await;
+    assert_eq!(spawns(&f.root), before + 1, "only the one over the sign-in");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 
