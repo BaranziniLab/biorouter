@@ -670,11 +670,18 @@ shared state.
   a private chat can have written them, when a page opens on a public main agent or at the first
   call, and the copy begins empty if one can. The page then says at its opening that private
   conversations have files of their own. Every private chat counts, a sub-agent, a scheduled run or
-  a terminal chat too, because any chat can change any application: a chat of the application by a
-  call of `files_write` or `compute`, the chat that built it by a call that names `workspace/`, and
-  every other chat by an `update_app` or `create_app` of this application with a file of
-  `workspace`. A script with such a call counts for every application. A call that was refused, or
-  whose tool the chat did not have, does not.
+  a terminal chat too, because any chat can change any application:
+  - A chat of the application counts by a call of `files_write` or `compute`. When its row says that
+    it is one, it also counts by any call of a shell or of `text_editor`, and by a call of any other
+    tool that names `workspace/`. An application can have such tools. A shell and `text_editor` work
+    in the folder that Biorouter was started in, which can be `workspace` itself, so their calls
+    count whatever they name.
+  - The chat that built the application counts by a call that names `workspace/`.
+  - Every other chat counts by an `update_app` or `create_app` of this application with a file of
+    `workspace`. A script with one of the two and the word `workspace` counts for every application.
+  - A script that names one of the other tools counts like a call of it.
+  - A call whose tool the chat did not have does not count, and neither does a call of
+    `files_write`, `update_app` or `create_app` that was refused.
 - **Whose chat it is, when its row has no mark.** Biorouter 1.96.0 and earlier did not write the
   mark `brsdk_app`, and the title of a chat replaces the name `app:<id>` that the daemon gave it.
   The column `external_key` says it on every version and never changes: `app:<id>:<client>`, since
@@ -682,7 +689,10 @@ shared state.
   is asked first, then the key, then the name (`next_turn.rs`). For the files a wrong no is the
   worse answer: a chat of a deleted application with the same id counts, and so does a chat that
   used `files_write` or `compute` and says nothing about its application, because its page sent no
-  client id or because it is a copy. Such a chat counts for every application.
+  client id or because it is a copy. Such a chat counts for every application, and a script in it
+  that only names `files_write` or a tool of `compute` is enough. A shell, `text_editor` and the
+  name `workspace/` do not count there. Many private chats of a person have them, and each would
+  count for every application.
 - **A conversation from Biorouter 1.96.0 or earlier is judged when it is opened next**, before its
   saved state is sent to the page: it is private when one of its rows is, or when it has a saved
   state and the main agent's own model is private. Its main chat is then classified private with
@@ -705,7 +715,9 @@ What this does not cover:
 - What the page's code keeps in the browser or hands to another open page, and what a person types.
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
 - Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since,
-  and bases that were recorded as public although they hold private text.
+  or when it wrote them with a shell or `text_editor` and its row does not say of which application
+  it is. The row of a sub-agent does not.
+- Bases that were recorded as public although they hold private text.
 - Files a private chat writes in Biorouter 1.96.0 or earlier after this version has already judged
   the application, when a person goes back to the older version and updates again.
 - What a public conversation read from a private file in Biorouter 1.96.0 or earlier. Its model was
