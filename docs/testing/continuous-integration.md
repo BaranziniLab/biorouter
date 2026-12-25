@@ -65,7 +65,7 @@ took" below).
 | `test (macos-latest)` | subset: Seatbelt sandbox, unit and integration | 1.7 (1.0 to 2.1); the full suite 87.5 in one run | the full suite, 71.8 |
 | `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.6), and the transfer coordinator's test (8.4), the last two built together since 2026-12-22 | 16.0 (12.2 to 20.3); the full suite 39.8 to 49.2 in three runs | the full suite, 52.0; the subset is not measured yet |
 | `vitest (N/3)` | one of three groups of files, dealt by the time they take (`--shard=N/3` with `vitest.shard.config.mts`) | 9.2 to 21.1 with vitest's own split | 16.5, 13.0 and 17.1 |
-| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`) | 7.3 (7.2 to 7.7) | 5.2 |
+| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`), and since 2026-12-25 the test that holds the Vitest shards together | 7.3 (7.2 to 7.7) | 5.2 |
 | `BAAM shelf (browser)` | the marketplace shelf in a real browser | 5.5 (5.2 to 6.1) | 5.4 |
 | `Preview panel and dictation capture (Electron)` | the file preview panel, then audio capture through the built worklet, one job on macOS since 2026-12-21 | 1.8 (1.4 to 2.7) for the panel and 1.8 (1.4 to 2.5) for capture, each with its own setup and its own wait for a Mac | 1.6 |
 | `Console windows (Windows)` | no console window opens beside the desktop app | 1.4 (1.3 to 1.5) | 1.5 |
@@ -180,7 +180,8 @@ have recorded seconds there, and every other file is estimated from its size and
 figure files, `figures.browser.test.ts` and `plot.browser.test.ts`, share their lists of drawings
 with numbered part files (`figuresNoLook1.browser.test.ts` and so on), which `figureParts.test.ts`
 holds together: every drawing belongs to exactly one part. `vitestIsolation.test.ts` checks that
-every file belongs to one shard and that every event starts all three. A local run uses the ordinary
+every file belongs to one shard and that every event starts all three. The `Static checks` job runs
+this file too, so losing the shard that holds it cannot hide the loss. A local run uses the ordinary
 configuration.
 
 In `Frontend` run 51072592667, the first dealt this way, the three shards took 16.5, 13.0 and 17.1
@@ -205,7 +206,7 @@ The whole suite needed an estimated 43 minutes in one job. The three shards of r
 least once, because one runner can be 1.4 times as fast as another. With the seconds recorded that
 day the tests of the three shards add up to 30, 30 and 31 minutes for one worker at one speed,
 against 26, 30 and 34 with the older ones. Each runner has three workers and also loads the files, so
-a shard should take about 12 to 17 minutes. That is an estimate until the first run. If a shard comes
+a shard should take about 12 to 19 minutes. That is an estimate until the first run. If a shard comes
 near 30 minutes, add a fourth.
 
 **Rust setup.** The Ubuntu library and integration jobs and the macOS and Windows test jobs

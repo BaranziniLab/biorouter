@@ -167,6 +167,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:shortcuts
 
+      # The test that holds the three vitest shards together (the `unit` job). It is
+      # dealt to one of those shards itself, so if that shard were the one lost,
+      # nothing in `unit` would say so. Here it runs whatever the matrix holds.
+      - name: The vitest shards hold every file and all of them run
+        if: ${{ !cancelled() }}
+        run: npx vitest run src/test/vitestIsolation.test.ts
+
       # ── The BAAM registry generator and the documentation checks ─────────
       # landing/scripts/build-registry.mjs writes three copies of one catalog,
       # and one of them is a compiled-in Rust security baseline
@@ -448,7 +455,8 @@ jobs:
   # row were cancelled at the time limit with no result. Three shards use about
   # the same runner minutes and give each slot back in half the time.
   # src/test/vitestIsolation.test.ts holds this matrix to the three steps below,
-  # because a shard that no job runs would drop its files without a word.
+  # because a shard that no job runs would drop its files without a word. The
+  # `static` job runs that file too: the lost shard could be the one that holds it.
   # The required check is the gate job `Unit tests (vitest)` below, not these.
   unit:
     name: vitest (${{ matrix.shard }}/3)
