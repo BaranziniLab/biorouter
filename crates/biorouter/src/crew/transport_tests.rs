@@ -1528,11 +1528,10 @@ async fn unattended_args_forbid_every_prompt() {
     assert_eq!(given[given.len() - 2], "hpc");
 
     // What that `ssh` would do, by its own account.
-    let settings = std::process::Command::new("ssh")
-        .arg("-G")
-        .args(&given[..given.len() - 1])
-        .output()
-        .unwrap();
+    let mut settings = std::process::Command::new("ssh");
+    settings.arg("-G").args(&given[..given.len() - 1]);
+    biorouter_mcp::developer::shell::no_console_window_std(&mut settings);
+    let settings = settings.output().unwrap();
     let settings = String::from_utf8(settings.stdout).unwrap();
     for setting in [
         "batchmode yes",
