@@ -1614,7 +1614,8 @@ fn with_artefact(prompt: Option<String>, artefact: Option<String>) -> Option<Str
 }
 
 /// Show the permission modal and block (within the response loop) until the
-/// user chooses an option.
+/// user chooses an option. It opens on Deny, and only a key pressed after it is
+/// drawn answers it, so an Enter meant for something else never approves.
 async fn run_permission_modal(
     app: &mut App,
     tui: &mut Tui,
@@ -1622,18 +1623,36 @@ async fn run_permission_modal(
     prompt: Option<String>,
     settings_card: bool,
 ) -> Result<Permission> {
+    answer_permission_modal(app, rx, prompt, settings_card, |app| tui.draw(app)).await
+}
+
+/// [`run_permission_modal`] with the screen as `draw`, so a test answers it without a terminal.
+async fn answer_permission_modal(
+    app: &mut App,
+    rx: &mut Events,
+    prompt: Option<String>,
+    settings_card: bool,
+    mut draw: impl FnMut(&mut App) -> Result<()>,
+) -> Result<Permission> {
     let options = permission_options(prompt.as_deref(), settings_card);
     let len = options.len();
+    let deny = options.iter().position(|(label, _)| *label == "Deny");
     app.modal = Some(PermissionModal {
         title: TOOL_APPROVAL_TITLE,
         prompt,
         options: fixed_options(&options),
-        selected: 0,
+        // Every card offers Deny; the last answer never approves either.
+        selected: deny.unwrap_or(len - 1),
         scroll: 0,
     });
+    draw(app)?;
+    if discard_typed_ahead(rx) {
+        app.modal = None;
+        return Ok(Permission::Cancel);
+    }
 
     let result = loop {
-        tui.draw(app)?;
+        draw(app)?;
         let k = match rx.recv().await {
             Some(Event::Key(k)) => k,
             Some(_) => continue,
@@ -1660,6 +1679,20 @@ async fn run_permission_modal(
     };
     app.modal = None;
     Ok(result)
+}
+
+/// Drop the events that already wait in `rx`. True when Ctrl+C is among them: it still stops
+/// the turn.
+fn discard_typed_ahead(rx: &mut Events) -> bool {
+    let mut stop = false;
+    while let Ok(event) = rx.try_recv() {
+        if let Event::Key(k) = event {
+            stop |= k.kind == KeyEventKind::Press
+                && k.code == KeyCode::Char('c')
+                && k.modifiers.contains(KeyModifiers::CONTROL);
+        }
+    }
+    stop
 }
 
 /// The answers the permission modal offers. A settings card offers Allow and Deny only, the
@@ -4178,6 +4211,125 @@ mod tests {
         let text = buffer_text(&mut app, 80, 24);
         assert!(text.contains("Tool approval"));
         assert!(text.contains("Allow"));
+    }
+
+    /// Every card the approval modal shows, as `run_permission_modal` is given it: a tool call
+    /// without and with a prompt (`/dictate install` asks as the second), a folder outside the
+    /// working folder, and a settings card.
+    fn approval_cards() -> [(Option<String>, bool); 4] {
+        [
+            (None, false),
+            (Some("Install the recommended speech model?".into()), false),
+            (Some("External folder access\nAllow?".into()), false),
+            (Some("Change the approval mode".into()), true),
+        ]
+    }
+
+    /// Answers one card: `typed` already waits in the channel when it opens, `pressed` arrives
+    /// once it waits for an answer, and then the keyboard goes away, which reads as Cancel.
+    /// Returns the answer and the option chosen when the card was first drawn.
+    async fn answer_card(
+        (prompt, settings_card): (Option<String>, bool),
+        typed: &[KeyEvent],
+        pressed: &[KeyEvent],
+    ) -> (Permission, String) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+        for key in typed {
+            tx.send(Event::Key(*key)).unwrap();
+        }
+        let mut app = App::new(StatusInfo::default());
+        let mut opened_on = None;
+        let card = answer_permission_modal(&mut app, &mut rx, prompt, settings_card, |app| {
+            let modal = app.modal.as_ref().expect("the card is open");
+            opened_on.get_or_insert_with(|| modal.options[modal.selected].0.to_string());
+            Ok(())
+        });
+        let keyboard = async move {
+            for key in pressed {
+                // A send fails once the card is answered and gone; the answer says so.
+                let _ = tx.send(Event::Key(*key));
+            }
+        };
+        // The card is polled first, so `pressed` arrives after it took what was waiting.
+        let (answer, ()) = tokio::join!(biased; card, keyboard);
+        assert!(app.modal.is_none(), "an answered card is closed");
+        (answer.unwrap(), opened_on.expect("the card was drawn"))
+    }
+
+    #[tokio::test]
+    async fn every_approval_card_opens_on_deny_so_enter_alone_never_approves() {
+        for card in approval_cards() {
+            let (answer, opened_on) =
+                answer_card(card.clone(), &[], &[press(KeyCode::Enter)]).await;
+            assert_eq!(opened_on, "Deny", "{card:?}");
+            assert_eq!(answer, Permission::DenyOnce, "{card:?}");
+        }
+    }
+
+    /// An Enter held or typed to finish a sentence while the reply ran waits in the channel
+    /// when the card opens. It answers nothing, and no key before it moves the choice.
+    #[tokio::test]
+    async fn keys_typed_before_an_approval_card_opens_never_answer_it_or_move_its_choice() {
+        let (up, down) = (press(KeyCode::Up), press(KeyCode::Down));
+        let (enter, esc) = (press(KeyCode::Enter), press(KeyCode::Esc));
+        let letters: Vec<KeyEvent> = "look"
+            .chars()
+            .map(|c| press(KeyCode::Char(c)))
+            .chain([enter])
+            .collect();
+        let typed: [&[KeyEvent]; 8] = [
+            &[enter],
+            &[enter, enter, enter],
+            &[down, enter],
+            &[up, enter],
+            &[up, up, enter],
+            &[down],
+            &letters,
+            &[esc],
+        ];
+        for card in approval_cards() {
+            for typed in typed {
+                // Nothing pressed since: the card still waited when the keyboard went away.
+                let (answer, _) = answer_card(card.clone(), typed, &[]).await;
+                assert_eq!(answer, Permission::Cancel, "{card:?} after {typed:?}");
+                let (answer, _) = answer_card(card.clone(), typed, &[enter]).await;
+                assert_eq!(answer, Permission::DenyOnce, "{card:?} after {typed:?}");
+            }
+            // Ctrl+C is the one key that still counts: it stops the reply.
+            let typed = [press(KeyCode::Char('x')), ctrl('c'), enter];
+            let (answer, _) = answer_card(card.clone(), &typed, &[enter]).await;
+            assert_eq!(answer, Permission::Cancel, "{card:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_card_is_allowed_with_the_arrows_and_cancelled_with_ctrl_c_and_esc() {
+        for card in approval_cards() {
+            let options = permission_options(card.0.as_deref(), card.1);
+            let at = |wanted: &str| options.iter().position(|(label, _)| *label == wanted);
+            let (deny, allow) = (at("Deny").unwrap(), at("Allow").unwrap());
+            let arrow = if allow < deny {
+                KeyCode::Up
+            } else {
+                KeyCode::Down
+            };
+            let mut keys = vec![press(arrow); allow.abs_diff(deny)];
+            keys.push(press(KeyCode::Enter));
+            let (answer, _) = answer_card(card.clone(), &[], &keys).await;
+            assert_eq!(answer, Permission::AllowOnce, "{card:?}");
+
+            let enter = press(KeyCode::Enter);
+            let (answer, _) = answer_card(card.clone(), &[], &[ctrl('c'), enter]).await;
+            assert_eq!(answer, Permission::Cancel, "{card:?}");
+            // A settings card offers no Cancel: leaving it changes nothing.
+            let left = if card.1 {
+                Permission::DenyOnce
+            } else {
+                Permission::Cancel
+            };
+            let (answer, _) = answer_card(card.clone(), &[], &[press(KeyCode::Esc)]).await;
+            assert_eq!(answer, left, "{card:?}");
+        }
     }
 
     /// `/dictionary review` is not a tool approval, so its frame says what it is.
