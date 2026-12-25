@@ -131,7 +131,8 @@ Each was a real defect found in this campaign. A silent pass here is the point.
 - [ ] The **CLI can reach the desktop app's daemon** (or says clearly why not)
 - [ ] `biorouter session watch` is spelled with a command that exists
 - [ ] A **backfilled** chat's declassification message does not claim it "reached a private data source"
-- [ ] Project-local memory written in a private chat is **not** inlined into a later public chat
+- [ ] Project-local memory written in a private chat is **not** inlined into a later public chat, and none of its
+      paragraphs is in what that chat lists or finds
 - [ ] A legacy import, or a rebuilt `sessions.db`, does not bring chats back **public**
 
 ## 8. Visual verification — look at it, do not only assert on it

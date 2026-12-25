@@ -54,6 +54,10 @@ Memories are plain files on your machine, organized by category. There are two s
 
 Because they are ordinary files, **you** can inspect, edit or delete them directly when you want to audit or reset what BioRouter has learned. You do not have to, though — the desktop app lists both stores and lets you prune them.
 
+What a chat on a private model saves is private in all of its paragraphs, and a chat on a public model is not shown it. The words that begin with `biorouter:` in the file say so. Leave them there when you edit it. A note without such a word belongs to the one above it, so a note that you add below a private one counts as private too. To add a public one, write it at the top of the file, or let a chat on a public model save it.
+
+**After an update from Biorouter 1.96.1 or earlier.** Those versions did not write into the file that a public note is public. One that stands below a private note in the same category therefore counts as private now, and chats on a public model no longer see it. Your notes are all still there, under **Settings → Advanced → Memory**. To make one public again, delete it there and let a chat on a public model save it again. In the file, you can instead put the word `biorouter:public-origin` first in its tag line, as in `# biorouter:public-origin style`, or the line `# biorouter:public-origin` directly above a note without tags. Do this only for text that no private chat wrote.
+
 BioRouter itself cannot take that shortcut on the global store. Reading, changing or deleting a machine-wide memory is put to you for approval by category, and that approval would be worth little if the same files could just be opened by other means — so the global store is closed to everything but the memory tools:
 
 - The file tools (`text_editor`, the Web & Documents cache) refuse any path inside it and point at the memory tool to use instead.
