@@ -906,10 +906,11 @@ pub(super) fn may_go_on_in(row: &Session) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::app_provider_bind::adopt_for_test;
-    use super::super::tests::privacy_task24::tiered;
+    use super::super::tests::privacy_task24::{is_kept_public, tiered};
     use super::*;
     use biorouter::privacy::ProviderTier;
     use biorouter::session::SessionType;
+    use biorouter_mcp::agent_drafter::control::{EvidenceEntry, EvidenceStatus};
     use biorouter_mcp::knowledge::affiliation::{CallerAffiliation, KbAffiliation};
     use std::time::Duration;
 
@@ -1050,6 +1051,41 @@ mod tests {
         place.turn(&bridge, a_public_model()).await.unwrap();
     }
 
+    /// A page that opens shows what the conversation holds, so it keeps the level of that moment.
+    #[tokio::test]
+    async fn a_page_remembers_the_level_it_was_opened_on() {
+        let (place, _) = a_place().await;
+        place.raise(&place.main, "mcp:chart").await.unwrap();
+        place.open_as(false, false).await.unwrap();
+        place.says_so_twice().await;
+    }
+
+    /// A chat is in one place. One that is recorded elsewhere too, or an ordinary chat that got
+    /// the id of a deleted one, does not count where it only once was.
+    #[tokio::test]
+    async fn a_profile_chat_is_in_one_place() {
+        let (place, _) = a_place().await;
+        let next = Place::new(&place.state, &a_chat(&place.state).await);
+        let critic = a_chat(&place.state).await;
+        place.join("critic", &critic).await.unwrap();
+        next.join("critic", &critic).await.unwrap();
+        place.raise(&critic, "mcp:chart").await.unwrap();
+        assert!(next.is_private().await.unwrap());
+        assert_eq!(next.profile_chat("critic").await.unwrap().id, critic);
+        assert!(!place.is_private().await.unwrap());
+        assert!(place.profile_chat("critic").await.is_none());
+    }
+
+    /// A public decision model keeps its chat public on a private model, so its turns are public
+    /// ones here as well.
+    #[tokio::test]
+    async fn a_chat_that_is_kept_public_answers_as_a_public_one() {
+        let (place, bridge) = a_place().await;
+        is_kept_public(place.sessions(), &place.main).await;
+        place.turn(&bridge, a_private_model()).await.unwrap();
+        assert!(!place.is_private().await.unwrap());
+    }
+
     /// A copy of a chat has the record of the original, and is in no place.
     #[tokio::test]
     async fn a_copy_of_a_chat_does_not_count() {
@@ -1124,14 +1160,21 @@ mod tests {
     }
 
     /// The questions of an answer end with it: nobody listens for a profile, and the result a
-    /// page waited for is not given by a later answer.
+    /// page waited for is not given by a later answer. What a profile missed before is not
+    /// missing for ever.
     #[tokio::test]
     async fn a_turn_takes_its_questions_along() {
         let (place, bridge) = a_place().await;
+        bridge.record_evidence(EvidenceEntry {
+            profile: "critic".into(),
+            status: EvidenceStatus::InsufficientData,
+            missing: vec!["the cohort".into()],
+        });
         let cancel = CancellationToken::new();
         let locks = place.try_lock(None, &cancel).unwrap();
         let started = place.start(locks, &place.main, None, a_public_model(), &bridge, cancel);
         let (turn, consults) = started.await.unwrap();
+        assert!(bridge.evidence().is_empty());
         bridge.set_pending_output("the-call".into(), None);
         assert!(!consults.is_closed());
         drop(turn);
@@ -1255,6 +1298,11 @@ mod tests {
         tier::raise_unlocked(root.path(), "notes", true).unwrap();
         let shut = door(None, false).reaches(root.path(), "notes").unwrap_err();
         assert_eq!(shut.to_string(), BASE_NEEDS_A_PRIVATE_MODEL);
+        // The same when it became private only while it was read.
+        let read = door(None, false)
+            .read(&knowledge, "notes", "history", &serde_json::json!({}))
+            .await;
+        assert_eq!(read.unwrap_err(), BASE_NEEDS_A_PRIVATE_MODEL);
         door(Some(true), false)
             .reaches(root.path(), "notes")
             .unwrap();

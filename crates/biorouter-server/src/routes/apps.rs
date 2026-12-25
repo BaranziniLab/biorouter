@@ -2818,6 +2818,10 @@ async fn configure_main_provider(
                     }
                     Err(e) => {
                         warn!(app = %manifest.id, "update_provider failed: {}", e.for_log());
+                        // The conversation goes on with the model of its row. No test tells this
+                        // from trying the default below, which would be refused as well: a
+                        // private chat takes no public model, and `bind_app_provider` puts no
+                        // private one in the place of a public one.
                         if e.is_for_the_level() {
                             refused = Some(None);
                         }
@@ -6223,6 +6227,13 @@ mod app_isolation_and_lifecycle_tests {
         };
         let waiting = RunState::awaiting_approval("r", &chat, id, tool, String::new(), 0);
         save_run_state(&state, &chat, &waiting).await;
+        let private = biorouter::privacy::SessionClassification::Private;
+        let raise = sessions.update(&chat).raise_privacy(private, "test");
+        raise.apply().await.unwrap();
+        let is_marked = async || {
+            let row = sessions.get_session(&chat, false).await.unwrap();
+            place::is_marked(&row)
+        };
 
         let asks = async |token: &str| {
             let pairs = [("session", chat.as_str()), ("token", token)];
@@ -6244,8 +6255,10 @@ mod app_isolation_and_lifecycle_tests {
                 told: Default::default(),
             });
         }
-        assert!(asks(&own).await.contains("bed four"));
         assert_eq!(asks(&other).await, r#"{"pending":false}"#);
+        assert!(!is_marked().await);
+        assert!(asks(&own).await.contains("bed four"));
+        assert!(is_marked().await, "the page shows it from now on");
     }
 
     /// A figure used to be a `srcdoc` frame, which inherits the app page's
@@ -6967,8 +6980,10 @@ async fn wait_for_the_place(
         let inbound = tokio::select! {
             biased;
             () = retired.cancelled() => return Waited::Gone,
-            // `/agent/cancel`, while the turn held the lock of the main chat and went on to wait
-            // for the profile's as well.
+            // `/agent/cancel` that came while the chat of the profile was made: the turn held the
+            // lock of the main chat then, which is where a stop from elsewhere finds it. The turn
+            // gets the same token, so without this it would wait first and then end as it starts.
+            // A stop that comes during the wait finds no turn. The page's own is read below.
             () = cancel.cancelled() => return Waited::Stopped,
             Some(cmd) = ui_rx.recv() => {
                 if !send_json(page.tx, cmd).await {
@@ -15273,6 +15288,31 @@ mod tests {
             }
         }
 
+        /// A person gives the empty chat a public decision model, which keeps it public.
+        pub(in crate::routes::apps) async fn is_kept_public(sessions: &SessionManager, chat: &str) {
+            use biorouter::decision::settings::{
+                DECISION_SETTINGS_STATE, DECISION_SETTINGS_VERSION,
+            };
+            use biorouter::privacy::decision_axes::{BasisAuthor, PublicBasis};
+            use biorouter::session::session_manager::{BasisWrite, BasisWriteOutcome};
+            let basis = PublicBasis::new(chat, BasisAuthor::Person, "test", vec![]);
+            let written = sessions
+                .write_public_basis(chat, BasisWrite::Set(basis), |data| {
+                    data.set_extension_state(
+                        DECISION_SETTINGS_STATE,
+                        DECISION_SETTINGS_VERSION,
+                        serde_json::json!({
+                            "defaultModel": {"provider": "baseten_decision", "model": "joey-1"},
+                            "monitors": [],
+                        }),
+                    );
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(written, BasisWriteOutcome::Written(()));
+        }
+
         pub(in crate::routes::apps) fn tiered(
             name: &'static str,
             tier: ProviderTier,
@@ -15775,7 +15815,7 @@ mod tests {
             configure_worker_provider, model_of_route,
         };
         use super::privacy_capability::{lock_env_for, PRIVATE_HOST, PUBLIC_HOST};
-        use super::privacy_task24::{agent_over, code_only, drain, tiered};
+        use super::privacy_task24::{agent_over, code_only, drain, is_kept_public, tiered};
         use biorouter::privacy::{ProviderTier, SessionClassification};
         use biorouter::session::session_manager::SessionType;
         use biorouter::session::SessionManager;
@@ -15841,11 +15881,6 @@ mod tests {
         /// raise. The comparison is between the two plain models.
         #[tokio::test]
         async fn a_chat_made_public_by_a_decision_model_may_rebind_to_another_private_model() {
-            use biorouter::decision::settings::{
-                DECISION_SETTINGS_STATE, DECISION_SETTINGS_VERSION,
-            };
-            use biorouter::privacy::decision_axes::{BasisAuthor, PublicBasis};
-            use biorouter::session::session_manager::{BasisWrite, BasisWriteOutcome};
             if !biorouter::privacy::privacy_tiers_enabled() {
                 return;
             }
@@ -15853,22 +15888,7 @@ mod tests {
             let session_manager = Arc::new(SessionManager::new(dir.path().to_path_buf()));
             let agent = agent_over(session_manager.clone(), dir.path());
             let session = session_over(&session_manager, dir.path(), "dr33-lowered").await;
-            let basis = PublicBasis::new(&session, BasisAuthor::Person, "test", vec![]);
-            let written = session_manager
-                .write_public_basis(&session, BasisWrite::Set(basis), |data| {
-                    data.set_extension_state(
-                        DECISION_SETTINGS_STATE,
-                        DECISION_SETTINGS_VERSION,
-                        serde_json::json!({
-                            "defaultModel": {"provider": "baseten_decision", "model": "joey-1"},
-                            "monitors": [],
-                        }),
-                    );
-                    Ok(())
-                })
-                .await
-                .unwrap();
-            assert_eq!(written, BasisWriteOutcome::Written(()));
+            is_kept_public(&session_manager, &session).await;
             agent
                 .update_provider(tiered("versa_azure", ProviderTier::Private), &session)
                 .await

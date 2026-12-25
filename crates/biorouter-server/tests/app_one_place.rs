@@ -684,11 +684,21 @@ impl App {
         let knowledge = &self.daemon.state.knowledge_service;
         knowledge.create_base(base, base, None).unwrap();
         if private {
-            biorouter_mcp::knowledge::tier::raise_unlocked(knowledge.root(), base, true).unwrap();
+            self.makes_private(base);
         }
         let page = knowledge.root().join(base).join("knowledge/note.md");
         std::fs::create_dir_all(page.parent().unwrap()).unwrap();
         std::fs::write(page, note).unwrap();
+    }
+
+    /// Under the lock of the folder that all bases of this process are in: another test may be
+    /// creating one.
+    fn makes_private(&self, base: &str) {
+        let knowledge = &self.daemon.state.knowledge_service;
+        let by_nobody = biorouter_mcp::knowledge::affiliation::CallerAffiliation::Unstated;
+        knowledge
+            .raise_tier_and_affiliation(base, true, &by_nobody)
+            .unwrap();
     }
 }
 
@@ -1743,6 +1753,23 @@ fn a_private_file_stays_away_from_a_public_conversation() {
         opening.append(&mut public.seen);
         let told = notice(&opening, OWN_FILES).unwrap_or_else(|| panic!("{opening:?}"));
         assert_eq!(told["timeoutMs"], 0, "{told}");
+
+        // Not one whose page holds private text, although it has a public model again.
+        let main = public.main();
+        app.is_given(&main, HOME).await.unwrap();
+        public.says("go on privately").await;
+        app.is_made_public(&main).await;
+        app.is_given(&main, CLOUD).await.unwrap();
+        let load = app.loads().await;
+        let mut public = app.connects(&load, "another-browser").await.unwrap();
+        assert_eq!(public.main(), main);
+        let mut opening = public.says("hello again").await;
+        opening.append(&mut public.seen);
+        assert!(notice(&opening, OWN_FILES).is_none(), "{opening:?}");
+        assert!(
+            notice(&opening, "holds private text").is_some(),
+            "{opening:?}"
+        );
     });
 }
 
@@ -1881,9 +1908,7 @@ fn a_base_that_became_private_does_not_close_the_conversation() {
         app.has_a_base("raised-later", false, NOTE);
         let mut page = app.opens().await;
         page.says("before").await;
-        let knowledge = &daemon.state.knowledge_service;
-        biorouter_mcp::knowledge::tier::raise_unlocked(knowledge.root(), "raised-later", true)
-            .unwrap();
+        app.makes_private("raised-later");
         drop(page);
         let mut page = app.opens().await;
         let frames = page.says("and after").await;
@@ -1926,5 +1951,74 @@ fn a_page_ends_with_its_deleted_conversation() {
         assert!(new
             .into_iter()
             .all(|(_, body)| !body.contains("bed twelve")));
+    });
+}
+
+/// A page that comes back with the id of another browser, as after New conversation in another
+/// tab, stays in its own conversation, and so does a profile that is asked there for the first
+/// time.
+#[test]
+fn a_profile_stays_with_the_conversation_of_its_page() {
+    with_the_daemon(|daemon| async move {
+        const WORDS: &str = "bed thirty, told in the other conversation";
+        let app = App::new(
+            daemon,
+            "one-place-two-clients",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"agents": {"critic": {"model": ollama(HOME)}}},
+            }),
+        );
+        let load = app.loads().await;
+        let mut other = app.connects(&load, "client-b").await.unwrap();
+        other.asks("critic", WORDS).await;
+
+        let load = app.loads().await;
+        let page = app.connects(&load, "client-a").await.unwrap();
+        let main = page.main();
+        assert_ne!(main, other.main());
+        drop(page);
+        let mut page = app.connects(&load, "client-b").await.unwrap();
+        assert_eq!(page.main(), main);
+        page.asks("critic", "what do you know").await;
+        let critic = app.profile_chat(&main, "critic").await;
+        assert_ne!(critic, app.profile_chat(&other.main(), "critic").await);
+        let sent = SENT.lock().unwrap().clone();
+        let knows = |body: &str| body.contains("what do you know") && body.contains(WORDS);
+        assert!(!sent.iter().any(|(_, body)| knows(body)));
+    });
+}
+
+/// The desktop opens an application in a window that a public chat may read when the application
+/// is public. One with private text on its page is not, also after its chat was made public.
+#[test]
+fn an_application_with_private_text_on_its_page_is_not_public() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-launched",
+            json!({"model": ollama(CLOUD)}),
+        );
+        let is_private = async || {
+            let answer = client()
+                .post(format!("http://{}/apps/{}/launch", daemon.addr, app.id))
+                .header("X-Secret-Key", SECRET)
+                .send()
+                .await
+                .unwrap();
+            let answer: Value = answer.json().await.unwrap();
+            answer["private_model"].clone()
+        };
+        let page = app.opens().await;
+        let main = page.main();
+        assert_eq!(is_private().await, json!(false));
+
+        app.is_given(&main, HOME).await.unwrap();
+        app.model("main").then(paints("bed forty-one on the page"));
+        let (status, body) = app.is_told(&main, "draw it").await;
+        assert_eq!(status, 200, "{body}");
+        app.is_made_public(&main).await;
+        // Private text behind a public model is neither one.
+        assert_eq!(is_private().await, Value::Null);
     });
 }

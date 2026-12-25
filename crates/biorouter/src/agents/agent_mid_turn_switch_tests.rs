@@ -942,11 +942,19 @@ async fn a_private_chat_refuses_a_turn_on_a_public_model() {
     let own = model("mid_turn_own", ProviderTier::Private);
     let lent = model("mid_turn_lent", ProviderTier::Public);
     let fx = fixture(own.clone()).await;
+    // The model of the row can be built, so nothing but the rule keeps it away.
+    let built = model("mid_turn_own", ProviderTier::Private);
+    let sessions = &fx.agent.config.session_manager;
+    seams::override_rebind_provider(sessions, &fx.session_id, "mid_turn_own", built.clone());
     turn(&fx, "a private question").await;
     assert!(fx.row().await.privacy_tier.is_private());
     fx.turn_on(lent.clone()).await;
     assert_eq!((lent.calls(), own.calls()), (0, 1));
     assert_eq!(fx.slot().await, "mid_turn_own");
+    // The chat still has the model it had, not another one of the same name: that would forget
+    // what a coding agent keeps between turns.
+    turn(&fx, "another private question").await;
+    assert_eq!((own.calls(), built.calls()), (2, 0));
 }
 
 /// A decision model on a public service lowers a turn's own model exactly as it lowers the

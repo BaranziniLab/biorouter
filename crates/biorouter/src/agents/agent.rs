@@ -15234,6 +15234,9 @@ impl Agent {
             // chat runs on. The tier check that DOES belong to the switch lives
             // inside `rebind_from_row`, which is why the flag is threaded into it
             // rather than re-read there.
+            //
+            // Not for a turn on a model of its own. The hold above keeps the row's model
+            // out of that turn, and a new build of it would replace the live one after it.
             let bound = match turn_model {
                 Some(_) => None,
                 None => self.bound_provider_unchecked().await,
