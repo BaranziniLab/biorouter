@@ -6,7 +6,7 @@ use crate::conversation::message::{
 use crate::conversation::Conversation;
 use crate::logging::Unreadable;
 use crate::model::ModelConfig;
-use crate::privacy::SessionClassification;
+use crate::privacy::{next_turn, SessionClassification};
 use crate::providers::base::{Provider, MSG_COUNT_FOR_SESSION_NAME_GENERATION};
 use crate::providers::pricing::{
     cost_with_tier, long_context_tier, provider_model_pricing, resolved_provider_model_pricing,
@@ -886,6 +886,11 @@ pub struct Session {
     /// which is why History shows this one number and never a row per call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_count: Option<u64>,
+    /// The handle [`SessionManager::get_or_create_by_external_key`] bound the row to: the page of
+    /// an application, whose chat keeps it when a title replaces its name. A copy has none. Not
+    /// sent to a client, because the page's own client id is in it.
+    #[serde(skip)]
+    pub external_key: Option<String>,
 }
 
 /// One child of a session, as [`SessionManager::list_subagent_children`] reads it.
@@ -2717,14 +2722,18 @@ impl SessionManager {
     }
 
     /// The chats of every type that are not classified public and hold one of `words` in a
-    /// message, and `chat` if it is not public either. A word is searched for in the stored JSON,
-    /// so it is one that JSON does not change.
+    /// message, those whose row can say that they are of the application `app`, and `chat` if it is
+    /// not public either. A word is searched for in the stored JSON, so it is one that JSON does
+    /// not change.
     pub async fn private_chats_with_words(
         &self,
         words: &[&str],
+        app: &str,
         chat: Option<&str>,
     ) -> Result<Vec<String>> {
-        self.storage.private_chats_with_words(words, chat).await
+        self.storage
+            .private_chats_with_words(words, app, chat)
+            .await
     }
 
     /// Fetch only the session's token counters, without the `COUNT(*)` over the
@@ -4381,6 +4390,7 @@ impl Default for Session {
             privacy_tier: SessionClassification::Public,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         }
     }
 }
@@ -4905,6 +4915,8 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
                 .flatten()
                 .and_then(|n| u64::try_from(n).ok())
                 .filter(|n| *n > 0),
+            // Not tolerant: without it an application's chat would pass for a person's.
+            external_key: row.try_get("external_key")?,
         })
     }
 }
@@ -7677,14 +7689,21 @@ impl SessionStorage {
     async fn private_chats_with_words(
         &self,
         words: &[&str],
+        app: &str,
         chat: Option<&str>,
     ) -> Result<Vec<String>> {
         let any = vec!["instr(m.content_json, ?) > 0"; words.len()].join(" OR ");
         let sql = format!(
             "SELECT s.id FROM sessions s WHERE s.privacy_tier <> 'public' AND (s.id = ? \
+             OR instr(s.external_key, ?) = 1 OR instr(s.name, ?) = 1 \
+             OR instr(s.extension_data, ?) > 0 \
              OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND ({any})))"
         );
-        let mut query = sqlx::query_scalar(&sql).bind(chat);
+        let name = format!("{}{app}", next_turn::OF_AN_APPLICATION);
+        let (key, version) = next_turn::APPLICATION_MARK;
+        let mark = format!("\"{key}.{version}\":\"{app}");
+        let query = sqlx::query_scalar(&sql).bind(chat);
+        let mut query = query.bind(&name).bind(&name).bind(&mark);
         for word in words {
             query = query.bind(*word);
         }
@@ -7712,7 +7731,8 @@ impl SessionStorage {
             return Ok((self.get_session(&id, true).await?, true));
         }
 
-        let session = self.create_session(working_dir, name, session_type).await?;
+        let mut session = self.create_session(working_dir, name, session_type).await?;
+        session.external_key = Some(external_key.to_string());
         match sqlx::query("UPDATE sessions SET external_key = ? WHERE id = ?")
             .bind(external_key)
             .bind(&session.id)
@@ -7758,7 +7778,7 @@ impl SessionStorage {
                accumulated_total_tokens, accumulated_input_tokens, accumulated_output_tokens,
                schedule_id, workflow_json, user_workflow_values_json,
                provider_name, model_config_json, diverged_from, branch_point_msg_uid, parent_session_id,
-               privacy_tier, privacy_reason
+               privacy_tier, privacy_reason, external_key
         FROM sessions
         WHERE id = ?
     "#,
@@ -7805,7 +7825,7 @@ impl SessionStorage {
                s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
                s.schedule_id, s.workflow_json, s.user_workflow_values_json,
                s.provider_name, s.model_config_json, s.diverged_from, s.branch_point_msg_uid,
-               s.parent_session_id, s.privacy_tier, s.privacy_reason,
+               s.parent_session_id, s.privacy_tier, s.privacy_reason, s.external_key,
                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
         FROM sessions s
         WHERE s.session_type = 'sub_agent' AND s.parent_session_id = ?
@@ -9485,7 +9505,7 @@ impl SessionStorage {
                    s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
                    s.schedule_id, s.workflow_json, s.user_workflow_values_json,
                    s.provider_name, s.model_config_json, s.diverged_from, s.parent_session_id,
-                   s.privacy_tier, s.privacy_reason,
+                   s.privacy_tier, s.privacy_reason, s.external_key,
                    CAST(s.updated_at AS TEXT) AS cursor_updated_at,
                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
                    (SELECT COUNT(*) FROM decisions d WHERE d.session_id = s.id) AS decision_count
@@ -13703,6 +13723,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!resumed1, "first call creates, does not resume");
+        // The row says which key it has, a copy of the chat has none, and no client reads it.
+        assert_eq!(s1.external_key.as_deref(), Some(key1));
+        let read = sm.get_session(&s1.id, false).await.unwrap();
+        assert_eq!(read.external_key.as_deref(), Some(key1));
+        assert!(!serde_json::to_string(&read).unwrap().contains("client-1"));
+        let copy = sm.copy_session(&s1.id, "a copy".to_string()).await;
+        assert_eq!(copy.unwrap().external_key, None);
 
         // Simulate a turn of conversation on this session.
         sm.add_message(
@@ -18062,6 +18089,7 @@ mod tests {
             privacy_tier: SessionClassification::Public,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         };
         SessionStorage::import_legacy_session(pool, &legacy)
             .await

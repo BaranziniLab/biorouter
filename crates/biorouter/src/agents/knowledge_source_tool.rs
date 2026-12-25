@@ -526,6 +526,7 @@ mod tests {
             privacy_tier: crate::privacy::SessionClassification::Public,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         }
     }
 

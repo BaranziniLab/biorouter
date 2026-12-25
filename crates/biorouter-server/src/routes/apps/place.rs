@@ -404,9 +404,10 @@ impl Place {
     /// Decide the level of a conversation from before the mark, once, before anything of it is
     /// shown. It is private when one of its rows is, or when its page saved a state and
     /// `private_model` says that the main agent's own model is private: such a page may have read
-    /// a private base without a turn. When that is unknown the page does not open, and nothing is
-    /// stored: the mark would stay for good. `profile_keys` is what the keys of its profile chats
-    /// begin with. The chat is recorded as one of the application's here too.
+    /// a private base without a turn. The main chat becomes private with the place. When the model
+    /// is unknown the page does not open, and nothing is stored: the mark would stay for good.
+    /// `profile_keys` is what the keys of its profile chats begin with. The chat is recorded as one
+    /// of the application's here too.
     pub(super) async fn open(
         &self,
         manifest: &Manifest,
@@ -468,7 +469,13 @@ impl Place {
                 Some(false)
             };
             match private {
-                Some(true) => self.mark().await?,
+                // The main chat too, as after a private turn ([`Self::start`]): it can hold what
+                // the page showed, and it is also read and answered without the page.
+                Some(true) => {
+                    let reason = format!("app:{}", manifest.id);
+                    self.raise(&self.main, &reason).await?;
+                    self.mark().await?;
+                }
                 Some(false) => {}
                 None => return Ok(Some(model_is_gone())),
             }
@@ -1258,6 +1265,7 @@ mod tests {
             drop(running);
             place.open_as(false, Some(private)).await.unwrap();
             assert_eq!(place.is_private().await.unwrap(), private);
+            assert_eq!(place.row().await.privacy_tier.is_private(), private);
             // The answer is stored: another model later does not change it.
             place.open_as(false, Some(!private)).await.unwrap();
             assert_eq!(place.is_private().await.unwrap(), private);
@@ -1303,7 +1311,10 @@ mod tests {
             let manifest = the_manifest();
             let opened = place.open(&manifest, false, Some(keys), true, model, SHORT);
             opened.await.unwrap();
-            assert_eq!(is_marked(&place.row().await), private);
+            let row = place.row().await;
+            assert_eq!(is_marked(&row), private);
+            // Its words are private too, not only its page.
+            assert_eq!(row.privacy_tier.is_private(), private);
         }
     }
 
