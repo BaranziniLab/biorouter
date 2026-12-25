@@ -159,6 +159,9 @@ export function presentChatTurnError(error: ChatTurnErrorData): ChatTurnErrorPre
     title = 'Connection dropped';
   } else if (error.scope === 'transport' || isConnectionError(error.message)) {
     title = 'Model connection failed';
+  } else if (error.code === 'chat_is_busy') {
+    // The chat already had a turn, so the send was refused before any model was asked.
+    title = 'Message not sent';
   } else if (error.scope === 'session') {
     title = 'Model could not be prepared';
   } else if (error.scope === 'internal') {
