@@ -2716,6 +2716,17 @@ impl SessionManager {
         self.storage.has_private_chat_with_key_prefix(prefix).await
     }
 
+    /// The chats of every type that are not classified public and hold one of `words` in a
+    /// message, and `chat` if it is not public either. A word is searched for in the stored JSON,
+    /// so it is one that JSON does not change.
+    pub async fn private_chats_with_words(
+        &self,
+        words: &[&str],
+        chat: Option<&str>,
+    ) -> Result<Vec<String>> {
+        self.storage.private_chats_with_words(words, chat).await
+    }
+
     /// Fetch only the session's token counters, without the `COUNT(*)` over the
     /// messages table or deserializing the heavy metadata columns that
     /// `get_session` parses. Used on the per-streamed-event hot path where the
@@ -7660,6 +7671,24 @@ impl SessionStorage {
         .bind(prefix)
         .fetch_one(self.pool().await?)
         .await?)
+    }
+
+    /// See [`SessionManager::private_chats_with_words`].
+    async fn private_chats_with_words(
+        &self,
+        words: &[&str],
+        chat: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let any = vec!["instr(m.content_json, ?) > 0"; words.len()].join(" OR ");
+        let sql = format!(
+            "SELECT s.id FROM sessions s WHERE s.privacy_tier <> 'public' AND (s.id = ? \
+             OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND ({any})))"
+        );
+        let mut query = sqlx::query_scalar(&sql).bind(chat);
+        for word in words {
+            query = query.bind(*word);
+        }
+        Ok(query.fetch_all(self.pool().await?).await?)
     }
 
     /// Resume the session bound to `external_key`, or create a fresh one and bind

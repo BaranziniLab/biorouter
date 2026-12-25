@@ -1,56 +1,381 @@
 //! Who wrote the files of an application from before public conversations had their own.
 
 use anyhow::Result;
-use biorouter_mcp::agent_drafter::store::Manifest;
+use biorouter_mcp::agent_drafter::{folders, store::slugify, store::Manifest};
 use futures::future::BoxFuture;
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
 
 use super::next_turn::is_a_chat_of;
+use crate::agents::tool_errors::{classify, ToolErrorKind};
 use crate::conversation::message::MessageContent;
-use crate::session::{Session, SessionManager, SessionType};
+use crate::mcp_utils::ToolResult;
+use crate::session::{Session, SessionManager};
 
-/// Whether a private chat of the application, or the private chat that built it, holds a call that
-/// can have written one of its files ([`biorouter_mcp::agent_drafter::folders`]).
+/// The tools of an application's own chats that write files.
+const OF_ITS_CHATS: [&str; 3] = ["files_write", "compute_run", "compute_python"];
+/// The tools of every chat that write files of an application they name.
+const OF_EVERY_CHAT: [&str; 2] = ["update_app", "create_app"];
+
+/// Whether a private chat of the store holds a call that can have written one of the
+/// application's files ([`folders`]). Not only its own chats are asked: any chat could change any
+/// application, a sub-agent or a scheduled one too.
 pub(crate) fn may_be_private(app: Manifest) -> BoxFuture<'static, Result<bool>> {
-    Box::pin(async move {
-        let sessions = SessionManager::instance();
-        let kinds = [SessionType::User, SessionType::Terminal];
-        for row in sessions
-            .list_sessions_by_types_including_empty(&kinds)
-            .await?
-        {
-            let built_it = app.session_id.as_deref() == Some(row.id.as_str());
-            if !row.privacy_tier.is_private() || !(built_it || is_a_chat_of(&row, &app)) {
-                continue;
-            }
-            let chat = sessions.get_session(&row.id, true).await?;
-            if calls_of(&chat).any(|call| can_write_a_file(call, built_it)) {
-                return Ok(true);
-            }
+    Box::pin(async move { a_private_chat_wrote(&SessionManager::instance(), &app).await })
+}
+
+async fn a_private_chat_wrote(sessions: &SessionManager, app: &Manifest) -> Result<bool> {
+    let tools = [&OF_ITS_CHATS[..], &OF_EVERY_CHAT[..]].concat();
+    let chats = sessions
+        .private_chats_with_words(&tools, app.session_id.as_deref())
+        .await?;
+    for id in chats {
+        if wrote_a_file(&sessions.get_session(&id, true).await?, app) {
+            return Ok(true);
         }
-        Ok(false)
+    }
+    Ok(false)
+}
+
+fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
+    let of_the_app = is_a_chat_of(chat, app);
+    let built_it = app.session_id.as_deref() == Some(chat.id.as_str());
+    let contents = || {
+        let messages = chat.conversation.iter().flat_map(|c| c.messages());
+        messages.flat_map(|message| &message.content)
+    };
+    contents().any(|content| {
+        let MessageContent::ToolRequest(request) = content else {
+            return false;
+        };
+        let Ok(call) = &request.tool_call else {
+            return false;
+        };
+        let can_write = (of_the_app && uses(call, &OF_ITS_CHATS))
+            || (built_it && names_the_folder(call))
+            || changes_the_files_of(call, app);
+        if !can_write {
+            return false;
+        }
+        let mut answers = contents().filter_map(|content| match content {
+            MessageContent::ToolResponse(answer) if answer.id == request.id => {
+                Some(&answer.tool_result)
+            }
+            _ => None,
+        });
+        // A call without an answer may have run.
+        let Some(first) = answers.next() else {
+            return true;
+        };
+        !failed(call, first) || answers.any(|answer| !failed(call, answer))
     })
 }
 
-fn calls_of(chat: &Session) -> impl Iterator<Item = &CallToolRequestParams> {
-    chat.conversation
-        .iter()
-        .flat_map(|conversation| conversation.messages())
-        .flat_map(|message| &message.content)
-        .filter_map(|content| match content {
-            MessageContent::ToolRequest(request) => request.tool_call.as_ref().ok(),
-            _ => None,
-        })
+/// Whether `call` is one of `tools`, or a script with one of them in it.
+fn uses(call: &CallToolRequestParams, tools: &[&str]) -> bool {
+    tools.iter().any(|tool| call.name.ends_with(tool))
+        || script(call).is_some_and(|script| tools.iter().any(|tool| script.contains(tool)))
 }
 
-/// A chat of the application writes through its tools, also from inside a script. The chat that
-/// built it names the folder.
-fn can_write_a_file(call: &CallToolRequestParams, built_it: bool) -> bool {
-    let arguments = serde_json::to_string(&call.arguments).unwrap_or_default();
-    if built_it {
-        return !call.name.ends_with("read_app") && arguments.contains("workspace/");
+fn script(call: &CallToolRequestParams) -> Option<String> {
+    call.name.ends_with("execute_code").then(|| text_of(call))
+}
+
+fn text_of(call: &CallToolRequestParams) -> String {
+    serde_json::to_string(&call.arguments).unwrap_or_default()
+}
+
+/// The chat that built the application may have written with a shell as well.
+fn names_the_folder(call: &CallToolRequestParams) -> bool {
+    let text = text_of(call).to_lowercase();
+    !call.name.ends_with("read_app")
+        && ["workspace/", "workspace\\"]
+            .iter()
+            .any(|folder| text.contains(folder))
+}
+
+/// Whether `call` changes files of `app` from outside. A script can compute the name of the
+/// application, so one that writes into any counts.
+fn changes_the_files_of(call: &CallToolRequestParams, app: &Manifest) -> bool {
+    if let Some(script) = script(call) {
+        let writes = OF_EVERY_CHAT.iter().any(|tool| script.contains(tool));
+        return writes && script.to_lowercase().contains(folders::WORKSPACE);
     }
-    ["files_write", "compute_run", "compute_python"]
-        .iter()
-        .any(|tool| call.name.ends_with(tool) || arguments.contains(tool))
+    let Some(arguments) = &call.arguments else {
+        return false;
+    };
+    let text = |name: &str| arguments.get(name).and_then(|value| value.as_str());
+    if call.name.ends_with("update_app") {
+        text("id") == Some(app.id.as_str())
+            && text("path").is_some_and(folders::is_one_of_the_files)
+    } else if call.name.ends_with("create_app") {
+        let files = arguments.get("files").and_then(|files| files.as_array());
+        // The store adds a number to an id that is taken.
+        let id = text("id").or_else(|| text("title")).map(slugify);
+        id.is_some_and(|id| app.id.starts_with(&id))
+            && files.into_iter().flatten().any(|file| {
+                file["path"]
+                    .as_str()
+                    .is_some_and(folders::is_one_of_the_files)
+            })
+    } else {
+        false
+    }
+}
+
+/// Whether `answer` says that `call` wrote nothing: the chat did not have the tool, or a tool that
+/// writes in one step refused the call. A command may have written before it failed.
+fn failed(call: &CallToolRequestParams, answer: &ToolResult<CallToolResult>) -> bool {
+    let Some(error) = classify(answer) else {
+        return false;
+    };
+    let in_one_step = call.name.ends_with("files_write")
+        || OF_EVERY_CHAT.iter().any(|tool| call.name.ends_with(tool));
+    error
+        .message
+        .contains(&format!("Tool '{}' not found", call.name))
+        || (in_one_step
+            && matches!(
+                error.kind,
+                ToolErrorKind::InvalidArgs | ToolErrorKind::PermissionDenied
+            ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::message::Message;
+    use crate::privacy::SessionClassification;
+    use crate::session::SessionType;
+    use rmcp::model::{Content, ErrorCode, ErrorData};
+    use serde_json::{json, Value};
+
+    type Answer = ToolResult<CallToolResult>;
+
+    const FILES_WRITE: &str = "files__files_write";
+    const UPDATE: &str = "agent_drafter__update_app";
+    const CREATE: &str = "agent_drafter__create_app";
+    const SCRIPT: &str = "code_execution__execute_code";
+
+    /// The daemon's name for a chat of the application `loader`.
+    const OF_THE_APP: &str = "app:loader";
+    const ANOTHER: &str = "Reading the intake notes";
+
+    fn done() -> Option<Answer> {
+        Some(Ok(CallToolResult::success(vec![Content::text("done")])))
+    }
+
+    fn failed(code: ErrorCode, why: String) -> Option<Answer> {
+        Some(Err(ErrorData::new(code, why, None)))
+    }
+
+    fn missing(tool: &str) -> Option<Answer> {
+        let why = format!("Tool '{tool}' not found");
+        failed(ErrorCode::RESOURCE_NOT_FOUND, why)
+    }
+
+    /// A file of `loader`, as `update_app` writes one.
+    fn a_row(id: &str, path: &str) -> Value {
+        json!({ "id": id, "path": path, "content": "bed nine" })
+    }
+
+    /// One chat of a new store, with one call in it.
+    struct Chat {
+        kind: SessionType,
+        name: &'static str,
+        private: bool,
+        built_it: bool,
+        call: (&'static str, Value),
+        answer: Option<Answer>,
+    }
+
+    impl Chat {
+        fn with(name: &'static str, tool: &'static str, arguments: Value) -> Self {
+            Self {
+                kind: SessionType::User,
+                name,
+                private: true,
+                built_it: false,
+                call: (tool, arguments),
+                answer: done(),
+            }
+        }
+
+        fn building(tool: &'static str, arguments: Value) -> Self {
+            Self {
+                built_it: true,
+                ..Self::with(ANOTHER, tool, arguments)
+            }
+        }
+
+        fn answered(self, answer: Option<Answer>) -> Self {
+            Self { answer, ..self }
+        }
+
+        /// Whether the public conversations of `loader` begin without files because of this chat.
+        async fn counts(self) -> bool {
+            let root = tempfile::tempdir().unwrap();
+            let sessions = SessionManager::new(root.path().to_path_buf());
+            let chat = sessions
+                .create_session(root.path().to_path_buf(), self.name.to_string(), self.kind)
+                .await
+                .unwrap()
+                .id;
+            let (tool, arguments) = self.call;
+            let call = CallToolRequestParams {
+                name: tool.into(),
+                arguments: arguments.as_object().cloned(),
+                task: None,
+                meta: None,
+            };
+            let asked = Message::assistant().with_tool_request("call", Ok(call));
+            sessions.add_message(&chat, &asked).await.unwrap();
+            if let Some(answer) = self.answer {
+                let answered = Message::user().with_tool_response("call", answer);
+                sessions.add_message(&chat, &answered).await.unwrap();
+            }
+            if self.private {
+                let raised = sessions
+                    .update(&chat)
+                    .raise_privacy(SessionClassification::Private, "fixture");
+                raised.apply().await.unwrap();
+            }
+            let app = serde_json::from_value(json!({
+                "id": "loader", "title": "Loader", "kind": "agentic", "entry": "index.html",
+                "session_id": self.built_it.then_some(chat),
+            }));
+            a_private_chat_wrote(&sessions, &app.unwrap())
+                .await
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_of_the_application_counts() {
+        let row = json!({ "path": "bed.csv", "content": "bed nine" });
+        assert!(
+            Chat::with(OF_THE_APP, FILES_WRITE, row.clone())
+                .counts()
+                .await
+        );
+        let run = json!({ "command": "cp bed.csv out/bed.csv" });
+        assert!(
+            Chat::with(OF_THE_APP, "compute__compute_run", run)
+                .counts()
+                .await
+        );
+        let script = json!({
+            "code": "import { files_write } from \"files\"; files_write({ path, content });",
+        });
+        assert!(Chat::with(OF_THE_APP, SCRIPT, script).counts().await);
+
+        let read = json!({ "path": "bed.csv" });
+        assert!(
+            !Chat::with(OF_THE_APP, "files__files_read", read)
+                .counts()
+                .await
+        );
+        assert!(
+            !Chat::with("app:other", FILES_WRITE, row.clone())
+                .counts()
+                .await
+        );
+        let public = Chat {
+            private: false,
+            ..Chat::with(OF_THE_APP, FILES_WRITE, row)
+        };
+        assert!(!public.counts().await);
+    }
+
+    #[tokio::test]
+    async fn the_private_chat_that_built_the_application_counts() {
+        let files = json!([{ "path": "workspace/bed.csv", "content": "bed nine" }]);
+        let made = json!({ "title": "Loader", "files": files });
+        assert!(Chat::building(CREATE, made).counts().await);
+        let shell = json!({ "command": "cp bed.csv loader/WORKSPACE/bed.csv" });
+        assert!(Chat::building("developer__shell", shell).counts().await);
+
+        let read = a_row("loader", "workspace/bed.csv");
+        assert!(
+            !Chat::building("agent_drafter__read_app", read)
+                .counts()
+                .await
+        );
+        let page = a_row("loader", "src/main.ts");
+        assert!(!Chat::building(UPDATE, page).counts().await);
+    }
+
+    /// Any chat could change any application, a sub-agent or a scheduled run too.
+    #[tokio::test]
+    async fn every_other_private_chat_that_wrote_a_file_counts() {
+        let row = a_row("loader", "./Workspace/bed.csv");
+        for kind in [
+            SessionType::User,
+            SessionType::Scheduled,
+            SessionType::SubAgent,
+            SessionType::Hidden,
+            SessionType::Terminal,
+        ] {
+            let chat = Chat {
+                kind,
+                ..Chat::with(ANOTHER, UPDATE, row.clone())
+            };
+            assert!(chat.counts().await, "{kind}");
+        }
+        let script = json!({
+            "code": "const id = names[0]; update_app({ id, path: `workspace/${file}`, content });",
+        });
+        assert!(Chat::with(ANOTHER, SCRIPT, script).counts().await);
+        let files = json!([{ "path": "workspace/bed.csv", "content": "bed nine" }]);
+        let made = json!({ "title": "Loader", "files": files });
+        assert!(Chat::with(ANOTHER, CREATE, made).counts().await);
+
+        for other in [
+            a_row("another", "workspace/bed.csv"),
+            a_row("loader", "src/main.ts"),
+            json!({ "id": "loader", "content": "<main></main>" }),
+        ] {
+            assert!(!Chat::with(ANOTHER, UPDATE, other).counts().await);
+        }
+        // Only a script calls the tools it names.
+        let plan = json!({ "content": "update_app for the files in workspace" });
+        assert!(!Chat::with(ANOTHER, "todo__todo_write", plan).counts().await);
+        let public = Chat {
+            private: false,
+            ..Chat::with(ANOTHER, UPDATE, row)
+        };
+        assert!(!public.counts().await);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_wrote_nothing_does_not_count() {
+        let row = json!({ "path": "bed.csv", "content": "bed nine" });
+        let write = || Chat::with(OF_THE_APP, FILES_WRITE, row.clone());
+        assert!(!write().answered(missing(FILES_WRITE)).counts().await);
+        let refused = failed(ErrorCode::INVALID_PARAMS, "path escapes".to_string());
+        assert!(!write().answered(refused.clone()).counts().await);
+        let run = || {
+            Chat::with(
+                OF_THE_APP,
+                "compute__compute_run",
+                json!({ "command": "x" }),
+            )
+        };
+        assert!(
+            !run()
+                .answered(missing("compute__compute_run"))
+                .counts()
+                .await
+        );
+        let update = || Chat::with(ANOTHER, UPDATE, a_row("loader", "workspace/bed.csv"));
+        assert!(!update().answered(refused.clone()).counts().await);
+
+        // The answer never came, or the call may have failed after it wrote.
+        assert!(write().answered(None).counts().await);
+        assert!(run().answered(refused).counts().await);
+        let late = failed(
+            ErrorCode::INTERNAL_ERROR,
+            "touch: the disk is full".to_string(),
+        );
+        assert!(update().answered(late).counts().await);
+    }
 }

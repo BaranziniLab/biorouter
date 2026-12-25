@@ -34,8 +34,7 @@ const NO_LEVEL: &str =
 const NOT_STORED: &str =
     "Biorouter could not keep private files apart from public ones, so the files were not opened.";
 
-/// Whether a private chat of the application, or the private chat that built it, may have written
-/// one of its files.
+/// Whether a private chat may have written one of the application's files.
 pub type PrivateFilesHook = fn(Manifest) -> BoxFuture<'static, anyhow::Result<bool>>;
 
 static HOOK: OnceLock<PrivateFilesHook> = OnceLock::new();
@@ -55,8 +54,16 @@ fn in_the_files(path: &str) -> Option<PathBuf> {
     let Component::Normal(first) = parts.next()? else {
         return None;
     };
-    let first = first.to_string_lossy().to_ascii_lowercase();
+    // As the file systems read a name: a Mac takes every way to write a letter, the long s too,
+    // and Windows leaves out dots and spaces at the end.
+    let first = first.to_string_lossy().to_uppercase().to_lowercase();
+    let first = first.trim_end_matches(['.', ' ']);
     (first == WORKSPACE || first.starts_with(PUBLIC)).then(|| parts.collect())
+}
+
+/// Whether `path`, a path in an application's folder, leads into its files.
+pub fn is_one_of_the_files(path: &str) -> bool {
+    in_the_files(path).is_some()
 }
 
 /// Whether `name`, at the top of an application's folder, holds files of its conversations.
@@ -365,7 +372,7 @@ impl Folder {
 
 /// Whether one of `paths` leads into the application's files.
 pub(crate) fn any_in_the_files<'a>(mut paths: impl Iterator<Item = &'a str>) -> bool {
-    paths.any(|path| in_the_files(path).is_some())
+    paths.any(is_one_of_the_files)
 }
 
 #[cfg(test)]
@@ -645,6 +652,10 @@ mod tests {
             "workspace/b.csv",
             "./workspace/./b.csv",
             "WORKSPACE/b.csv",
+            // A Mac reads the long s as an s, and Windows leaves out a dot at the end.
+            "work\u{17f}pace/b.csv",
+            "workspace./b.csv",
+            "src/../workspace/b.csv",
             ".workspace-public/b.csv",
             ".workspace-public/../workspace/b.csv",
         ] {
