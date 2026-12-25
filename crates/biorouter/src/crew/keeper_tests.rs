@@ -437,6 +437,14 @@ impl Bench {
         self.store.change(edit).unwrap();
     }
 
+    /// Two dials of `login` got no answer, as another service or an earlier run noted.
+    fn silent_twice(&self, login: &str) {
+        let edit = &mut |saved: &mut Saved| {
+            saved.logins.entry(login.into()).or_default().silent = 2;
+        };
+        self.store.change(edit).unwrap();
+    }
+
     fn state_of(&self, id: &str) -> LinkState {
         self.keeper.view(id).state
     }
@@ -1025,6 +1033,54 @@ async fn a_failed_try_looks_again_too() {
     assert_eq!(bench.state_of("a"), LinkState::Connected);
 }
 
+/// Where the last look found a sign-in, or none, a drop reads nothing again while something holds
+/// it that only an event or the person ends.
+#[tokio::test(start_paused = true)]
+async fn a_drop_does_not_look_again_at_a_sign_in_that_did_say() {
+    for sign_in in [SignIn::None, SignIn::Live] {
+        let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["other@lab", "me@lab"])]);
+        bench.sign_in_is(sign_in);
+        minutes(3).await;
+        if sign_in == SignIn::None {
+            bench.refused_others("lab");
+        } else {
+            // The one thing that a live sign-in does not pass.
+            bench.silent_twice("me@lab");
+        }
+        bench.keeper.dropped("b");
+        minutes(5).await;
+        assert_eq!(bench.state_of("b"), LinkState::NeedsYou, "{sign_in:?}");
+
+        let before = bench.looks();
+        bench.keeper.dropped("a");
+        minutes(5).await;
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou, "{sign_in:?}");
+        assert_eq!(bench.looks() - before, 0, "{sign_in:?}");
+    }
+}
+
+/// The person pointed it at another server while it was up. What holds the old one when it drops
+/// does not keep it from going there.
+#[tokio::test(start_paused = true)]
+async fn a_drop_after_an_edit_reads_the_route_again() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["other@lab"])]);
+    minutes(3).await;
+    let elsewhere = vec!["me@elsewhere".to_owned()];
+    let routes = &bench.world.routes;
+    routes.lock().unwrap().insert("a".into(), elsewhere);
+    bench.keeper.changed("a");
+    bench.refused_others("lab");
+    bench.keeper.dropped("b");
+    minutes(5).await;
+    assert_eq!(bench.waits_for("b"), Some(LinkReason::RefusedEarlier));
+
+    bench.keeper.dropped("a");
+    tokio::time::sleep(5 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    let last = bench.world.dials().pop().unwrap();
+    assert_eq!((last.id.as_str(), last.at.as_str()), ("a", "me@elsewhere"));
+}
+
 /// Each time a sign-in is slow it is asked as often again, whether it said so in the end or not.
 #[tokio::test(start_paused = true)]
 async fn a_slow_sign_in_is_asked_as_often_the_next_time() {
@@ -1060,10 +1116,7 @@ async fn a_slow_sign_in_is_asked_as_often_the_next_time() {
 async fn a_slow_sign_in_does_not_pass_a_silent_login() {
     let bench = Bench::new(&[("a", &["me@lab"])]);
     minutes(3).await;
-    let silent = &mut |saved: &mut Saved| {
-        saved.logins.entry("me@lab".into()).or_default().silent = 2;
-    };
-    bench.store.change(silent).unwrap();
+    bench.silent_twice("me@lab");
     bench.sign_in_is(SignIn::OwnDidNotSay);
     let before = bench.looks();
     bench.keeper.dropped("a");
