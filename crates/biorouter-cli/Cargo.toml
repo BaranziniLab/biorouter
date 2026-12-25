@@ -110,7 +110,7 @@ tikv-jemallocator = { workspace = true, optional = true }
 tikv-jemalloc-ctl = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-winapi = { version = "0.3", features = ["wincred"] }
+winapi = { version = "0.3", features = ["wincred", "wincon"] }
 
 # `serve` asks the daemon it started to stop with SIGTERM before it kills it.
 [target.'cfg(unix)'.dependencies]

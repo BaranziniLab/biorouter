@@ -3344,12 +3344,12 @@ fn prompt_tool_confirmation(
         eprintln!("\n{artefact}\n");
     }
 
-    let permission_result = if settings_card {
+    let select = if settings_card {
         let mut select = cliclack::select("Make this change?");
         for (value, label, hint) in SETTINGS_CARD_CHOICES {
             select = select.item(value, label, hint);
         }
-        select.initial_value(Permission::DenyOnce).interact()
+        select
     } else if security_prompt
         .as_deref()
         .is_some_and(|prompt| prompt.starts_with("External folder access\n"))
@@ -3375,7 +3375,6 @@ fn prompt_tool_confirmation(
                 "Cancel",
                 "Cancel the response and file operation",
             )
-            .interact()
     } else if security_prompt.is_none() {
         cliclack::select(prompt)
             .item(Permission::AllowOnce, "Allow", "Allow the tool call once")
@@ -3390,7 +3389,6 @@ fn prompt_tool_confirmation(
                 "Cancel",
                 "Cancel the AI response and tool call",
             )
-            .interact()
     } else {
         cliclack::select(prompt)
             .item(Permission::AllowOnce, "Allow", "Allow the tool call once")
@@ -3400,10 +3398,13 @@ fn prompt_tool_confirmation(
                 "Cancel",
                 "Cancel the AI response and tool call",
             )
-            .interact()
     };
 
-    match permission_result {
+    // Enter alone never approves: every question opens on Deny, and what was typed while the
+    // reply ran is dropped, so it neither answers the question nor moves its choice.
+    let mut select = select.initial_value(Permission::DenyOnce);
+    crate::commands::shared_conversation::discard_terminal_input()?;
+    match select.interact() {
         Ok(p) => Ok(p),
         Err(e) => {
             if e.kind() == std::io::ErrorKind::Interrupted {
