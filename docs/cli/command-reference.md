@@ -2434,7 +2434,7 @@ When a tool call or Biorouter Copilot needs your approval, the question opens on
 - **A change to a setting:** Deny, Allow.
 - **Biorouter Copilot:** Deny, Only let it look, Allow. The full screen chat adds Cancel.
 
-`Up` and `Down` move to another answer. In the full screen chat the list goes round, so `Up` from Deny leads to the last answer. In the classic prompt it does not, and `h` and `k` also move up, `j` and `l` down. `Esc` cancels the response. It only denies, and the reply goes on, at a change to a setting in the full screen chat and at the Biorouter Copilot question in the classic prompt.
+`Up` and `Down` move to another answer. `Up` stops at the first answer and `Down` at the last one, so `Up` from Deny stays on Deny. In the classic prompt `h` and `k` also move up, `j` and `l` down. `Esc` cancels the response. It only denies, and the reply goes on, at a change to a setting in the full screen chat and at the Biorouter Copilot question in the classic prompt.
 
 What you typed before the question opened does not answer it. In the classic prompt, a question that would open while a large paste is still arriving is not asked: the answer is Deny, one line says why, and the chat goes on. Part of the paste is dropped, and the rest goes to the chat as your next messages.
 
