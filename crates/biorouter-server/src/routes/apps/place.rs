@@ -57,6 +57,7 @@ const BASE_NEEDS_A_PRIVATE_MODEL: &str = "This knowledge base is private and the
 const BASE_NEEDS_A_MODEL: &str = "This knowledge base is private and the main agent has no model \
      that Biorouter can use, so the page cannot use the base. Open this conversation in Biorouter, \
      choose a private model, then try again.";
+const BASE_NOT_USED: &str = "the knowledge base was not used";
 pub(super) const MODEL_STAYS_PRIVATE: &str = "This conversation holds private text, so its model \
      was not changed to a public one. Start a new conversation to use that model.";
 pub(super) const MODEL_STAYS_PUBLIC: &str = "This conversation is on a public model, so the page \
@@ -277,6 +278,32 @@ impl Place {
         self.state.session_manager()
     }
 
+    /// Whether the row of `chat` was deleted. A store that does not answer says nothing about it.
+    async fn is_gone(&self, chat: &str) -> bool {
+        matches!(self.sessions().session_incarnation(chat).await, Ok(None))
+    }
+
+    /// What the page is told when the conversation was deleted while the page was open, and what
+    /// was not done because of it. A chat that is gone names no model either, so this is asked
+    /// before anybody is told to choose one.
+    pub(super) async fn if_deleted(&self, not_done: &str) -> Option<String> {
+        self.is_gone(&self.main).await.then(|| {
+            format!(
+                "This conversation was deleted, so {not_done}. Reload the page to start a new one."
+            )
+        })
+    }
+
+    /// The same for the chat of a profile.
+    async fn if_chat_deleted(&self, profile: &str, chat: &str) -> Option<String> {
+        self.is_gone(chat).await.then(|| {
+            format!(
+                "The chat of \"{profile}\" was deleted, so nothing was sent. Reload the page to \
+                 go on."
+            )
+        })
+    }
+
     /// Whether the place is private now. A row that says so is remembered in the mark, so that
     /// making the chat public later does not free the page.
     pub(super) async fn is_private(&self) -> Result<bool> {
@@ -468,6 +495,11 @@ impl Place {
         bridge: &UiBridge,
         cancel: CancellationToken,
     ) -> Result<(Turn, UnboundedReceiver<ConsultRequest>), Notice> {
+        if let Some(profile) = profile {
+            if let Some(why) = self.if_chat_deleted(profile, chat).await {
+                return Err(why.into());
+            }
+        }
         let model = model.ok_or_else(|| cannot_answer_without_a_model(profile))?;
         let not_stored = |e: anyhow::Error| {
             warn!(session = %self.main, "a turn of an application did not start: {}", biorouter::logging::error_kind(&e));
@@ -683,6 +715,9 @@ impl Turn {
         model: Option<AppProvider>,
         answer: F,
     ) -> Result<F::Output, String> {
+        if let Some(why) = self.place.if_chat_deleted(profile, chat).await {
+            return Err(why);
+        }
         let model = model.ok_or_else(|| cannot_answer_without_a_model(Some(profile)))?;
         let private = self.place.runs_private(chat, &model).await.map_err(|e| {
             warn!(session = %chat, "a profile was not asked: {}", biorouter::logging::error_kind(&e));
@@ -727,11 +762,13 @@ impl Drop for Turn {
             let (place, chat, running, locks) = (
                 self.place.clone(),
                 std::mem::take(&mut self.chat),
+                self.running.take(),
                 self.locks.take(),
             );
             let reason = turn_reason(&self.model);
             runtime.spawn(async move {
                 raise_again(&place, &chat, &reason).await;
+                drop(running);
                 drop(locks);
             });
         }
@@ -756,20 +793,23 @@ impl KbDoor {
     /// Whether the base may be read and written here at all: by the agent that answers right now
     /// or by the main agent. A person reads the refusal on the page, so a public model gets
     /// other words than the ones an agent is told.
-    pub(super) fn reaches(&self, root: &std::path::Path, base: &str) -> Result<()> {
-        match &self.running {
-            Some(running) if running.can_reach(root, base) => Ok(()),
-            _ => self
-                .own()
-                .assert_reachable(root, base)
-                self.running.take(),
-                .map_err(|refused| match &self.own {
-                    Some(own) if own.is_private() => refused,
-                    Some(_) => anyhow!(BASE_NEEDS_A_PRIVATE_MODEL),
-                    None => anyhow!(BASE_NEEDS_A_MODEL),
-                }),
-                drop(running);
+    pub(super) async fn reaches(&self, root: &std::path::Path, base: &str) -> Result<()> {
+        let running = self.running.as_ref();
+        if running.is_some_and(|running| running.can_reach(root, base)) {
+            return Ok(());
         }
+        let Err(refused) = self.own().assert_reachable(root, base) else {
+            return Ok(());
+        };
+        Err(match &self.own {
+            Some(own) if own.is_private() => refused,
+            Some(_) => anyhow!(BASE_NEEDS_A_PRIVATE_MODEL),
+            None => anyhow!(self
+                .place
+                .if_deleted(BASE_NOT_USED)
+                .await
+                .unwrap_or_else(|| BASE_NEEDS_A_MODEL.to_string())),
+        })
     }
 
     /// Read a base for the page. The text of a private base makes the place private first, and is
@@ -784,6 +824,7 @@ impl KbDoor {
         let read = super::run_kb_read(knowledge, base, op, params).await?;
         // After the read, on the level the base has now.
         self.reaches(knowledge.root(), base)
+            .await
             .map_err(|e| e.to_string())?;
         if privacy_tiers_enabled() && tier::is_private(knowledge.root(), base) {
             self.take(base).await?;
@@ -796,6 +837,9 @@ impl KbDoor {
             warn!(session = %self.place.main, "a private base was not read: {}", biorouter::logging::error_kind(&e));
             NOT_STORED.to_string()
         };
+        if let Some(why) = self.place.if_deleted(BASE_NOT_USED).await {
+            return Err(why);
+        }
         if self.place.is_private().await.map_err(not_stored)? {
             // It can have become private while a public model answers, which still asks the page.
             return match self.place.running(&self.place.main) {
@@ -825,6 +869,9 @@ impl KbDoor {
         knowledge: &KnowledgeService,
         base: &str,
     ) -> Result<()> {
+        if let Some(why) = self.place.if_deleted(BASE_NOT_USED).await {
+            return Err(anyhow!(why));
+        }
         let running = self.running.as_ref().filter(|running| running.is_private());
         let writer = running.cloned().unwrap_or_else(|| self.own());
         let private = writer.is_private() || self.place.is_private().await.context(NOT_STORED)?;
@@ -1272,6 +1319,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(20), ended)
             .await
             .expect("the locks are given back");
+        assert_eq!(place.running(&critic), None);
         assert!(place.row().await.privacy_tier.is_private());
         let critic = place.profile_chat("critic").await.unwrap();
         assert!(critic.privacy_tier.is_private());
@@ -1316,17 +1364,36 @@ mod tests {
 
         // The words a person reads on the page, for the one agent that has none of the bases.
         tier::raise_unlocked(root.path(), "notes", true).unwrap();
-        let shut = door(None, false).reaches(root.path(), "notes").unwrap_err();
+        let shut = door(None, false).reaches(root.path(), "notes").await;
+        let shut = shut.unwrap_err();
         assert_eq!(shut.to_string(), BASE_NEEDS_A_PRIVATE_MODEL);
         // The same when it became private only while it was read.
-        assert_eq!(place.running(&critic), None);
         let read = door(None, false)
             .read(&knowledge, "notes", "history", &serde_json::json!({}))
             .await;
         assert_eq!(read.unwrap_err(), BASE_NEEDS_A_PRIVATE_MODEL);
         door(Some(true), false)
             .reaches(root.path(), "notes")
+            .await
             .unwrap();
+
+        // Without a model a person is told to choose one, unless the conversation is gone.
+        let without_a_model = || KbDoor {
+            own: None,
+            ..door(None, false)
+        };
+        let shut = without_a_model().reaches(root.path(), "notes").await;
+        assert_eq!(shut.unwrap_err().to_string(), BASE_NEEDS_A_MODEL);
+        place.sessions().delete_session(&place.main).await.unwrap();
+        let gone = place.if_deleted(BASE_NOT_USED).await.unwrap();
+        let shut = without_a_model().reaches(root.path(), "notes").await;
+        assert_eq!(shut.unwrap_err().to_string(), gone);
+        // It was deleted while the base was read, or before something is saved into the base.
+        assert_eq!(door(None, true).take("notes").await.unwrap_err(), gone);
+        let saved = door(None, true)
+            .records_the_writer(&knowledge, "notes")
+            .await;
+        assert_eq!(saved.unwrap_err().to_string(), gone);
     }
 
     /// A base takes the level and the institution of everything the page may hold.

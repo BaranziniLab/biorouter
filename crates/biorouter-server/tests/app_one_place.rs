@@ -702,6 +702,18 @@ impl App {
         (answer.status(), answer.json().await.unwrap())
     }
 
+    /// The person deletes the chat in the desktop.
+    async fn is_deleted(&self, chat: &str) {
+        let answer = client()
+            .delete(format!("http://{}/sessions/{chat}", self.daemon.addr))
+            .header("X-Secret-Key", SECRET)
+            .header("X-User-Action", PERSON)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+    }
+
     /// A knowledge base with one page, `knowledge/note.md`.
     fn has_a_base(&self, base: &str, private: bool, note: &str) {
         let knowledge = &self.daemon.state.knowledge_service;
@@ -2024,6 +2036,100 @@ fn a_page_ends_with_its_deleted_conversation() {
         assert!(new
             .into_iter()
             .all(|(_, body)| !body.contains("bed twelve")));
+    });
+}
+
+/// The person deletes a chat while the page that shows it stays connected. The page says what
+/// happened and asks for a reload, which helps. It does not ask for a model: none is missing.
+#[test]
+fn an_open_page_says_that_its_chat_was_deleted() {
+    with_the_daemon(|daemon| async move {
+        for (id, model) in [
+            ("one-place-deleted-open", HOME),
+            ("one-place-deleted-open-publicly", CLOUD),
+        ] {
+            let app = App::new(
+                daemon,
+                id,
+                json!({
+                    "model": ollama(model),
+                    "knowledge_base": id,
+                    "capabilities": with_a_base(id),
+                    "orchestration": {"agents": {
+                        "critic": {"model": ollama(model)},
+                        "heir": {},
+                        "late": {"model": ollama(model)},
+                    }},
+                }),
+            );
+            app.has_a_base(id, true, "a note");
+            let mut page = app.opens().await;
+            let main = page.main();
+            let is_told_why = |why: &str, what: &str| {
+                assert!(
+                    why.contains(what)
+                        && why.contains("deleted")
+                        && why.contains("Reload the page"),
+                    "{id}: {why}"
+                );
+                assert!(!why.contains("model"), "{id}: {why}");
+            };
+
+            // Only the chat of a profile: the page asks it, and then the main agent does.
+            for profile in ["critic", "heir"] {
+                let frames = page.asks(profile, "hello").await;
+                assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+                app.is_deleted(&app.profile_chat(&main, profile).await)
+                    .await;
+                let frames = page.asks(profile, "deleted: go on").await;
+                is_told_why(refusal(&frames), &format!("\"{profile}\""));
+                app.model("main").then(Step::Call(
+                    "appcontrol__consult",
+                    json!({"agent": profile, "prompt": "and for the main agent"}),
+                ));
+                let frames = page.says("have it checked").await;
+                assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+                let why = notice(&frames, "Reload the page").expect("a notice");
+                is_told_why(why["message"].as_str().unwrap(), &format!("\"{profile}\""));
+            }
+            page.closes().await;
+            let mut page = app.opens().await;
+            assert_eq!(page.main(), main);
+            let frames = page.asks("critic", "hello again").await;
+            assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+
+            // The main chat, and with it the conversation.
+            app.is_deleted(&main).await;
+            let frames = page.says("deleted: go on").await;
+            is_told_why(refusal(&frames), "This conversation");
+            for profile in ["critic", "late"] {
+                let frames = page.asks(profile, "deleted: go on").await;
+                is_told_why(refusal(&frames), "This conversation");
+            }
+            let read = page.reads_the_note().await;
+            is_told_why(read["error"].as_str().unwrap(), "This conversation");
+            for choice in [HOME, CLOUD] {
+                page.sends(json!({"type": "modelselect", "provider": "ollama", "model": choice}))
+                    .await;
+                let frames = page
+                    .until("the choice", |frame| frame["type"] == "model")
+                    .await;
+                let choice = frames.last().unwrap();
+                assert_eq!(choice["ok"], false, "{choice}");
+                let why = choice["error"].as_str().unwrap();
+                assert!(
+                    why.contains("deleted") && why.contains("Reload the page"),
+                    "{why}"
+                );
+            }
+            assert_eq!(models_sent("deleted: ").len(), 0);
+            page.closes().await;
+
+            let mut page = app.opens().await;
+            assert_ne!(page.main(), main);
+            let frames = page.says("a new start").await;
+            assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        }
     });
 }
 

@@ -5848,7 +5848,7 @@ async fn handle_kb_frame(
     // — authored by the drafting model, which learned the ids from
     // `discover_kbs` — and says nothing about which CALLER; `br.kb` never touches
     // `KnowledgeServer`, so CP1 is blind to this whole surface.
-    if let Err(e) = door.reaches(knowledge.root(), &kb_id) {
+    if let Err(e) = door.reaches(knowledge.root(), &kb_id).await {
         emit_kb_error(window, req_id, &e.to_string());
         return;
     }
@@ -7837,8 +7837,8 @@ async fn handle_agent_socket_inner(
                 // would answer nothing here.
                 let model_name = model.unwrap_or_default();
                 let provider_name = provider.unwrap_or_default();
-                let mut refused: Option<String> = None;
-                let ok = if provider_name.is_empty() || model_name.is_empty() {
+                let mut refused = place.if_deleted("its model was not changed").await;
+                let ok = if refused.is_some() || provider_name.is_empty() || model_name.is_empty() {
                     false
                 } else {
                     match ModelConfig::new(&model_name) {
@@ -7994,6 +7994,11 @@ async fn handle_agent_socket_inner(
         // from `/agent/cancel`, and it stops the wait.
         let cancel = retired.child_token();
         let mut locks = lock_the_place!('next, &cancel, None, stamp);
+        // Before a profile gets a chat for a conversation that is gone.
+        if let Some(why) = place.if_deleted("nothing was sent").await {
+            refuse_the_turn(&mut socket_tx, &load, stamp, why).await;
+            continue;
+        }
         // The model the main agent's row names: what an unpinned profile answers on.
         let own_model = app_provider_bind::own_model(&agent, &session_id).await;
         let mut route_frames: Vec<serde_json::Value> = Vec::new();
