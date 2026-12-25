@@ -2339,7 +2339,8 @@ are **classic CLI only**; start it with `BIOROUTER_CLI_CLASSIC=1 biorouter sessi
 - `/builtin <names>` — add built-in extensions by name, comma-separated.
 - `/extension <command>` — add a stdio extension, with optional `ENV=value` prefixes.
 - `/mode <name>` — select `auto`, `approve`, `chat`, or `smart_approve` mode.
-- `/plan [message]` and `/endplan` — enter or leave plan mode.
+- `/plan [message]` and `/endplan` — enter or leave plan mode. Biorouter asks before it acts on a
+  plan, because that clears the message history, and the question opens on **No**.
 - `/workflow [file.yaml]` — export the current conversation as a workflow.
 - `/t [light|dark|ansi]` — cycle or set the terminal theme.
 - `/r` — toggle full, untruncated tool output.
@@ -2425,7 +2426,7 @@ These are the keys of a chat in the terminal. The desktop app's are in [Keyboard
 
 `BIOROUTER_CLI_NEWLINE_KEY` changes the letter of `Ctrl+J`, and `BIOROUTER_CLI_DICTATION_KEY` the letter of `Ctrl+T`.
 
-When a tool call needs your approval, the question opens on **Deny**, so `Enter` alone denies it. `Up` and `Down` move to another answer. What you typed before the question opened does not answer it.
+When a tool call or Biorouter Copilot needs your approval, the question opens on **Deny**, so `Enter` alone denies it. `Up` and `Down` move to another answer. What you typed before the question opened does not answer it. In the classic prompt, a question that would open while a large paste is still arriving is not asked: the answer is Deny, one line says why, and the chat goes on.
 
 When you stop a turn, the chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
 

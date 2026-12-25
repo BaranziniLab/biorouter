@@ -76,7 +76,11 @@ Run `biorouter session`, then work through the four groups below.
   `↑/↓` + `Enter` pick Allow / Always allow / Deny / Cancel; `Esc`/`Ctrl+C` cancels.
 - [verified] `Enter` alone never approves, in the TUI and the classic prompt, and keys typed
   before the question opens neither answer it nor move its choice
-  (`tests/tool_approval_terminal.rs`).
+  (`tests/tool_approval_terminal.rs` for the classic prompt and one TUI card at a real terminal,
+  the unit tests of `session/tui/mod.rs` for every TUI card).
+- [verified] The same holds for the Biorouter Copilot question, and keys typed before the TUI's
+  `/compact` question opens do not answer it either (unit tests of `session/mod.rs` for the
+  classic prompt and of `session/tui/mod.rs` for the TUI; none of them starts Copilot).
 - [manual] **Ctrl-C mid-stream** cancels the in-flight response promptly (event-channel fix).
 - [audited] Markdown rendering: headings, **bold**, `inline code`, bullets, code fences.
   A masked key such as `sk-fake-****real` keeps its asterisks.
@@ -113,6 +117,13 @@ Run `BIOROUTER_CLI_CLASSIC=1 biorouter session`.
 
 - [manual] `/help`, `/t [light|dark|ansi]`, `/r`, `/mode <m>`, `/plan` … `/endplan`,
   `/compact`, `/clear`, `/workflow`, `/extension`, `/builtin`.
+- [verified] The question whether to act on a plan opens on No, and keys typed while the plan was
+  written do not answer it. The saved permission mode is Autonomous only while the plan is
+  carried out, and goes back when that step ends, with an error or without
+  (`tests/tool_approval_terminal.rs`).
+- [verified] A tool call or a plan whose question would open while keys keep arriving (a large
+  paste) is refused without asking, one line says why, and the chat goes on
+  (`tests/tool_approval_terminal.rs`).
 - [audited] `/bug` is in the completion list ahead of `/builtin`, so `/b` ghosts and
   Tab-completes to `/bug` and `/bui` still reaches `/builtin`; `/help` lists
   `/bug [description]`. `handle_slash_command("/bug x")` returns `None`, so the text goes to
