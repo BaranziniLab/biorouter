@@ -23,7 +23,9 @@
 //!    that keeps stopping cannot cycle until `max_turns`. It is skipped when a
 //!    person ended the work: they declined a call in the turn's last step, or
 //!    pressed Stop. When other work followed a decline, the open items must still
-//!    be named, and the message asks for that instead of for the work.
+//!    be named, and the message asks for that instead of for the work. So it does
+//!    in a later turn about the items that a stopped turn left open: the person
+//!    stopped that work, and only they can ask for it again.
 //!
 //! **Scope** is one predicate, [`enforcement_applies`], read by both the turn
 //! and the system prompt so the prompt can never promise what the turn does not
@@ -46,10 +48,11 @@ use regex::Regex;
 use rmcp::model::{Role, Tool};
 
 use crate::agents::final_output_tool::FINAL_OUTPUT_TOOL_NAME;
+use crate::agents::stopped_turn::closes_a_turn;
 use crate::agents::todo_extension::{is_todo_tool_name, TODO_WRITE_TOOL_NAME};
 use crate::agents::tool_execution::says_a_person_declined;
 use crate::config::BioRouterMode;
-use crate::conversation::message::{MessageContent, ToolRequest, ToolResponse};
+use crate::conversation::message::{Message, MessageContent, ToolRequest, ToolResponse};
 use crate::conversation::Conversation;
 use crate::hooks::STOP_HOOK_BLOCK_CAP;
 use crate::session::extension_data::{TodoItem, TodoState, TodoStatus};
@@ -447,6 +450,10 @@ struct TurnPlan {
     /// The tool calls of the turn's last step that did work, and of the steps
     /// after it that only kept the checklist.
     last_step: HashSet<String>,
+    /// The texts of the items that a stopped turn left open and that were still
+    /// open when this turn began. By text, because a rewrite of the list gives
+    /// every item a new id.
+    left_by_a_stop: HashSet<String>,
     /// Insertion order, for the bound.
     serial: u64,
 }
@@ -558,6 +565,14 @@ impl PlanningRegistry {
             .plans
             .get(session_id)
             .map(|plan| plan.last_step.clone())
+            .unwrap_or_default()
+    }
+
+    fn left_by_a_stop(&self, session_id: &str) -> HashSet<String> {
+        self.lock()
+            .plans
+            .get(session_id)
+            .map(|plan| plan.left_by_a_stop.clone())
             .unwrap_or_default()
     }
 
@@ -737,10 +752,14 @@ struct ChecklistObjection {
 ///
 /// `declined` is true when a person declined a call since they last wrote. The
 /// model is then never told to finish the work, which could need what was declined.
+///
+/// `left_by_a_stop` holds the texts of the items that a stopped turn left open. The
+/// model is not told to finish those either: it would run again what the person stopped.
 fn checklist_objection(
     state: &TodoState,
     final_text: &str,
     declined: bool,
+    left_by_a_stop: &HashSet<String>,
 ) -> Option<ChecklistObjection> {
     // The status each item READS as, so the current item says "in progress"
     // although it was never marked so (`TodoState::derived_active_index`).
@@ -775,14 +794,33 @@ fn checklist_objection(
             item_lines(&blocked)
         )
     };
-    if declined {
+    let (stopped, others): (Vec<&TodoItem>, Vec<&TodoItem>) = open
+        .iter()
+        .map(|(item, _)| *item)
+        .partition(|item| left_by_a_stop.contains(&item.text));
+    if declined || !stopped.is_empty() {
+        let mut rules = String::new();
+        if declined {
+            rules.push_str(
+                "The user declined an operation in this turn. Do not do it another way. You may \
+                 do the items that do not need it. ",
+            );
+        } else if !others.is_empty() {
+            rules.push_str(&format!("Finish {}. ", id_list(others)));
+        }
+        if !stopped.is_empty() {
+            rules.push_str(&format!(
+                "An earlier turn was stopped before it finished, and left {} open. Do not work \
+                 on that unless the user's newest message asks for it. ",
+                id_list(stopped)
+            ));
+        }
         return Some(ChecklistObjection {
             feedback: format!(
                 "Before you finish: your checklist still has {} unfinished item(s):\n{listed}\n\
-                 {blocked_listed}\
-                 The user declined an operation in this turn. Do not do it another way. You may \
-                 do the items that do not need it. End your turn with a message that names each \
-                 item left open by its #N id and says why it is not done.",
+                 {blocked_listed}{rules}\
+                 End your turn with a message that names each item left open by its #N id and \
+                 says why it is not done.",
                 open.len()
             ),
             notice: format!(
@@ -884,6 +922,36 @@ fn declined_since_the_person_wrote(conversation: &Conversation) -> bool {
     false
 }
 
+/// Was the turn before the one that `rows` end with stopped, or cut off, before it
+/// finished? Its last rows say so ([`closes_a_turn`]).
+fn follows_a_stopped_turn(rows: &[Message]) -> bool {
+    let person_wrote = |message: &Message| {
+        message.role == Role::User
+            && message.is_user_visible()
+            && message.content.iter().any(|content| {
+                matches!(content, MessageContent::Text(_) | MessageContent::Image(_))
+            })
+    };
+    let Some(prompt) = rows.iter().rposition(person_wrote) else {
+        return false;
+    };
+    rows.iter()
+        .take(prompt)
+        .rev()
+        .take_while(|message| !person_wrote(message))
+        .any(closes_a_turn)
+}
+
+/// The texts of the items that are not started or in progress.
+fn open_texts(state: &TodoState) -> HashSet<String> {
+    state
+        .items
+        .iter()
+        .filter(|item| matches!(item.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .map(|item| item.text.clone())
+        .collect()
+}
+
 /// Did a person decline a call of `step`, with nothing else done after it?
 fn a_person_declined(conversation: &Conversation, step: &HashSet<String>) -> bool {
     // By id, because some providers use the same few ids in every step: the last
@@ -977,14 +1045,21 @@ impl Agent {
         }
         // An unreadable blob (a newer build wrote it) counts as a list that
         // exists: the gate never nags about a checklist it cannot see.
-        let (list_was_empty, start_fingerprint) = match TodoState::try_load(&session.extension_data)
-        {
-            Ok(state) => (
-                state.as_ref().is_none_or(|state| state.items.is_empty()),
-                fingerprint(state.as_ref()),
-            ),
-            Err(_) => (false, fingerprint(None)),
-        };
+        let (list_was_empty, start_fingerprint, mut left_by_a_stop) =
+            match TodoState::try_load(&session.extension_data) {
+                Ok(state) => (
+                    state.as_ref().is_none_or(|state| state.items.is_empty()),
+                    fingerprint(state.as_ref()),
+                    state.as_ref().map(open_texts).unwrap_or_default(),
+                ),
+                Err(_) => (false, fingerprint(None), HashSet::new()),
+            };
+        let rows = session.conversation.as_ref().map(Conversation::messages);
+        if !rows.is_some_and(|rows| follows_a_stopped_turn(rows)) {
+            // What an earlier stop left open stays so until it is done.
+            let before = self.planning.left_by_a_stop(&session.id);
+            left_by_a_stop.retain(|text| before.contains(text));
+        }
         // The one line that says, from outside, whether this turn is gated:
         // a private provider's request log is metadata-only, so neither the
         // reminder nor the prompt clause can be read back from it. Carries the
@@ -1012,6 +1087,7 @@ impl Agent {
                 list_seen: false,
                 stop_blocks: 0,
                 last_step: HashSet::new(),
+                left_by_a_stop,
                 serial: 0,
             }),
         );
@@ -1129,7 +1205,8 @@ impl Agent {
             return ChecklistStop::Clear;
         }
         let declined = declined_since_the_person_wrote(conversation);
-        let Some(objection) = checklist_objection(&state, &reply, declined) else {
+        let left_by_a_stop = self.planning.left_by_a_stop(session_id);
+        let Some(objection) = checklist_objection(&state, &reply, declined, &left_by_a_stop) else {
             return ChecklistStop::Clear;
         };
         if blocks >= STOP_HOOK_BLOCK_CAP {
@@ -1448,6 +1525,7 @@ mod tests {
             list_seen: false,
             stop_blocks: 0,
             last_step: HashSet::new(),
+            left_by_a_stop: HashSet::new(),
             serial: 0,
         }
     }
@@ -1507,7 +1585,7 @@ mod tests {
 
     /// The check in a turn in which nobody declined anything.
     fn checklist_objection(state: &TodoState, final_text: &str) -> Option<ChecklistObjection> {
-        super::checklist_objection(state, final_text, false)
+        super::checklist_objection(state, final_text, false, &HashSet::new())
     }
 
     /// After a decline the open items must still be named, and nothing tells the
@@ -1515,8 +1593,8 @@ mod tests {
     #[test]
     fn after_a_decline_the_model_is_asked_to_name_the_items_and_not_to_finish_them() {
         let state = checklist("- [x] one\n- [ ] two\n- [!] three");
-        let objection =
-            super::checklist_objection(&state, "All done!", true).expect("one item is open");
+        let objection = super::checklist_objection(&state, "All done!", true, &HashSet::new())
+            .expect("one item is open");
         assert_eq!(objection.open, 1);
         for part in ["#2 (in progress) two", "#3 (blocked) three", "another way"] {
             assert!(
@@ -1529,7 +1607,65 @@ mod tests {
             assert!(!text.to_lowercase().contains("finish the work"), "{text}");
             assert!(!text.contains("to finish them"), "{text}");
         }
-        assert!(super::checklist_objection(&state, "#2 needs what you declined.", true).is_none());
+        assert!(super::checklist_objection(
+            &state,
+            "#2 needs what you declined.",
+            true,
+            &HashSet::new()
+        )
+        .is_none());
+    }
+
+    /// The work of a stopped turn is named and never ordered. The other open items are
+    /// this turn's work, so they are held as always.
+    #[test]
+    fn items_a_stopped_turn_left_open_are_named_and_not_ordered() {
+        let state = checklist("- [x] one\n- [ ] two\n- [ ] three");
+        let ask = |left: &[&str], declined| {
+            let left = left.iter().map(|text| text.to_string()).collect();
+            super::checklist_objection(&state, "Marked.", declined, &left).expect("two are open")
+        };
+
+        let all = ask(&["two", "three"], false);
+        assert!(all.feedback.contains("#2 (in progress) two"), "{all:?}");
+        assert!(all.feedback.contains("left #2, #3 open"), "{all:?}");
+        assert!(!all.feedback.contains("Finish"), "{all:?}");
+        assert!(!all.notice.contains("to finish"), "{all:?}");
+
+        let one = ask(&["two"], false);
+        assert!(one.feedback.contains("Finish #3. "), "{one:?}");
+        assert!(one.feedback.contains("left #2 open"), "{one:?}");
+
+        let declined = ask(&["two"], true);
+        assert!(declined.feedback.contains("another way"), "{declined:?}");
+        assert!(declined.feedback.contains("left #2 open"), "{declined:?}");
+        assert!(!declined.feedback.contains("Finish"), "{declined:?}");
+    }
+
+    #[test]
+    fn a_turn_follows_a_stopped_one_only_when_the_note_is_right_before_it() {
+        use crate::agents::stopped_turn::turn_stopped_note;
+        let ask = |text: &str| Message::user().with_text(text);
+        let answer = || Message::assistant().with_text("Done.");
+        let note = || turn_stopped_note(false);
+        assert!(follows_a_stopped_turn(&[ask("a"), note(), ask("b")]));
+        // What Biorouter says to the model alone is not the person writing.
+        assert!(follows_a_stopped_turn(&[
+            ask("a"),
+            note(),
+            ask("go on").agent_only(),
+            ask("b"),
+        ]));
+        assert!(!follows_a_stopped_turn(&[ask("a"), answer(), ask("b")]));
+        assert!(!follows_a_stopped_turn(&[
+            ask("a"),
+            note(),
+            ask("b"),
+            answer(),
+            ask("c"),
+        ]));
+        assert!(!follows_a_stopped_turn(&[ask("a")]));
+        assert!(!follows_a_stopped_turn(&[]));
     }
 
     #[test]
@@ -2475,6 +2611,91 @@ mod agent_loop_tests {
             later.push(message.clone());
         }
         assert!(!a_person_declined(&later, &step));
+    }
+
+    /// Start a turn, let it store its checklist, and stop it the way a surface does: the
+    /// token trips, the stream is dropped, and the agent settles what is left.
+    async fn turn_stopped_once_it_has_a_list(fixture: &Fixture, prompt: &str) {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        {
+            let stream = fixture
+                .agent
+                .reply(
+                    Message::user().with_text(prompt),
+                    SessionConfig {
+                        id: fixture.session_id.clone(),
+                        schedule_id: None,
+                        max_turns: Some(20),
+                        max_tool_calls: None,
+                        budget: None,
+                        retry_config: None,
+                        reasoning_effort: None,
+                    },
+                    Some(cancel.clone()),
+                )
+                .await
+                .expect("the turn starts");
+            tokio::pin!(stream);
+            while checklist(fixture).await.items.is_empty() {
+                let event = stream.next().await.expect("the turn is still running");
+                event.expect("the turn runs");
+            }
+            cancel.cancel();
+        }
+        fixture
+            .agent
+            .settle_interrupted_turn(&fixture.session_id, &[], true)
+            .await
+            .expect("the stopped turn settles");
+    }
+
+    /// The person stopped a turn that had a list. In the turns after it they only have
+    /// items marked, and the check must not send the model back to the stopped work.
+    #[tokio::test]
+    async fn after_a_stopped_turn_its_open_items_are_named_and_not_ordered() {
+        let tick = |id: &str| {
+            let update = serde_json::json!({"id": id, "status": "completed"});
+            call(&format!("tick-{id}"), "todo__todo_update", update)
+        };
+        let provider = ScriptedProvider::new(vec![
+            // The turn that is stopped.
+            call(
+                "plan",
+                "todo__todo_write",
+                serde_json::json!({"content": "- [ ] one\n- [ ] two\n- [ ] three"}),
+            ),
+            // The next one: 1 to 3.
+            tick("1"),
+            Message::assistant().with_text("Marked."),
+            Message::assistant().with_text("#2 and #3 are open, because you stopped them."),
+            // And the one after that: 4 to 6.
+            tick("2"),
+            Message::assistant().with_text("Marked."),
+            Message::assistant().with_text("#3 is still open."),
+        ]);
+        let fixture = fixture(true, Arc::clone(&provider)).await;
+        turn_stopped_once_it_has_a_list(&fixture, FOUR_STEPS).await;
+        assert_eq!(provider.calls(), 1, "stopped before its second request");
+
+        for (prompt, reminded, open) in [
+            (
+                "I did the first one myself. Mark it.",
+                3,
+                "left #2, #3 open",
+            ),
+            ("The second one too.", 6, "left #3 open"),
+        ] {
+            turn(&fixture, prompt).await;
+            assert_eq!(provider.calls(), reminded + 1);
+            let shown = provider.shown(reminded);
+            let asked = shown
+                .rsplit("Before you finish: ")
+                .next()
+                .expect("the last reminder");
+            assert!(asked.contains(open), "{asked}");
+            assert!(!asked.contains("Finish"), "{asked}");
+        }
+        assert_eq!(fixture.runs.load(Ordering::SeqCst), 0);
     }
 
     /// A person who pressed Stop is not asked to have the work finished, and neither
