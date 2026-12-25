@@ -685,9 +685,10 @@ shared state.
     the application and the word `workspace` can stand anywhere:
     `cd ~/apps/loader && cp a workspace/`. In a call of any other tool but `read_app` they have to
     be one path, `loader/workspace` or `loader\workspace`. Capitals do not matter. The id has to
-    end there, so a call that names `loader-2` does not count for `loader`. One that names
-    `bed-loader` counts for `loader` too, because an option can stand right before a name:
-    `-Cloader/workspace`.
+    end there, so a call that names `loader-2` does not count for `loader`. What stands before it is
+    not asked, because it can be an option: `-Cloader/workspace`. So `bed-loader` counts for `loader`
+    too, and `metadata` for an application called `data`. One with a short, common id is likely to
+    be counted.
   - Any private chat counts by an `update_app` or `create_app` of this application with a file of
     `workspace`. A script with one of the two and the word `workspace` counts for every application.
   - A script that names one of the other tools counts like a call of it.
@@ -725,7 +726,8 @@ What this does not cover:
   page's source imports into the page.
 - What the page's code keeps in the browser or hands to another open page, and what a person types.
 - A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
-- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted since.
+- Files a private chat wrote in Biorouter 1.96.0 or earlier when that chat has been deleted or
+  cleared since, or when the message with the call was removed from it.
 - Some files a private chat wrote in those versions with a call that does not name the application
   and `workspace` as described above, for example a command with a relative path, a variable or a
   computed name. Those versions did not record where a command ran. Such a command counts only in a
