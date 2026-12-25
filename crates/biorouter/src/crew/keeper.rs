@@ -1915,6 +1915,7 @@ impl State {
             link.due_to(by);
             let rested = link.last_dial.map(|at| at + pace.after_own_dial);
             link.not_before = rested.unwrap_or_default();
+            link.is_down();
             link.stage = Stage::Rest;
         }
     }
@@ -2259,7 +2260,9 @@ impl State {
                 let passed = if lost { 0 } else { tried.passed };
                 let passed = passed.min(stops.len());
                 self.release(&stops[..passed], By::Sibling);
-                self.link(id).by = By::Timer;
+                let link = self.link(id);
+                link.by = By::Timer;
+                link.is_down();
                 let (scopes, fact) = stopped(id, kind, &stops, passed, tried.named.as_deref(), at);
                 if !by_person {
                     record.fact = fact;
@@ -2287,12 +2290,14 @@ impl State {
             (Stage::Up(since), _) => *since,
             (Stage::Person { up, .. }, _) => {
                 *up = None;
+                link.is_down();
                 return;
             }
             // It had only been silent, and nothing was dialled beside it yet.
             (Stage::Rest, Some(since)) if !held => since,
             (Stage::Rest | Stage::Trying(_), _) => return,
         };
+        link.is_down();
         link.stage = Stage::Rest;
         link.by = By::Timer;
         link.told.by = by;
@@ -2469,6 +2474,13 @@ impl State {
 }
 
 impl Link {
+    /// It is not up. A sign-in that did not say in time when its route was read may be there, so
+    /// it is looked at again before a hold counts that would not matter to one.
+    fn is_down(&mut self) {
+        let may_be_there = |route: &Route| route.sign_in.may_be_there();
+        self.look_again |= self.route.as_ref().is_some_and(may_be_there);
+    }
+
     fn logins(&self) -> Vec<String> {
         self.route
             .iter()

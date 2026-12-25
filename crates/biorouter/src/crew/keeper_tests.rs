@@ -383,13 +383,13 @@ impl Bench {
         self.keeper = service(&self.store, &self.world, self.seed);
     }
 
-    /// The person presses Connect, and it ends like this.
+    /// The person presses Connect, and it ends like this. It meets the sign-in that is there.
     fn person_connects(&self, id: &str, tried: &Tried) {
         let route = self.world.routes.lock().unwrap()[id].clone();
         let route = Route {
             stops: stops(&route),
             needs_sign_in: false,
-            sign_in: SignIn::None,
+            sign_in: *self.world.sign_in.lock().unwrap(),
             verified: self.world.verified.load(Ordering::SeqCst),
         };
         self.choose(id, true);
@@ -404,6 +404,25 @@ impl Bench {
             let choice = saved.connections.entry(id.into()).or_default();
             choice.wanted = wanted;
             choice.ended = None;
+        };
+        self.store.change(edit).unwrap();
+    }
+
+    fn sign_in_is(&self, found: SignIn) {
+        *self.world.sign_in.lock().unwrap() = found;
+    }
+
+    /// How often it was looked at how a workspace is reached.
+    fn looks(&self) -> usize {
+        self.world.looks.load(Ordering::SeqCst)
+    }
+
+    /// Other logins used up what `server` may refuse in a day, a while ago.
+    fn refused_others(&self, server: &str) {
+        let at = self.clock.now().as_secs() - 60 * 60;
+        let edit = &mut |saved: &mut Saved| {
+            let server = saved.servers.entry(server.into()).or_default();
+            server.refused_at.extend([at, at + 1, at + 2, at + 3]);
         };
         self.store.change(edit).unwrap();
     }
@@ -931,6 +950,153 @@ async fn a_sign_in_too_slow_to_say_does_not_wait_for_a_gap() {
     sign_in(SignIn::Live);
     tokio::time::sleep(20 * SECOND).await;
     assert_eq!(bench.state_of("b"), LinkState::Connected);
+}
+
+/// The person connected over a sign-in that did not say that it is there, so all that is known of
+/// it is that it may be. A limit that other logins used up meanwhile does not matter to it: it is
+/// looked at again as soon as the bridge ends, or says nothing after a sleep.
+#[tokio::test(start_paused = true)]
+async fn a_drop_looks_again_at_a_sign_in_that_did_not_say() {
+    for asleep in [false, true] {
+        let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["other@lab"])]);
+        minutes(3).await;
+        bench.sign_in_is(SignIn::OwnDidNotSay);
+        bench.person_connects("a", &Tried::worked());
+        bench.sign_in_is(SignIn::None);
+        bench.refused_others("lab");
+        bench.keeper.dropped("b");
+        minutes(5).await;
+        assert_eq!(bench.waits_for("b"), Some(LinkReason::RefusedEarlier));
+
+        bench.sign_in_is(SignIn::Live);
+        if asleep {
+            // The bridge answers late, and the dial beside it is faster.
+            bench.world.set("lab", Host::Silent);
+            bench.keeper.event(By::Wake, About::Link("a".into()));
+            tokio::time::sleep(12 * SECOND).await;
+            assert_eq!(bench.world.count(), 3, "beside the silent bridge");
+        } else {
+            bench.keeper.dropped("a");
+            tokio::time::sleep(5 * SECOND).await;
+            assert_eq!(bench.state_of("a"), LinkState::Connected);
+        }
+    }
+}
+
+/// The same while the person has the sign-in window open and then closes it.
+#[tokio::test(start_paused = true)]
+async fn a_drop_during_the_persons_turn_looks_again_too() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["other@lab"])]);
+    minutes(3).await;
+    bench.sign_in_is(SignIn::OwnDidNotSay);
+    bench.person_connects("a", &Tried::worked());
+    bench.sign_in_is(SignIn::None);
+    bench.refused_others("lab");
+    bench.keeper.dropped("b");
+    minutes(5).await;
+
+    bench.sign_in_is(SignIn::Live);
+    let generation = bench.keeper.take_over("a");
+    bench.keeper.dropped("a");
+    bench.keeper.let_go("a", generation);
+    tokio::time::sleep(5 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+/// The same where the bridge over it did not come up.
+#[tokio::test(start_paused = true)]
+async fn a_failed_try_looks_again_too() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["other@lab"])]);
+    minutes(3).await;
+    bench.sign_in_is(SignIn::OwnDidNotSay);
+    bench.world.set("lab", Host::Says(Kind::BridgeFailed));
+    bench.keeper.dropped("a");
+    tokio::time::sleep(3 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Reconnecting);
+    bench.sign_in_is(SignIn::None);
+    bench.refused_others("lab");
+    bench.keeper.dropped("b");
+    tokio::time::sleep(3 * SECOND).await;
+    assert_eq!(bench.waits_for("b"), Some(LinkReason::RefusedEarlier));
+
+    bench.sign_in_is(SignIn::Live);
+    bench.world.set("lab", Host::Works);
+    minutes(5).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+/// Each time a sign-in is slow it is asked as often again, whether it said so in the end or not.
+#[tokio::test(start_paused = true)]
+async fn a_slow_sign_in_is_asked_as_often_the_next_time() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(3).await;
+    bench.refused_just_now("me@lab");
+    // It says so when it is asked for the last time.
+    bench.sign_in_is(SignIn::OwnDidNotSay);
+    let before = bench.looks();
+    bench.keeper.dropped("a");
+    tokio::time::sleep(40 * SECOND).await;
+    assert_eq!(bench.looks() - before, 3);
+    bench.sign_in_is(SignIn::Live);
+    minutes(3).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+
+    // The next time it never does, and the time after that neither.
+    bench.sign_in_is(SignIn::OwnDidNotSay);
+    let before = bench.looks();
+    bench.keeper.dropped("a");
+    minutes(5).await;
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    assert_eq!(bench.looks() - before, 4);
+    bench.keeper.event(By::App, About::Everything);
+    minutes(5).await;
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    assert_eq!(bench.looks() - before, 8);
+}
+
+/// A login that said nothing twice may be asking the person each time. No sign-in passes that, so
+/// a slow one is not asked again, and nobody is told that Crew reconnects.
+#[tokio::test(start_paused = true)]
+async fn a_slow_sign_in_does_not_pass_a_silent_login() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(3).await;
+    let silent = &mut |saved: &mut Saved| {
+        saved.logins.entry("me@lab".into()).or_default().silent = 2;
+    };
+    bench.store.change(silent).unwrap();
+    bench.sign_in_is(SignIn::OwnDidNotSay);
+    let before = bench.looks();
+    bench.keeper.dropped("a");
+    tokio::time::sleep(5 * SECOND).await;
+    assert_eq!(bench.waits_for("a"), Some(LinkReason::Stalled));
+    minutes(5).await;
+    assert_eq!(bench.looks() - before, 1);
+    assert_eq!(bench.world.count(), 1);
+}
+
+/// The person's Connect shows that the key is enough only where `ssh` signed in with it. It did
+/// beside a slow sign-in of another workspace, and may not have where the slow one is its own.
+#[tokio::test(start_paused = true)]
+async fn a_key_that_worked_beside_anothers_slow_sign_in_worked() {
+    for (sign_in, left) in [
+        (SignIn::None, 0),
+        (SignIn::Live, 1),
+        (SignIn::OwnDidNotSay, 1),
+        (SignIn::OtherDidNotSay, 0),
+    ] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        minutes(3).await;
+        bench.refused_just_now("me@lab");
+        tokio::time::sleep(5 * SECOND).await;
+        bench.sign_in_is(sign_in);
+        let mut tried = Tried::worked();
+        tried.passed = 1;
+        bench.person_connects("a", &tried);
+        minutes(1).await;
+        let saved = bench.store.read();
+        let refused = saved.logins.get("me@lab").map_or(0, |l| l.refused_at.len());
+        assert_eq!(refused, left, "{sign_in:?}");
+    }
 }
 
 /// Another service may have written a refusal by the time this is. What the server refused after
