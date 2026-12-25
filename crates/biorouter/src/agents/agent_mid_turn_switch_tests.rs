@@ -863,6 +863,32 @@ async fn a_turn_of_an_application_keeps_its_model_to_the_end() {
     }
 }
 
+/// A copy of an application's chat has no page, so it is switched at once like any other chat.
+#[tokio::test]
+async fn a_copy_of_an_applications_chat_is_switched_at_once() {
+    let first = model("mid_turn_first", ProviderTier::Public);
+    let next = model("mid_turn_next", ProviderTier::Public);
+    let mut fx = fixture(first.clone()).await;
+    fx.is_an_applications().await;
+    let (key, version) = crate::privacy::next_turn::PLACE_RECORD;
+    let place = serde_json::json!({"main": fx.session_id, "chat": fx.session_id});
+    let sessions = fx.agent.config.session_manager.clone();
+    let kept = sessions.update_extension_state(&fx.session_id, key, version, |_| Ok(place));
+    kept.await.unwrap();
+    let holds = crate::privacy::next_turn::is_of_an_application;
+    assert!(holds(&fx.row().await));
+
+    let copy = sessions.copy_session(&fx.session_id, "a copy".into()).await;
+    fx.session_id = copy.unwrap().id;
+    assert!(!holds(&fx.row().await));
+    let bound = fx.agent.update_provider(first.clone(), &fx.session_id);
+    bound.await.unwrap();
+    first.serve(&fx.agent, &fx.session_id);
+    first.switch_on_first_call(Switch::Bind(next.clone()));
+    turn(&fx, "a question").await;
+    assert_eq!(first.slot(), ["mid_turn_next"]);
+}
+
 /// A turn on a model of its own: the slot has that model while the turn runs, the row never does,
 /// and the next turn runs on the chat's model again.
 #[tokio::test]

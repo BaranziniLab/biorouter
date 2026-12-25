@@ -36,8 +36,8 @@ use tracing::warn;
 use super::app_provider_bind::AppProvider;
 use crate::state::{AppState, TurnGuard};
 
-const PLACE_KEY: &str = "brsdk_place";
-const PLACE_VER: &str = "1";
+const PLACE_KEY: &str = next_turn::PLACE_RECORD.0;
+const PLACE_VER: &str = next_turn::PLACE_RECORD.1;
 
 pub(super) const BUSY: &str = "This conversation is busy in another window, so nothing was sent. \
      Finish there, then try again.";
