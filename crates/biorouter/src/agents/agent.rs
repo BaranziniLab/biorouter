@@ -11606,7 +11606,8 @@ impl Agent {
     ///
     /// Returns `Ok(true)` when the row's own provider was constructed, found to
     /// satisfy the classification, and swapped in; `Ok(false)` when the row
-    /// names nothing usable, or names something still public. Errors from the
+    /// names nothing usable, or names something still public, or while another
+    /// turn holds the slot, which takes the model after it. Errors from the
     /// provider factory are `Err` and are treated by the caller exactly like
     /// `Ok(false)` — a refusal — because a repair that did not happen must
     /// never read as a repair that did.
@@ -11646,9 +11647,9 @@ impl Agent {
         if privacy_enforced && !crate::privacy::bind_allowed(provider.tier(), row.privacy_tier) {
             return Ok(false);
         }
-        self.install_bound_provider(Some(row), BoundInstall::Bind(provider))
-            .await;
-        Ok(true)
+        Ok(self
+            .install_bound_provider(Some(row), BoundInstall::Bind(provider))
+            .await)
     }
 
     /// Build the provider `row` records. `Ok(None)` when it records none.

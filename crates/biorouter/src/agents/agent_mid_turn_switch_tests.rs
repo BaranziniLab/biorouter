@@ -977,3 +977,28 @@ async fn a_lent_model_is_lowered_by_the_chats_decision_models() {
     assert!(!fx.row().await.privacy_tier.is_private());
     assert_eq!(fx.slot().await, "mid_turn_own");
 }
+
+/// A private chat whose agent holds a public model gets its own back as a turn starts. While
+/// another turn holds the slot that has to wait, so this one is refused: no public model is asked.
+#[tokio::test]
+async fn a_repair_that_has_to_wait_is_no_repair() {
+    let public = model("mid_turn_public", ProviderTier::Public);
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let fx = fixture(public.clone()).await;
+    let sessions = &fx.agent.config.session_manager;
+    let row = sessions
+        .update(&fx.session_id)
+        .provider_name("mid_turn_own");
+    let private = SessionClassification::Private;
+    let row = row.raise_privacy(private, "turn:mid_turn_own");
+    row.apply().await.unwrap();
+    seams::override_rebind_provider(sessions, &fx.session_id, "mid_turn_own", own.clone());
+
+    let held = fx.agent.held_model.hold(&fx.agent.provider).await;
+    let errors = turn_collecting_errors(&fx, "a private question").await;
+    assert_eq!(errors, Vec::<String>::new(), "the person reads why instead");
+    assert_eq!((public.calls(), own.calls()), (0, 0));
+    drop(held);
+    turn(&fx, "the same question").await;
+    assert_eq!((public.calls(), own.calls()), (0, 1));
+}
