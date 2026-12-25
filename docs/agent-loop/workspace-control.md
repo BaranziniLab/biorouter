@@ -250,8 +250,9 @@ A steer the daemon refuses with `409` now says why, in a JSON body `{"reason": â
 (nothing is running â€” send it as a message), `not_accepting_yet` (a turn holds the chat but has not
 opened for steers), or `turn_closing` (the turn has finished its work and is tearing down). On
 `turn_closing` the terminal waits for that turn to let go before it sends your text as a new message,
-instead of reporting that the turn state changed three times. See
-[Steering a running turn](steering-a-running-turn.md).
+instead of reporting that it was not sent. An answer in the page of an application takes no steer
+either and also says `no_turn`. A new message has to wait for it, so the terminal prints your text
+back. See [Steering a running turn](steering-a-running-turn.md).
 
 ```bash
 read -r -s action_key

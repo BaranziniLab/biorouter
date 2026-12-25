@@ -268,6 +268,15 @@ impl Manifest {
     pub fn resolved_theme_pack(&self) -> &str {
         self.theme.resolved_pack()
     }
+
+    /// The name this app's conversations carry: `<id>:<app_uid>`, or the bare `<id>` for an app
+    /// from before `app_uid`. An app made again under an old id has another one.
+    pub fn scope(&self) -> String {
+        match self.app_uid.as_deref().filter(|uid| !uid.is_empty()) {
+            Some(uid) => format!("{}:{uid}", self.id),
+            None => self.id.clone(),
+        }
+    }
 }
 
 fn now_secs() -> u64 {

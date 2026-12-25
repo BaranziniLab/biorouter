@@ -374,6 +374,8 @@ interface RunHandle {
   settled: boolean;
   partial: string;
   resolveEarly: RunEarly;
+  /** The daemon says that the turn may wait this long before it starts. */
+  mayWait: (ms: number) => void;
 }
 
 /** A trailing-edge debounce slot for `br.run`, keyed by run target. */
@@ -577,6 +579,15 @@ function resolveEndpoints(cfg: AppConfig): string[] {
   for (const e of cfg.endpoints || []) add(e);
   if (!cfg.endpoint) add(sameOriginEndpoint(cfg.appId));
   return out;
+}
+
+/** The next load of the page starts a new conversation. */
+function forgetClientId(appId: string): void {
+  try {
+    window.localStorage.removeItem("br.client." + appId);
+  } catch {
+    /* no storage, so every load is a new conversation already */
+  }
 }
 
 function withClientId(base: string, appId: string, token?: string): string {
@@ -818,6 +829,8 @@ export class BioRouterClient {
   private declaredActions: string[] = [];
   // In-flight `br.run` (for supersede) + its trailing-edge debounce slots.
   private activeRun: RunHandle | null = null;
+  /** Every run whose turn has not ended, for its clock ({@link RUN_STALL_MS}). */
+  private openRuns: Set<RunHandle> = new Set();
   private runDebounce: Map<string, RunDebounceRec> = new Map();
   // ── SDK v2 Phase 4 ──
   // In-flight `br.kb` requests, keyed by reqId, plus a monotonic reqId counter
@@ -1013,6 +1026,8 @@ export class BioRouterClient {
     if (msg.type === "ui") {
       if (msg.cmd === "app_call") this.dispatchAction(msg);
       else this.ui.apply(msg);
+      const waitsMs = msg.waitsMs;
+      if (typeof waitsMs === "number") this.openRuns.forEach((run) => run.mayWait(waitsMs));
     }
     // Structured result for a pending `br.call` (matched by callId).
     if (msg.type === "output") this.resolveOutput(msg);
@@ -1840,6 +1855,13 @@ export class BioRouterClient {
     });
   }
 
+  /** Leave this conversation, which stays among the person's chats, and load the
+   *  page with a new one. */
+  startNewConversation(): void {
+    forgetClientId(this.config.appId);
+    window.location.reload();
+  }
+
   /** Start a run. Plain runs serialize behind `runChain`. A `supersede` run
    *  cancels the in-flight superseding turn (resolving its promise early with
    *  the partial text streamed so far) so it drains fast, then queues after it —
@@ -1869,6 +1891,7 @@ export class BioRouterClient {
         handle.settled = true;
         userResolve(handle.partial);
       },
+      mayWait: () => {},
     };
 
     // Resolve the target NOW, on the click — not inside the queued closure.
@@ -1917,8 +1940,9 @@ export class BioRouterClient {
     // dropped socket, the runaway-tool loop — left it pending FOREVER, and every
     // subsequent `br.run` sat behind it, unsent and unpainted. Serialization is
     // worth keeping; the deadlock is not.
-    const timeoutMs = opts.timeoutMs ?? RUN_STALL_MS;
-    const watchdog = setTimeout(() => {
+    let timeoutMs = opts.timeoutMs ?? RUN_STALL_MS;
+    const started = Date.now();
+    const abandon = () => {
       if (handle.settled) return;
       handle.settled = true;
       const message =
@@ -1935,8 +1959,19 @@ export class BioRouterClient {
       this.runChain = Promise.resolve();
       if (this.activeRun === handle) this.activeRun = null;
       userReject(new Error("run-stalled"));
-    }, timeoutMs);
-    void internal.finally(() => clearTimeout(watchdog));
+    };
+    let watchdog = setTimeout(abandon, timeoutMs);
+    // Another answer of the same conversation is written first. That is no stall.
+    handle.mayWait = (ms) => {
+      clearTimeout(watchdog);
+      timeoutMs += ms;
+      watchdog = setTimeout(abandon, started + timeoutMs - Date.now());
+    };
+    this.openRuns.add(handle);
+    void internal.finally(() => {
+      clearTimeout(watchdog);
+      this.openRuns.delete(handle);
+    });
 
     return userPromise;
   }
@@ -5090,6 +5125,10 @@ export interface UiCommand {
   message?: string;
   level?: string;
   timeoutMs?: number;
+  // `notify`: a button that starts a new conversation, and how long the turn
+  // the person asked for may wait before it starts.
+  button?: string;
+  waitsMs?: number;
   state?: Record<string, unknown>;
   // ── shared reactive state document (SDK v2) ──
   // Frame version stamp (`"v": 1`), tolerated on every ui frame.
@@ -6636,6 +6675,14 @@ export class UiRuntime {
     t.className = "br-toast br-toast--" + (cmd.level || "info");
     t.setAttribute("role", "status");
     t.textContent = cmd.message || "";
+    if (cmd.button === "new_conversation") {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "br-toast__button";
+      b.textContent = "New conversation";
+      b.addEventListener("click", () => this.client.startNewConversation());
+      t.appendChild(b);
+    }
     this.toasts().appendChild(t);
     const ms = cmd.timeoutMs === undefined ? 4000 : cmd.timeoutMs;
     if (ms > 0) window.setTimeout(() => t.remove(), ms);

@@ -223,7 +223,7 @@ Appends a message and starts nothing. Works with no daemon — it goes straight 
 
 ### `mode: "steer"`
 
-Redirects a turn already in flight. Requires the daemon (`steer requires the BioRouter daemon (no workspace services installed)`) and requires the target to be running (`target session has no turn in flight — use mode:"turn" instead`). It queues through `try_queue_soft_interrupt`, whose fallible form is deliberate: the server's turn lock is released *after* the agent loop stops accepting interrupts, so `is_turn_active` can still be true for a turn whose queue has closed. A closed queue comes back as `steer refused for session {id}: {reason} — use mode:"turn" instead` rather than being reported as queued. Posts a toast on the target tab. Returns `Steer queued for session {id}'s running turn ({turn_id}).`
+Redirects a turn already in flight. Requires the daemon (`steer requires the BioRouter daemon (no workspace services installed)`) and requires the target to be running (`target session has no turn in flight — use mode:"turn" instead`). An answer in the page of an application is not steered ([why](steering-a-running-turn.md#where-a-steer-can-be-waiting-and-what-it-waits-for)). It queues through `try_queue_soft_interrupt`, whose fallible form is deliberate: the server's turn lock is released *after* the agent loop stops accepting interrupts, so `is_turn_active` can still be true for a turn whose queue has closed. A closed queue comes back as `steer refused for session {id}: {reason} — use mode:"turn" instead` rather than being reported as queued. Posts a toast on the target tab. Returns `Steer queued for session {id}'s running turn ({turn_id}).`
 
 ### `mode: "turn"`
 

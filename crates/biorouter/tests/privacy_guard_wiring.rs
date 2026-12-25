@@ -2429,6 +2429,13 @@ const REGISTRY: &[Guard] = &[
                        classification and the actual provider in its slot",
             },
             Site {
+                file: "crates/biorouter/src/context_mgmt/mod.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Gate B' on a background summary: `run_eager_compaction` reads the chat \
+                       row's classification again after the messages it is about to send",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/background_tool_job.rs",
                 counts: c(1, 0, 1),
                 kind: SiteKind::Guard,
@@ -3325,9 +3332,9 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
     (
         ".add_inprocess_server(",
         "crates/biorouter-server/src/routes/apps.rs",
-        6,
-        "an app's own in-process servers (`datasql`, `files`, `compute`, `appcontrol` twice, \
-         `evidence`), fixed names that are never a person capability",
+        4,
+        "an app's own in-process servers (`datasql`, `files` and `compute` in `add_by_level`, \
+         `appcontrol` twice, `evidence`), fixed names that are never a person capability",
     ),
     (
         ".add_extension(",
@@ -3485,10 +3492,17 @@ fn save_checks_and_raise_comparators_read_the_bound_model_tier() {
             Some("async fn bind_chat_provider("),
             "bound_model_tier()",
         ),
+        // DR-21 asks the model the chat's row names, not the one a turn runs on. It is the
+        // language model without its wrapper, which the entry after this one holds.
         (
             "crates/biorouter-server/src/routes/apps.rs",
             Some("async fn established_capability("),
-            "bound_model_provider()",
+            "own_model(&session)",
+        ),
+        (
+            "crates/biorouter/src/agents/agent.rs",
+            Some("pub async fn own_model("),
+            "unwrap_decision_bound",
         ),
         (
             "crates/biorouter/src/agents/workspace_extension.rs",

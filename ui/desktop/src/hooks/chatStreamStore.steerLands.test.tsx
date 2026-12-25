@@ -378,6 +378,35 @@ describe('D8 — a /reply the daemon refused is not a dropped connection', () =>
     foreign.close();
     await vi.waitFor(() => expect(controller.getSnapshot().chatState).toBe(ChatState.Idle));
   });
+
+  it('says why when what holds the chat has no stream to follow', async () => {
+    // The page of an application answers in this chat: the daemon holds its turn and names none.
+    const sid = freshSessionId('reply-409-page');
+    mocks.resumeAgent.mockResolvedValue({ data: { session: session(sid) } });
+    mocks.reply.mockImplementationOnce(async (options: unknown) => ({
+      stream: (async function* () {
+        (options as { onSseError?: (e: unknown) => void }).onSseError?.(
+          new Error('SSE failed: 409 Conflict')
+        );
+        yield* [] as MessageEvent[];
+      })(),
+    }));
+
+    const controller = new ChatStreamRegistry().getController(sid);
+    await controller.loadSession();
+    await expect(controller.handleSubmit('send this')).resolves.toBe(false);
+
+    expect(controller.getSnapshot().turnError).toMatchObject({
+      code: 'chat_is_busy',
+      // What held the chat may have ended meanwhile, so the words do not say that it still runs.
+      message:
+        'This conversation was busy, so nothing was sent. If another window is still ' +
+        'answering, let it finish. Then send your message again.',
+      retryable: false,
+    });
+    expect(controller.getSnapshot().chatState).toBe(ChatState.Idle);
+    expect(mocks.reply).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('D9 — a silent stream is reconciled with the daemon', () => {

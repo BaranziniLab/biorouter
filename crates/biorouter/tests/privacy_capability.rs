@@ -743,6 +743,13 @@ const EXPECTED: &[Site] = &[
     // process-global directly.
     Site {
         needle: "crate::privacy_toggle::privacy_tiers_enabled()",
+        file: "crates/biorouter-mcp/src/agent_drafter/folders.rs",
+        count: 1,
+        what: "whether the level a call states chooses its folder of an application's files. \
+               Not a gate on a chat: a public call gets the public folder and is not refused",
+    },
+    Site {
+        needle: "crate::privacy_toggle::privacy_tiers_enabled()",
         file: "crates/biorouter-mcp/src/knowledge/server.rs",
         count: 1,
         what: "`kb_export` forcing a private base's `.brkb` into the model-export \

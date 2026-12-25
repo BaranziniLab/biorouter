@@ -2,7 +2,7 @@ use crate::routes::errors::ErrorResponse;
 use crate::routes::workflow_utils::{
     apply_workflow_to_agent, build_workflow_with_parameter_values,
 };
-use crate::state::AppState;
+use crate::state::{AppState, CancelTurnAttempt, CancelledBy};
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -1363,10 +1363,12 @@ async fn delete_session(
     // timeout), spending tokens and writing into a session that no longer
     // exists. Cancel BEFORE the delete, so the runner unwinds against a session
     // that is still readable rather than erroring its way out of a missing one.
-    if let Some(turn_id) = state.cancel_turn(&session_id) {
+    if let CancelTurnAttempt::Cancelled(turn) =
+        state.cancel_turn_waitable(&session_id, None, CancelledBy::Deletion)
+    {
         tracing::info!(
             session_id = %session_id,
-            turn_id = %turn_id,
+            turn_id = %turn.turn_id(),
             "cancelled the in-flight turn of a session being deleted"
         );
     }

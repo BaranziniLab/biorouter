@@ -173,7 +173,8 @@ desktop, a browser, `biorouter session --resume` and ACP. Those doors run their 
 `biorouter::session::activity::opening`, and only the setup writes read that scope (the provider
 bind, the extension-data writes, the empty-chat working-directory write), so a rename or a message
 inside it still moves the chat. An app's page is opened the same way: its connect binds the app's
-model and re-installs its goal inside the scope. Closing or reloading the page saves the app's
+model and re-installs its goal inside the scope, and what `routes/apps/place.rs` records about the
+conversation first is written there too. Closing or reloading the page saves the app's
 shared state only when that state holds a change not yet saved (`save_ui_state` in
 `routes/apps.rs`). The page's own state writes and a turn's are activity and move the chat when they
 are saved; the declared initial state is never saved on its own, and a close after a saved change
