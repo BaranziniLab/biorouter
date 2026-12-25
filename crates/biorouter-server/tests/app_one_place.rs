@@ -176,6 +176,8 @@ fn a_stand_in_for_ollama_answers() {
     std::env::set_var("OLLAMA_NUM_CTX", "131072");
     std::env::set_var("BIOROUTER_PROVIDER", "ollama");
     std::env::set_var("BIOROUTER_MODEL", HOUSE);
+    // A public provider without a key, whatever the person who runs the tests has.
+    std::env::remove_var("OPENROUTER_API_KEY");
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1923,7 +1925,7 @@ fn an_older_application_with_a_private_writer_begins_without_public_files() {
             app.is_given(&private.main(), HOME).await.unwrap();
             model.then(private_step);
             private.says("use a file").await;
-            // As the older version left it: one folder, and nothing beside it.
+            // As Biorouter 1.96.0 or earlier left it: one folder, and nothing beside it.
             let beside = app.file(".workspace-public");
             if beside.is_dir() {
                 std::fs::remove_dir_all(beside).unwrap();
@@ -2356,6 +2358,104 @@ fn a_page_whose_agent_has_no_model_is_told_so() {
         let read = page.reads_the_note().await;
         let why = read["error"].as_str().unwrap_or_else(|| panic!("{read}"));
         assert!(why.contains("no model that Biorouter can use"), "{why}");
+    });
+}
+
+impl App {
+    /// The conversation as Biorouter 1.96.0 or earlier left it, with the provider and the model
+    /// its row names. Its page saved a state.
+    async fn is_from_an_older_version(&self, provider: &str, model: &str) -> String {
+        let mut page = self.opens().await;
+        let main = page.main();
+        page.sends(json!({"type": "state_write", "set": {"path": "/bed", "value": "free"}}))
+            .await;
+        page.until("the write", |frame| frame["cmd"] == "state")
+            .await;
+        page.closes().await;
+        let sessions = self.daemon.state.session_manager();
+        let forgets = sessions.update_extension_data(&main, |data| {
+            data.extension_states.remove("brsdk_place.1").unwrap();
+            assert!(data.extension_states.contains_key("brsdk_ui_state.1"));
+            Ok(())
+        });
+        forgets.await.unwrap();
+        let row = sessions.update(&main).provider_name(provider);
+        let model = biorouter::model::ModelConfig::new(model).unwrap();
+        row.model_config(model).apply().await.unwrap();
+        main
+    }
+
+    /// What the chat's row says of its place: the private mark, and whether it was judged.
+    async fn place(&self, chat: &str) -> (bool, bool) {
+        let sessions = self.daemon.state.session_manager();
+        let row = sessions.get_session(chat, false).await.unwrap();
+        let place = row.extension_data.get_extension_state("brsdk_place", "1");
+        let says = |what: &str| place.is_some_and(|place| place[what] == json!(true));
+        (says("private"), says("opened"))
+    }
+}
+
+/// An older conversation is judged by the model it has. One that cannot be built at that moment,
+/// because its key is missing, counts by its provider: a public one does not make the
+/// conversation private, and the main agent goes on in it.
+#[test]
+fn an_older_conversation_is_judged_by_a_model_that_cannot_be_built() {
+    with_the_daemon(|daemon| async move {
+        for (id, provider, model, private, answers) in [
+            ("one-place-no-key", "openrouter", "made/model", false, CLOUD),
+            ("one-place-older-private", "ollama", HOME, true, HOME),
+        ] {
+            let app = App::new(daemon, id, json!({"model": ollama(CLOUD)}));
+            let main = app.is_from_an_older_version(provider, model).await;
+            let config = biorouter::model::ModelConfig::new(model).unwrap();
+            let built = biorouter::providers::create(provider, config).await;
+            assert_eq!(built.is_err(), !private, "{provider}");
+            let sessions = daemon.state.session_manager();
+            let row = sessions.get_session(&main, false).await.unwrap();
+            let by_name = biorouter::privacy::next_turn::recorded_model_is_private(&row).await;
+            assert_eq!(by_name, Some(private), "{provider}");
+
+            let mut page = app.opens().await;
+            assert_eq!(page.main(), main);
+            assert_eq!(app.place(&main).await, (private, true), "{provider}");
+            let question = format!("bed three of {id}");
+            let frames = page.says(&question).await;
+            assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+            assert_eq!(models_sent(&question).first().unwrap(), answers);
+        }
+    });
+}
+
+/// Nobody can tell what the model of an older conversation was when its provider is not set up
+/// any more. The page does not open, it says what to do, and nothing is decided for good.
+#[test]
+fn an_older_conversation_without_its_provider_waits_for_a_model() {
+    with_the_daemon(|daemon| async move {
+        for (id, model, private) in [
+            ("one-place-gone-public", CLOUD, false),
+            ("one-place-gone-private", HOME, true),
+        ] {
+            let app = App::new(daemon, id, json!({"model": ollama(CLOUD)}));
+            let main = app.is_from_an_older_version("removed", "made").await;
+            for _ in 0..2 {
+                let load = app.loads().await;
+                let mut page = app.dials(&load, "one-browser").await.unwrap();
+                let mut frames = Vec::new();
+                while let Some(frame) = in_time("the page is told", page.next()).await {
+                    assert_ne!(frame["type"], "ready", "{id}: {frame}");
+                    frames.push(frame);
+                }
+                assert!(refusal(&frames).contains("choose a model"), "{frames:?}");
+                let told = notice(&frames, "choose a model").unwrap();
+                assert_eq!(told["button"], "new_conversation", "{told}");
+                assert_eq!(app.place(&main).await, (false, false));
+            }
+
+            app.is_given(&main, model).await.unwrap();
+            let page = app.opens().await;
+            assert_eq!(page.main(), main);
+            assert_eq!(app.place(&main).await, (private, true), "{model}");
+        }
     });
 }
 

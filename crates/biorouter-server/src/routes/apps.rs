@@ -7308,10 +7308,12 @@ async fn handle_agent_socket_inner(
             worker_session_key(&app_session_scope(&manifest), client_id.as_deref(), ""),
             saved_state.is_some() && session.provider_name.is_some(),
             async {
-                // One that cannot be built counts as private.
-                app_provider_bind::own_model(&agent, &session_id)
-                    .await
-                    .is_none_or(|own| own.tier().is_private())
+                match app_provider_bind::own_model(&agent, &session_id).await {
+                    Some(own) => Some(own.is_private_in(&session)),
+                    None => {
+                        biorouter::privacy::next_turn::recorded_model_is_private(&session).await
+                    }
+                }
             },
             LONGEST_WAIT,
         )

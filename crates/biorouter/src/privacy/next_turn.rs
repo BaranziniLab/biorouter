@@ -92,27 +92,38 @@ pub async fn has_no_model(row: &Session, live: Option<&Agent>) -> bool {
             .is_err()
 }
 
-/// The tier of a model known only by name, from its provider's metadata. Nothing
-/// is built and nothing is contacted.
+/// Whether the model the chat `row` records runs with private capability there, for one that
+/// cannot be built now: its key is missing, say, or its program is. `None` when Biorouter does
+/// not know its provider any more, so that nobody can tell.
+pub async fn recorded_model_is_private(row: &Session) -> Option<bool> {
+    if is_kept_public(row) {
+        return Some(false);
+    }
+    let model = row.model_config.as_ref();
+    let model = model.map(|config| config.model_name.as_str());
+    let tier = recorded_tier(Some(row.provider_name.as_deref()?), model).await?;
+    Some(tier.is_private())
+}
+
 async fn recorded_model_is_public(provider: Option<&str>, model: Option<&str>) -> bool {
+    recorded_tier(provider, model).await == Some(ProviderTier::Public)
+}
+
+/// The tier of a model known only by name, from its provider's metadata. Nothing
+/// is built and nothing is contacted. `None` when no provider has that name.
+async fn recorded_tier(provider: Option<&str>, model: Option<&str>) -> Option<ProviderTier> {
     let config = crate::config::Config::global();
     let provider = provider
         .map(str::to_string)
-        .or_else(|| config.get_biorouter_provider().ok());
+        .or_else(|| config.get_biorouter_provider().ok())?;
     let model = model
         .map(str::to_string)
-        .or_else(|| config.get_biorouter_model().ok());
-    let (Some(provider), Some(model)) = (provider, model) else {
-        return false;
-    };
-    crate::providers::providers()
-        .await
+        .or_else(|| config.get_biorouter_model().ok())?;
+    let known = crate::providers::providers().await;
+    let (metadata, kind) = known
         .into_iter()
-        .find(|(metadata, _)| metadata.name == provider)
-        .is_some_and(|(metadata, kind)| {
-            crate::model_setup::preview::preview_axes(&metadata, kind, &model).tier
-                == ProviderTier::Public
-        })
+        .find(|(metadata, _)| metadata.name == provider)?;
+    Some(crate::model_setup::preview::preview_axes(&metadata, kind, &model).tier)
 }
 
 tokio::task_local! {

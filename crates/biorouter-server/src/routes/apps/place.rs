@@ -44,6 +44,9 @@ pub(super) const BUSY: &str = "This conversation is busy in another window, so n
 pub(super) const WAITING: &str =
     "Another answer is still being written. This one starts when it is done.";
 const NOT_STORED: &str = "Biorouter could not save the privacy level, so nothing was sent.";
+const MODEL_IS_GONE: &str = "The model of this conversation is not set up any more, so Biorouter \
+     cannot tell whether the conversation holds private text. Start a new conversation, or open \
+     this one in Biorouter, choose a model, then reload the page.";
 const MAIN_IS_PUBLIC: &str = "This conversation holds private text and the main agent uses a \
      public model, so it no longer answers here. Start a new conversation, or open this one in \
      Biorouter and choose a private model.";
@@ -99,6 +102,15 @@ pub(super) fn once_it_answered(profiles: &[&str]) -> Notice {
 pub(super) fn main_is_public() -> Notice {
     Notice {
         text: MAIN_IS_PUBLIC.to_string(),
+        lasting: true,
+        new_conversation: true,
+    }
+}
+
+/// What the page of an older conversation says when nobody can tell what its model was.
+fn model_is_gone() -> Notice {
+    Notice {
+        text: MODEL_IS_GONE.to_string(),
         lasting: true,
         new_conversation: true,
     }
@@ -379,17 +391,18 @@ impl Place {
     /// Decide the level of a conversation from before the mark, once, before anything of it is
     /// shown. It is private when one of its rows is, or when its page saved a state and
     /// `private_model` says that the main agent's own model is private: such a page may have read
-    /// a private base without a turn. `profile_keys` is what the keys of its profile chats begin
-    /// with. The chat is recorded as one of the application's here too.
+    /// a private base without a turn. When that is unknown the page does not open, and nothing is
+    /// stored: the mark would stay for good. `profile_keys` is what the keys of its profile chats
+    /// begin with. The chat is recorded as one of the application's here too.
     pub(super) async fn open(
         &self,
         manifest: &Manifest,
         is_new: bool,
         profile_keys: Option<String>,
         saved_state: bool,
-        private_model: impl std::future::Future<Output = bool>,
+        private_model: impl std::future::Future<Output = Option<bool>>,
         longest: std::time::Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), Notice> {
         // Opening a page is not activity in its chat (R-30).
         biorouter::session::activity::opening(super::on_the_heap(|| {
             self.open_inner(manifest, is_new, profile_keys, saved_state, private_model, longest)
@@ -397,23 +410,24 @@ impl Place {
             .await
             .map_err(|e| {
                 warn!(session = %self.main, "the conversation was not opened: {}", biorouter::logging::error_kind(&e));
-                NOT_STORED.to_string()
+                NOT_STORED.into()
             })
-            .and_then(|opened| if opened { Ok(()) } else { Err(BUSY.to_string()) })
+            .and_then(|refused| refused.map_or(Ok(()), Err))
     }
 
+    /// Why it was not opened, if it was not.
     async fn open_inner(
         &self,
         manifest: &Manifest,
         is_new: bool,
         profile_keys: Option<String>,
         saved_state: bool,
-        private_model: impl std::future::Future<Output = bool>,
+        private_model: impl std::future::Future<Output = Option<bool>>,
         longest: std::time::Duration,
-    ) -> Result<bool> {
+    ) -> Result<Option<Notice>> {
         super::record_app_owner(&self.state, &self.main, manifest).await;
         if !privacy_tiers_enabled() {
-            return Ok(true);
+            return Ok(None);
         }
         let row = self.sessions().get_session(&self.main, false).await?;
         if !is_new && !Record::of(&row).is_some_and(|record| record.opened) {
@@ -421,7 +435,7 @@ impl Place {
             let _locks = loop {
                 match self.try_lock(None, &CancellationToken::new()) {
                     Some(locks) => break locks,
-                    None if started.elapsed() >= longest => return Ok(false),
+                    None if started.elapsed() >= longest => return Ok(Some(BUSY.into())),
                     None => tokio::time::sleep(LOOK_AGAIN).await,
                 }
             };
@@ -433,15 +447,24 @@ impl Place {
                 }
                 None => false,
             };
-            if of_a_profile || (saved_state && private_model.await) {
-                self.mark().await?;
+            let private = if of_a_profile || row.privacy_tier.is_private() {
+                Some(true)
+            } else if saved_state {
+                private_model.await
+            } else {
+                Some(false)
+            };
+            match private {
+                Some(true) => self.mark().await?,
+                Some(false) => {}
+                None => return Ok(Some(model_is_gone())),
             }
             change_record(self.sessions(), &self.main, |record| record.opened = true).await?;
         } else if is_new {
             change_record(self.sessions(), &self.main, |record| record.opened = true).await?;
         }
         self.is_private().await?;
-        Ok(true)
+        Ok(None)
     }
 
     /// Take the lock of the place, and of `profile_chat`: both or none. `cancel` is what a stop
@@ -999,7 +1022,7 @@ mod tests {
     async fn a_place() -> (Place, UiBridge) {
         let state = AppState::new().await.unwrap();
         let place = Place::new(&state, &a_chat(&state).await);
-        place.open_as(true, false).await.unwrap();
+        place.open_as(true, Some(false)).await.unwrap();
         (place, UiBridge::new())
     }
 
@@ -1019,7 +1042,7 @@ mod tests {
     }
 
     impl Place {
-        async fn open_as(&self, is_new: bool, private_model: bool) -> Result<(), String> {
+        async fn open_as(&self, is_new: bool, private_model: Option<bool>) -> Result<(), Notice> {
             let model = async move { private_model };
             self.open(&the_manifest(), is_new, None, true, model, SHORT)
                 .await
@@ -1123,7 +1146,7 @@ mod tests {
     async fn a_page_remembers_the_level_it_was_opened_on() {
         let (place, _) = a_place().await;
         place.raise(&place.main, "mcp:chart").await.unwrap();
-        place.open_as(false, false).await.unwrap();
+        place.open_as(false, Some(false)).await.unwrap();
         place.says_so_twice().await;
     }
 
@@ -1188,18 +1211,34 @@ mod tests {
         for private in [false, true] {
             let place = Place::new(&state, &a_chat(&state).await);
             let running = place.try_lock(None, &CancellationToken::new()).unwrap();
-            assert_eq!(place.open_as(false, private).await.unwrap_err(), BUSY);
+            let refused = place.open_as(false, Some(private)).await.unwrap_err();
+            assert_eq!(refused.text, BUSY);
             drop(running);
-            place.open_as(false, private).await.unwrap();
+            place.open_as(false, Some(private)).await.unwrap();
             assert_eq!(place.is_private().await.unwrap(), private);
             // The answer is stored: another model later does not change it.
-            place.open_as(false, !private).await.unwrap();
+            place.open_as(false, Some(!private)).await.unwrap();
             assert_eq!(place.is_private().await.unwrap(), private);
         }
     }
 
+    /// Nobody knows whether the model was private. That is not asked of a chat that is private
+    /// itself, and nothing is stored of any other one.
+    #[tokio::test]
+    async fn an_older_conversation_of_an_unknown_model_does_not_open() {
+        let state = AppState::new().await.unwrap();
+        let place = Place::new(&state, &a_chat(&state).await);
+        let refused = place.open_as(false, None).await.unwrap_err();
+        assert_eq!(refused, model_is_gone());
+        let record = Record::of(&place.row().await).unwrap_or_default();
+        assert!(!record.opened && !record.private, "{record:?}");
+        place.raise(&place.main, "mcp:chart").await.unwrap();
+        place.open_as(false, None).await.unwrap();
+        place.says_so_twice().await;
+    }
+
     /// The same when one of its profiles has a private chat. The place does not know the chat
-    /// yet: an older version found it by its key.
+    /// yet: Biorouter 1.96.0 or earlier found it by its key.
     #[tokio::test]
     async fn an_older_conversation_with_a_private_profile_is_private() {
         let state = AppState::new().await.unwrap();
@@ -1218,7 +1257,7 @@ mod tests {
             if private {
                 place.raise(&critic.id, "turn:versa_azure").await.unwrap();
             }
-            let model = async { false };
+            let model = async { Some(false) };
             let manifest = the_manifest();
             let opened = place.open(&manifest, false, Some(keys), true, model, SHORT);
             opened.await.unwrap();
