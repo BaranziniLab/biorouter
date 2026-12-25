@@ -127,6 +127,11 @@ fn of_a_name(body: &str) -> bool {
     !of_a_turn(body) && body.contains("provide a concise description of this session")
 }
 
+/// The request that makes room in a long chat, which also leaves after the turn.
+fn of_a_summary(body: &str) -> bool {
+    !of_a_turn(body) && !of_a_name(body)
+}
+
 /// Wait until `count` requests for a name held `text`, and say which models got them. Only then
 /// does it mean something that a model was not sent the text.
 async fn models_that_name(text: &str, count: usize) -> Vec<String> {
@@ -2024,6 +2029,76 @@ fn a_model_chosen_during_an_answer_is_for_the_next_one() {
         models_that_name("bed eleven", 1).await;
         no_public_model_was_sent("bed eleven");
         assert_eq!(app.row(&main).await, (HOME.to_string(), true));
+    });
+}
+
+/// The daemon names a chat, and makes room in a long one, on its own after a turn. It does so
+/// with the model the turn left behind, and the level is read once more with the text: when the
+/// conversation has become private meanwhile, a public model is sent neither.
+#[test]
+fn a_name_and_a_summary_that_are_due_are_judged_when_they_are_sent() {
+    use biorouter::context_mgmt::set_chat_auto_compact_threshold;
+    use biorouter::conversation::message::Message;
+    with_the_daemon(|daemon| async move {
+        for (id, private) in [("one-place-due", false), ("one-place-due-later", true)] {
+            let app = App::new(daemon, id, json!({"model": ollama(CLOUD)}));
+            let model = app.model("main");
+            let mut page = app.opens().await;
+            let main = page.main();
+            let sessions = daemon.state.session_manager();
+            // A chat without a name gets one in any case, cut from its first message when no model
+            // may be asked. A summary is due from a third of the window on.
+            let unnamed = sessions.update(&main).system_generated_name("New chat");
+            unnamed.apply().await.unwrap();
+            let row = sessions.session_incarnation(&main).await.unwrap().unwrap();
+            let set = set_chat_auto_compact_threshold(sessions, &main, row, Some(0.33));
+            assert!(set.await.unwrap());
+
+            model.held(says("a public answer"));
+            page.sends(json!({"type": "prompt", "text": "a public question"}))
+                .await;
+            model.is_asked().await;
+            // As everywhere: the mark first, and then the text.
+            if private {
+                let level = biorouter::privacy::SessionClassification::Private;
+                let mark = sessions.update(&main).raise_privacy(level, "turn:ollama");
+                mark.apply().await.unwrap();
+            }
+            let note = format!("the bed of {id} is wet");
+            let long = format!("{note}. {}", "It is still wet. ".repeat(20_000));
+            let mut words = vec![Message::user().with_text(long)];
+            for _ in 0..5 {
+                words.push(Message::assistant().with_text("I see."));
+                words.push(Message::user().with_text("Go on."));
+            }
+            for word in &words {
+                sessions.add_message(&main, word).await.unwrap();
+            }
+            model.goes_on();
+            page.turn().await;
+
+            let name = in_time("the chat is named", async {
+                loop {
+                    let row = sessions.get_session(&main, false).await.unwrap();
+                    if row.name != "New chat" {
+                        return row.name;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            // The next turn waits for a summary that is still being written.
+            app.is_given(&main, HOME).await.unwrap();
+            let (status, body) = app.is_told(&main, "and now privately").await;
+            assert_eq!(status, 200, "{body}");
+            if private {
+                no_public_model_was_sent(&note);
+                assert_eq!(name, "a public question");
+            } else {
+                assert_eq!(models_of(&note, of_a_name).first().unwrap(), CLOUD);
+                assert_eq!(models_of(&note, of_a_summary).first().unwrap(), CLOUD);
+            }
+        }
     });
 }
 

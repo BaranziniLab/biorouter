@@ -2036,7 +2036,7 @@ three §1 names — and each row is exact:
 |---|---|
 | Swap the model from GUI / CLI / HTTP / ACP / scheduler / app page / BR-71 tool | Gate A (the 11-row table above) |
 | Reach a turn with a mismatched provider — LRU rehydrate, global fallback, diverge, legacy row | Gate B |
-| Summarise or auto-name a private transcript on a public model | Gate B's assertion in `Agent::provider()` |
+| Summarise or auto-name a private transcript on a public model | Gate B's assertion in `Agent::provider()`. A name and a background summary are asked for after the turn, so the level is read again after the messages (`update_name_with`, `run_eager_compaction`) |
 | Call a private tool from the agent loop | Gate C |
 | Call a private tool from `POST /agent/call_tool`, skipping every inspector | Gate C |
 | Call a private tool from inside `execute_code`'s sandbox | Gate C |
