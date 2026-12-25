@@ -263,10 +263,109 @@ mod tests {
             entries(&format!("# {nobodys}\none")),
             [format!("{nobodys}|one")]
         );
+        assert_eq!(
+            entries(&format!("# {nobodys} biorouter:institution=ucsf\none")),
+            [format!("{UCSF}|one")]
+        );
 
         let joined = entries(&format!("# {MARK}\none\n# {UCSF}\ntwo"));
         let marks = format!("{MARK} biorouter:institution=? biorouter:institution=ucsf");
         assert_eq!(joined, [format!("{marks}|one\n# {UCSF}\ntwo")]);
+    }
+
+    #[test]
+    fn a_mark_that_cannot_be_read_is_of_unknown_origin() {
+        for word in [
+            "biorouter:institution=",
+            "biorouter:institution=?",
+            "biorouter:institution=#",
+        ] {
+            let read = entries(&format!("# {MARK} {word}\none\n\n"));
+            assert_eq!(read, [format!("{MARK} biorouter:institution=?|one")]);
+        }
+    }
+
+    /// Another tag line may have been joined to the word.
+    #[test]
+    fn the_name_of_an_institution_ends_before_a_hash() {
+        for joined in [
+            format!("# {UCSF}# tag\none"),
+            format!("# {UCSF}#\ttag\none"),
+        ] {
+            assert_eq!(entries(&joined), [format!("{UCSF} tag|one")], "{joined:?}");
+        }
+    }
+
+    /// A save below it has to say that it is public, and no caller sets the word.
+    #[test]
+    fn a_word_about_an_institution_is_a_mark_on_its_own() {
+        let word = "biorouter:institution=ucsf";
+        let above = format!("# {word}\none\n\n");
+        let tags = ["tag", word, &format!("a-{word}")];
+        let saved = entries_of(CallerCapability::Public, &tags, "two\n\nthree");
+        let file = format!("{above}{}", write(&above, &saved));
+        let expected = [
+            format!("{UCSF}|one"),
+            "tag|two".to_string(),
+            "|three".to_string(),
+        ];
+        assert_eq!(entries(&file), expected, "{file:?}");
+    }
+
+    /// A note may begin with an indented line of code. It is not a tag line, and it stays as it
+    /// is when another note goes. A tag line that somebody indented has a mark.
+    #[test]
+    fn an_indented_line_without_marks_is_text() {
+        let note = "  # install the tool\n  make install\n\n\t# and run it\n\n";
+        let file = format!("one\n\n{note}");
+        let expected = [
+            "|one",
+            "|  # install the tool\n  make install",
+            "|\t# and run it",
+        ];
+        assert_eq!(entries(&file), expected);
+        let mut left = read(&file);
+        left.remove(0);
+        assert_eq!(write("", &left), note);
+        let saved = entries_of(CallerCapability::Public, &[], note);
+        assert_eq!(write("", &saved), note);
+        assert_eq!(entries("\u{feff}  # install"), ["|\u{feff}  # install"]);
+
+        let indented = format!("  # tag {MARK}\none\n\n\t# {PUBLIC_ORIGIN_TAG} tag\ntwo\n\n");
+        let expected = [format!("{MARK} tag|one"), "tag|two".to_string()];
+        assert_eq!(entries(&indented), expected);
+    }
+
+    /// What the memory guide says to do in the file. A rewrite has put the private mark into the
+    /// tag line of each note below a private one, and the word for public text does not undo it.
+    #[test]
+    fn a_person_makes_a_note_public_by_taking_its_private_marks_out() {
+        let older = format!("# {UCSF}\none\n\n# style\ntwo\n\nthree\n\n");
+        let file = write("", &read(&older));
+        assert_eq!(
+            file,
+            format!("# {UCSF}\none\n\n# {UCSF} style\ntwo\n\n# {UCSF}\nthree\n\n")
+        );
+        let edited = |with: &str| {
+            let (one, notes) = file.split_once("\n\n").unwrap();
+            entries(&format!("{one}\n\n{}", notes.replace(UCSF, with)))
+        };
+        for added in [
+            format!("{PUBLIC_ORIGIN_TAG} {UCSF}"),
+            format!("{PUBLIC_ORIGIN_TAG}\n# {UCSF}"),
+            format!("{PUBLIC_ORIGIN_TAG} {MARK}"),
+            format!("{PUBLIC_ORIGIN_TAG} biorouter:institution=ucsf"),
+        ] {
+            for entry in edited(&added) {
+                assert!(entry.starts_with(MARK), "{added:?}: {entry:?}");
+            }
+        }
+        let expected = [
+            format!("{UCSF}|one"),
+            "style|two".to_string(),
+            "|three".to_string(),
+        ];
+        assert_eq!(edited(PUBLIC_ORIGIN_TAG), expected);
     }
 
     /// What is written is read again as it was, and a file without private text is as a person

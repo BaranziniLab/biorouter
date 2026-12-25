@@ -15,7 +15,8 @@ pub(super) const INSTITUTION_TAG: &str = "biorouter:institution=";
 
 /// The word that begins the tag line of a public entry with a private one above it. Without it
 /// the entry would be read as the rest of that one: see [`super::category_file`]. An older
-/// Biorouter reads it as a plain tag.
+/// Biorouter reads it as a plain tag, and its `retrieve_memories` gives only the last of several
+/// entries with the same tags. Its search, its prompt and the file have them all.
 pub(super) const PUBLIC_ORIGIN_TAG: &str = "biorouter:public-origin";
 
 const NO_INSTITUTION: &str = "none";

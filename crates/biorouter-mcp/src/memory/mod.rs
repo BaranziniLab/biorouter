@@ -2535,6 +2535,7 @@ mod tests {
             " \r\n\u{feff}\n".to_string(),
             format!("one\n\n# {PRIVATE_ORIGIN_TAG}\ntwo"),
             "one Biorouter:Public-Origin".to_string(),
+            "one\n\n# biorouter:institution=ucsf\ntwo".to_string(),
         ] {
             let refused =
                 remember_memory_as(&server, false, remember_params("notes", &text, false));
