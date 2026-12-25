@@ -2607,6 +2607,7 @@ mod tests {
             privacy_tier: tier,
             privacy_reason: None,
             decision_count: None,
+            external_key: None,
         }
     }
 
