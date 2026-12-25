@@ -553,6 +553,12 @@ describe('BUILT_IN_EXTENSION_KEYS matches the crates', () => {
     for (const m of apps.matchAll(/add_inprocess_server\(\s*"([^"]+)"/g)) {
       found.set(m[1], 'routes/apps.rs');
     }
+    // The servers of an application's own data go through `add_by_level`, by level.
+    const byLevel = [...apps.matchAll(/add_by_level\(\s*agent,\s*&manifest\.id,\s*"([^"]+)"/g)].map(
+      (m) => m[1]
+    );
+    expect(byLevel.sort(), 'the scan of add_by_level').toEqual(['compute', 'datasql', 'files']);
+    for (const key of byLevel) found.set(key, 'routes/apps.rs');
 
     // Subprocess servers (`biorouter mcp <name>`).
     const runner = read('biorouter-mcp/src/mcp_server_runner.rs');
