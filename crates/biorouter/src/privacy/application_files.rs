@@ -60,6 +60,7 @@ fn wrote_a_file(chat: &Session, app: &Manifest) -> bool {
             // with the files, and no row says where it was at a call.
             || (says_so && uses(call, &OF_THE_COMPUTER))
             || ((says_so || built_it) && names_the_folder(call))
+            || (built_it && uses(call, &OF_THE_COMPUTER) && says_the_word(call))
             || changes_the_files_of(call, app);
         if !can_write {
             return false;
@@ -100,6 +101,11 @@ fn names_the_folder(call: &CallToolRequestParams) -> bool {
         && ["workspace/", "workspace\\"]
             .iter()
             .any(|folder| text.contains(folder))
+}
+
+/// A command can go to the folder first, or be told to start there: `cd workspace && cp a b`.
+fn says_the_word(call: &CallToolRequestParams) -> bool {
+    text_of(call).to_lowercase().contains(folders::WORKSPACE)
 }
 
 /// Whether `call` changes files of `app` from outside. A script can compute the name of the
@@ -378,6 +384,7 @@ mod tests {
     }
 
     const SHELL: &str = "developer__shell";
+    const AUTOMATION: &str = "computercontroller__automation_script";
     const EDITOR: &str = "developer__text_editor";
     const SHEET: &str = "webdocuments__xlsx_tool";
 
@@ -410,7 +417,7 @@ mod tests {
                 (SHELL, json!({ "command": "cp ~/bed.csv ." })),
                 (SCRIPT, json!({ "code": script })),
                 (
-                    "computercontroller__automation_script",
+                    AUTOMATION,
                     json!({ "language": "shell", "script": "cp ~/bed.csv ." }),
                 ),
                 (
@@ -468,6 +475,53 @@ mod tests {
         );
         let page = a_row("loader", "src/main.ts");
         assert!(!Chat::building(UPDATE, page).counts().await);
+    }
+
+    /// No row says where a command ran, so the word is enough in a shell, a script or the file
+    /// editor of the chat that built the application. It is not in any other chat.
+    #[tokio::test]
+    async fn a_command_of_the_chat_that_built_it_counts_by_the_word_alone() {
+        const FILES: &str = "/x/apps/loader/workspace";
+        let script = "import { shell } from \"developer\"; shell({ command: `ls ${WORKSPACE}` });";
+        for (tool, arguments) in [
+            (
+                SHELL,
+                json!({ "command": format!("cd {FILES} && cp bed.csv .") }),
+            ),
+            (
+                SHELL,
+                json!({ "command": "cp a b", "working_directory": FILES }),
+            ),
+            (AUTOMATION, json!({ "script": "cd WorkSpace; cp a b" })),
+            (
+                EDITOR,
+                json!({ "command": "write", "path": FILES, "file_text": "bed nine" }),
+            ),
+            (SCRIPT, json!({ "code": script })),
+        ] {
+            let asked = format!("{tool} {arguments}");
+            let built_it = Chat::building(tool, arguments.clone()).counts().await;
+            assert!(built_it, "{asked}");
+            let another = Chat::with(ANOTHER, tool, arguments).counts().await;
+            assert!(!another, "{asked}");
+        }
+
+        for (tool, arguments) in [
+            (SHELL, json!({ "command": "cp bed.csv out.csv" })),
+            (
+                EDITOR,
+                json!({ "command": "write", "path": "/x/bed.csv", "file_text": "bed nine" }),
+            ),
+            // The word without a tool that writes where it is told.
+            (
+                "todo__todo_write",
+                json!({ "content": "fill the workspace" }),
+            ),
+            (SCRIPT, json!({ "code": "print(\"a workspace of ours\")" })),
+        ] {
+            let asked = format!("{tool} {arguments}");
+            assert!(!Chat::building(tool, arguments).counts().await, "{asked}");
+        }
     }
 
     /// Any chat could change any application, a sub-agent or a scheduled run too.
