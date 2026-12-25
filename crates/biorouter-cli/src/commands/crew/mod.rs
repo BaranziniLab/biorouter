@@ -9726,6 +9726,8 @@ mod tests {
     }
 
     const CONNECTION: &str = "c0ffee00-0000-4000-8000-000000000001";
+    /// What the person calls [`CONNECTION`].
+    const CONNECTION_NAME: &str = "UCSF HPC";
     const METHODS: &str = "c4a77e10-0000-4000-8000-000000000002";
     const GENERAL: &str = "c4a77e10-0000-4000-8000-000000000003";
     const TEAM: &str = "7ea30000-0000-4000-8000-000000000004";
@@ -9792,8 +9794,8 @@ mod tests {
             })
             .collect();
         let connection = match body["connection"].as_str() {
-            Some("UCSF HPC") => {
-                json!({"status": "resolved", "kind": "connection", "text": "UCSF HPC", "id": CONNECTION, "label": "UCSF HPC"})
+            Some(CONNECTION_NAME) => {
+                json!({"status": "resolved", "kind": "connection", "text": CONNECTION_NAME, "id": CONNECTION, "label": CONNECTION_NAME})
             }
             _ => Value::Null,
         };
@@ -9805,7 +9807,7 @@ mod tests {
     fn standard(method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         match (method, path) {
             ("GET", "/crew/connections") => Ok(json!({"connections": [{
-                "id": CONNECTION, "name": "UCSF HPC", "ssh_target": "bob@hpc",
+                "id": CONNECTION, "name": CONNECTION_NAME, "ssh_target": "bob@hpc",
                 "workspace_id": "w", "status": "connected", "public_key": "k"
             }]})),
             ("POST", "/crew/resolve") => Ok(resolve_answer(body.expect("resolve body"))),
@@ -12864,25 +12866,27 @@ mod tests {
     /// Crew's own try says to run the command again, and an ended one says what ended.
     #[tokio::test]
     async fn a_refusal_while_crew_reconnects_asks_for_no_connect() {
-        const CONNECT: &str =
-            "UCSF HPC is disconnected. Run biorouter crew connect, then try again.";
-        const AGAIN: &str = "Reconnecting to UCSF HPC. Nothing was sent; try again in a moment.";
+        let connect = format!(
+            "{CONNECTION_NAME} is disconnected. Run biorouter crew connect, then try again."
+        );
+        let again =
+            format!("Reconnecting to {CONNECTION_NAME}. Nothing was sent; try again in a moment.");
         for (state, reason, says) in [
-            ("reconnecting", None, AGAIN),
-            ("retrying", Some("network"), AGAIN),
-            ("connected", None, AGAIN),
-            ("needs_you", Some("sign_in_needed"), CONNECT),
-            ("needs_you", Some("stalled"), CONNECT),
-            ("off", Some("person"), CONNECT),
+            ("reconnecting", None, again.clone()),
+            ("retrying", Some("network"), again.clone()),
+            ("connected", None, again),
+            ("needs_you", Some("sign_in_needed"), connect.clone()),
+            ("needs_you", Some("stalled"), connect.clone()),
+            ("off", Some("person"), connect),
             (
                 "ended",
                 Some("membership_ended"),
-                "This computer is no longer a member of UCSF HPC. If your host let you in again, run biorouter crew connect.",
+                format!("This computer is no longer a member of {CONNECTION_NAME}. If your host let you in again, run biorouter crew connect."),
             ),
             (
                 "ended",
                 Some("deleted"),
-                "The host deleted UCSF HPC on the server. Remove it from this computer with biorouter crew connections remove.",
+                format!("The host deleted {CONNECTION_NAME} on the server. Remove it from this computer with biorouter crew connections remove."),
             ),
         ] {
             let handler = move |method: &str, path: &str, body: Option<&Value>| -> Result<Value> {
@@ -13129,23 +13133,26 @@ mod tests {
     /// when it was refused for good.
     #[tokio::test]
     async fn a_watch_ends_where_crew_does_not_reconnect() {
-        const DOWN: &str = "Stopped watching #methods: UCSF HPC is disconnected. Run biorouter crew connect, then try again.";
+        let down = format!("Stopped watching #methods: {CONNECTION_NAME} is disconnected. Run biorouter crew connect, then try again.");
         for (link, says) in [
-            (Some(("needs_you", Some("sign_in_needed"))), DOWN),
-            (Some(("off", Some("person"))), DOWN),
+            (Some(("needs_you", Some("sign_in_needed"))), down.clone()),
+            (Some(("off", Some("person"))), down),
             (
                 Some(("ended", Some("deleted"))),
-                "Stopped watching #methods: The host deleted UCSF HPC on the server. Remove it from this computer with biorouter crew connections remove.",
+                format!("Stopped watching #methods: The host deleted {CONNECTION_NAME} on the server. Remove it from this computer with biorouter crew connections remove."),
             ),
             // An older daemon does not say whether it connects again.
-            (None, "Stopped watching #methods: Live updates stopped."),
+            (
+                None,
+                "Stopped watching #methods: Live updates stopped.".to_owned(),
+            ),
         ] {
             let stream = || vec![json!([messages_frame(&["m-1"]), dropped_frame()])];
             let (error, asked, _, err) = watched(OutputFormat::Text, stream(), vec![link]).await;
             assert_eq!(error.to_string(), says);
             assert_eq!(asked.len(), 1);
             assert!(err.is_empty(), "{link:?}: {err:?}");
-            let body = failure_body(&error, says, "req-1");
+            let body = failure_body(&error, &says, "req-1");
             assert_eq!(body["code"], "observation_refused");
             assert_eq!(body["clear"], true);
 
