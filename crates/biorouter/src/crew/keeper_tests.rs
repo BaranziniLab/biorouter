@@ -1110,6 +1110,64 @@ async fn a_slow_sign_in_is_asked_as_often_the_next_time() {
     assert_eq!(bench.looks() - before, 8);
 }
 
+/// So it is where the asking was cut short: by the person's Connect, however it ended, by a
+/// Disconnect, or by a bridge that had only been silent.
+#[tokio::test(start_paused = true)]
+async fn a_slow_sign_in_is_asked_as_often_after_the_asking_was_cut_short() {
+    let mut asked = Vec::new();
+    for by in [
+        "a Connect",
+        "a failed Connect",
+        "a Disconnect",
+        "its bridge",
+    ] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        minutes(3).await;
+        bench.refused_just_now("me@lab");
+        bench.sign_in_is(SignIn::OwnDidNotSay);
+        let before = bench.looks();
+        if by == "its bridge" {
+            // It answers 2 s after the first look at the way there.
+            bench.world.set("lab", Host::Silent);
+            bench.keeper.event(By::Wake, About::Everything);
+            tokio::time::sleep(30 * SECOND).await;
+            assert_eq!(bench.looks() - before, 1, "{by}");
+            assert_eq!(bench.state_of("a"), LinkState::Connected, "{by}");
+        } else {
+            bench.keeper.dropped("a");
+            tokio::time::sleep(40 * SECOND).await;
+            assert_eq!(bench.looks() - before, 3, "{by}");
+        }
+
+        let before = bench.looks();
+        match by {
+            "a Connect" => bench.person_connects("a", &Tried::worked()),
+            "a failed Connect" => {
+                bench.person_connects("a", &Tried::failed(Kind::BridgeFailed));
+            }
+            "a Disconnect" => {
+                bench.choose("a", false);
+                minutes(1).await;
+                assert_eq!(bench.state_of("a"), LinkState::Off);
+                // Connected again in another Biorouter on this profile, which this one sees at
+                // its next turn.
+                bench.choose("a", true);
+                bench.keeper.wake.notify_one();
+            }
+            _ => {}
+        }
+        if bench.state_of("a") == LinkState::Connected {
+            minutes(3).await;
+            assert_eq!(bench.looks() - before, 0, "{by}");
+            bench.keeper.dropped("a");
+        }
+        minutes(5).await;
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou, "{by}");
+        asked.push((by, bench.looks() - before));
+    }
+    assert!(asked.iter().all(|(_, looks)| *looks == 4), "{asked:?}");
+}
+
 /// A login that said nothing twice may be asking the person each time. No sign-in passes that, so
 /// a slow one is not asked again, and nobody is told that Crew reconnects.
 #[tokio::test(start_paused = true)]

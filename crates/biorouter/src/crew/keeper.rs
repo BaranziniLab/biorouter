@@ -574,7 +574,8 @@ struct Link {
     route: Option<Route>,
     /// Read the route again before a hold on it counts: the person may have changed it.
     look_again: bool,
-    /// How many times in a row its sign-in was asked again.
+    /// How many times in a row its sign-in was asked again. A dial, a person's Connect or
+    /// Disconnect, and a bridge that answers after all start it anew.
     sign_in_asks: u32,
     /// Failed dials and short lives in a row.
     failures: u32,
@@ -1719,6 +1720,7 @@ impl State {
                 // Its own waits go with it; what a server said about a login does not.
                 link.failures = 0;
                 link.short_lives = 0;
+                link.sign_in_asks = 0;
                 if matches!(link.stage, Stage::Trying(_)) {
                     self.cancel(&id);
                 }
@@ -1933,6 +1935,7 @@ impl State {
             return;
         }
         let Some(since) = check.silent else { return };
+        link.sign_in_asks = 0;
         if let Stage::Person { up, .. } = &mut link.stage {
             *up = Some(since);
             return;
@@ -2193,6 +2196,7 @@ impl State {
         let by_person = by == By::Person;
         if by_person {
             link.person_at = Some(now);
+            link.sign_in_asks = 0;
             // The choice they just made, which no turn has followed yet.
             link.kept = true;
             link.wanted = saved.wants(id);
