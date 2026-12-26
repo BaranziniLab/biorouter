@@ -1742,6 +1742,70 @@ async fn a_bridge_that_is_silent_after_a_sleep_is_dialled_beside() {
     assert!(beside < 2 * MINUTE + 5 * MINUTE, "{beside:?}");
 }
 
+/// A choice file that is slow to write, so that something can happen meanwhile.
+#[derive(Default)]
+struct SlowToSave {
+    memory: Memory,
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Store for SlowToSave {
+    fn read(&self) -> Arc<Saved> {
+        self.memory.read()
+    }
+    fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()> {
+        if let Some(happens) = self.meanwhile.lock().unwrap().take() {
+            happens();
+        }
+        self.memory.change(edit)
+    }
+}
+
+/// The computer sleeps just after the person connected their only workspace: before the keeper,
+/// which had nothing to wait for until then, looks at it, or while it saves that it is up. The
+/// bridge is asked after that as after any other sleep.
+#[tokio::test(start_paused = true)]
+async fn a_sleep_just_after_a_connect_is_noticed() {
+    let mut asked = Vec::new();
+    for when in ["before the keeper looks", "while it saves"] {
+        let store = Arc::new(SlowToSave::default());
+        let bench = Bench::on(store.clone(), &[("a", &["me@lab"])], 1);
+        minutes(60).await;
+        assert_eq!(bench.keeper.turn().await, None, "nothing to wait for");
+
+        bench.person_connects("a", &Tried::worked());
+        let clock = bench.clock.clone();
+        let sleep = move || clock.step((5 * MINUTE).as_millis() as i64);
+        if when == "while it saves" {
+            *store.meanwhile.lock().unwrap() = Some(Box::new(sleep));
+        } else {
+            sleep();
+        }
+        minutes(1).await;
+        assert!(store.meanwhile.lock().unwrap().is_none(), "it slept");
+        assert_eq!(bench.state_of("a"), LinkState::Connected);
+        assert_eq!(bench.world.count(), 0, "it is not dialled again");
+        asked.push((when, bench.world.checks.lock().unwrap().len()));
+    }
+    assert_eq!(
+        asked,
+        [("before the keeper looks", 1), ("while it saves", 1)]
+    );
+}
+
+/// A keeper that waited for days with nothing to do did not sleep: a workspace the person
+/// connects then is not asked at once whether it is there.
+#[tokio::test(start_paused = true)]
+async fn a_connect_after_days_with_nothing_to_do_is_no_wake() {
+    let store = Bench::new(&[]).store;
+    let bench = Bench::on(store, &[("a", &["me@lab"])], 1);
+    tokio::time::sleep(3 * DAY).await;
+    bench.person_connects("a", &Tried::worked());
+    minutes(60).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    assert!(bench.world.checks.lock().unwrap().is_empty());
+}
+
 /// The workspace's answer is refused, however late it comes: another dial must not take a second
 /// one from the same place.
 #[tokio::test(start_paused = true)]

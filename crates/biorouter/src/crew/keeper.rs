@@ -1382,6 +1382,27 @@ impl Keeper {
         state.next_look(now, self.parts.store.has_unsaved())
     }
 
+    /// Ask whatever is up whether it still answers, if this computer slept since the clock was
+    /// looked at last, at `looked`. Between the two the keeper took a turn and then waited, for
+    /// `wait` at most or without a timer. The time now, from which the next look counts: a sleep
+    /// may fall in a turn too, which writes to the disk, so no moment is left out.
+    fn look_for_a_sleep(&self, looked: Duration, wait: Option<Duration>) -> Duration {
+        let (state, now) = self.state();
+        let (since, wait) = match wait {
+            Some(wait) => (looked, wait),
+            // It may have waited for days. Nothing was up then, and what is up now woke it.
+            None => (state.first_up_since().unwrap_or(now), Duration::ZERO),
+        };
+        drop(state);
+        // Not measured with a monotonic clock: on Windows that one goes on during sleep.
+        let gap = now.saturating_sub(since);
+        if gap > wait + self.parts.pace.slept {
+            tracing::info!("crew keeper: woke gap_s={}", gap.as_secs());
+            self.event(By::Wake, About::Everything);
+        }
+        now
+    }
+
     /// One try, from reading the route to its result.
     async fn attempt(self: Arc<Self>, id: String, generation: u64) {
         // The dialler bounds both parts itself; these only keep a broken one from holding a link.
@@ -1537,29 +1558,25 @@ impl Keeper {
 
 /// The keeper's task. It holds the keeper only while it works.
 async fn run(keeper: Weak<Keeper>, wake: Arc<Notify>) {
+    let Some(mut looked) = keeper.upgrade().map(|this| this.parts.clock.now()) else {
+        return;
+    };
     loop {
         let Some(this) = keeper.upgrade() else { return };
         let wait = this.turn().await;
-        let before = this.parts.clock.now();
         if this.state().0.stopped {
             return;
         }
         drop(this);
-        let Some(wait) = wait else {
-            wake.notified().await;
-            continue;
-        };
-        tokio::select! {
-            () = wake.notified() => {}
-            () = tokio::time::sleep(wait) => {}
+        match wait {
+            Some(wait) => tokio::select! {
+                () = wake.notified() => {}
+                () = tokio::time::sleep(wait) => {}
+            },
+            None => wake.notified().await,
         }
         let Some(this) = keeper.upgrade() else { return };
-        // Not measured with a monotonic clock: on Windows that one goes on during sleep.
-        let gap = this.parts.clock.now().saturating_sub(before);
-        if gap > wait + this.parts.pace.slept {
-            tracing::info!("crew keeper: woke gap_s={}", gap.as_secs());
-            this.event(By::Wake, About::Everything);
-        }
+        looked = this.look_for_a_sleep(looked, wait);
     }
 }
 
@@ -1750,6 +1767,17 @@ impl State {
         for dials in self.event_dials.values_mut() {
             dials.retain(|at| *at + window > now);
         }
+    }
+
+    /// Since when a link that the person wants has been up, for the first of them.
+    fn first_up_since(&self) -> Option<Duration> {
+        let wanted = self.links.values().filter(|link| link.wanted);
+        wanted
+            .filter_map(|link| match link.stage {
+                Stage::Up(since) => Some(since),
+                _ => None,
+            })
+            .min()
     }
 
     /// The links that are up although nobody is known to want them.
