@@ -7,7 +7,8 @@
 > website only changes run no Rust since 2026-12-03; the first-request budget on the macOS and
 > Windows full suites since 2026-12-18; weighted shards and one Windows GNU container since
 > 2026-12-21; two library jobs, one Windows GNU pass and one build for the Windows subset's
-> transfer and hostname tests since 2026-12-22; three Vitest shards on `main` too since 2026-12-25).
+> transfer and hostname tests since 2026-12-22; three Vitest shards on `main` too since 2026-12-25;
+> each library job builds only its own part since 2026-12-26).
 > Times in "The layout now" come from pull request runs of 2026-12-13 to 2026-12-22, before the
 > changes of 2026-12-21 and 2026-12-22, and from the first hosted run after them (`Rust` run
 > 51072592747 and `Frontend` run 51072592667, pull request #727, 2026-12-22). That run took the full
@@ -56,8 +57,8 @@ took" below).
 | `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, the Docker image's Rust build and, since 2026-12-22, the files its web build reads (`scripts/check-docker-build.sh`), workflow least privilege and action pins, and the website only script's self test and `--check`. Since 2026-12-21 it also tests the scripts that decide what a pull request runs: the suite chooser, the shard deal, the Windows GNU wrapper, the macOS test command, the `protoc` retry and the Copilot naming guard, and since 2026-12-22 the split of the library tests. Since 2026-12-17 it also checks the vendored figure libraries against their pin (`scripts/check-vendored-figure-libraries.sh` and its `--self-test`, step "Vendored figure libraries") and that the Vega dry run's Node reference is current (`node scripts/figure-vega-reference.mjs --check`); both need no Rust and take seconds ([Plot figures](../extensions/built-in/plot-figures.md#the-figure-libraries)). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path, because the library jobs and each integration shard take longer) | 6.2 (6.0 to 6.3) | 6.1 |
 | `cross-check (x86_64-pc-windows-gnu)` | every target of the workspace compiled, tests included, and the hostname gate on what that compiles, in one Clippy pass in the release container | 16.1 (12.2 to 19.1) as a check (11.0) and then a Clippy (4.9), with a container for each | 12.7 |
 | `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives, and since 2026-12-22 the hostname gate on the code that ships | 10.3 (7.9 to 11.9) | 11.7 |
-| `lib tests (ubuntu, biorouter)` | builds every library's unit tests (`cargo test --workspace --lib`) and runs those of the `biorouter` crate | 18.9 (15.0 to 36.4) as one job for both parts, 17.4 of it building and running the tests; the longest carried `ci:full` and spent 12.2 on the two gates that label adds | 14.2 |
-| `lib tests (ubuntu, others)` | the same build, and runs every other crate's | in the row above | 17.9 |
+| `lib tests (ubuntu, biorouter)` | runs the unit tests of the `biorouter` crate (`cargo test --workspace --lib`; since 2026-12-26 it builds no other crate's tests) | 18.9 (15.0 to 36.4) as one job for both parts, 17.4 of it building and running the tests; the longest carried `ci:full` and spent 12.2 on the two gates that label adds | 14.2 |
+| `lib tests (ubuntu, others)` | the same command, for every other crate's | in the row above | 17.9 |
 | `integration (ubuntu, 1/3)` | bin targets (5.0), Ollama readiness, sandbox integration, a share of `tests/*.rs` offline (7.5) | 14.8 (11.2 to 25.2) | 14.9 |
 | `integration (ubuntu, 2/3)` | a share of `tests/*.rs` offline (15.6) | 17.4 (11.4 to 21.9) | 18.0 |
 | `integration (ubuntu, 3/3)` | a share of `tests/*.rs` offline (16.2), the generated API contract, the `serve` browser contract, and served dictation in Chromium and Firefox (fake audio, a path prefix) | 20.2 (15.7 to 22.9) | 18.3 |
@@ -84,19 +85,22 @@ apps through Copilot's own tools, drag and drop included, in its release gate
 the library tests and three divide the eligible integration binaries. All five use
 `cargo test --workspace` to resolve the same features and share a dependency cache.
 
-**How the library tests are split.** Both library jobs run the same command and build the same
-tests. `scripts/ci/run-lib-part.sh`, which Cargo starts in place of each test binary, then runs the
-`biorouter` crate in one job and every other crate in the other. A new crate runs in `others`
-without an edit, and a part the script does not know runs everything. On `main`, nightly and on
-dispatch one job, `lib tests (ubuntu, all)`, runs them all. `scripts/ci/test-run-lib-part.py`, in
-`guards`, reads the crates and the workflow, and checks that each library runs in exactly one part
-and that a failing test binary fails its job.
+**How the library tests are split.** Both library jobs run the same command. One builds and runs the
+tests of the `biorouter` crate, and the other those of every other crate. Cargo starts
+`scripts/ci/build-lib-part.sh` in place of `rustc` for each workspace crate and
+`scripts/ci/run-lib-part.sh` in place of each test binary, and the two scripts leave out the same
+crates. A new crate goes to `others` without an edit, and a part the scripts do not know builds and
+runs everything. On `main`, nightly and on dispatch one job, `lib tests (ubuntu, all)`, runs them all.
+`scripts/ci/test-run-lib-part.py`, in `guards`, reads the crates and the workflow, and checks that
+each library is built and run in exactly one part and that a failing compile or test binary fails its
+job.
 
-The jobs do not build only what they run, because that would leave the shared cache. Compared as
-unit graphs on 2026-12-22, `-p biorouter --lib` builds 109 external crates that
-`--workspace --lib` does not, and `--workspace --exclude biorouter --lib` builds 9. Neither
-compiled much sooner on a Mac at four build jobs: 254 and 224 seconds, against 237 for the whole
-workspace. What the split saves is running time. In job 157466614567 (run 51004841283, pull request
+The jobs do not choose packages, because that would leave the shared cache. Compared as unit graphs on
+2026-12-22, `-p biorouter --lib` builds 109 external crates that `--workspace --lib` does not, and
+`--workspace --exclude biorouter --lib` builds 9. The compiler wrapper leaves Cargo's plan as it is
+and compiles a crate that is left out from an empty file, so main's cache still fits.
+
+What the split saves is running time. In job 157466614567 (run 51004841283, pull request
 #725, 2026-12-22) the test binaries ran for 640 seconds: `biorouter` 361, `biorouter-mcp` 141,
 `biorouter-server` 73, `biorouter-cli` 49, and the rest about 15. In run 51072592747, the first with
 the regex engine and the vault's key derivation optimised for tests, they ran for 435: `biorouter`
@@ -107,6 +111,45 @@ The two parts did 12.8 and 16.5 minutes of work in that run, and the split stays
 minutes between them, 2.5 are one build on two runners: the same command took 9.7 minutes in one job
 and 12.2 in the other. Only about a minute is the tests, and moving `biorouter-cli`, the smallest
 of the three larger crates there, would turn that round rather than close it.
+
+**Why each library job builds only its own part.** Until 2026-12-26 both jobs built every library's
+tests, and on pull request #740 that build lost its machine twice in a row: once with "The runner has
+received a shutdown signal" and exit code 143, once with "The hosted runner lost communication with
+the server". The cause is memory. The tests of the `biorouter` crate are one `rustc` process of up to
+13,800 MB. Cargo builds them beside the `biorouter` library (6,600 MB) and then beside the tests of
+`biorouter-server` (5,000 MB) and `biorouter-cli` (3,500 MB). A hosted ubuntu runner has 15,700 or
+16,000 MB of memory, 3,071 MB of swap and four processors.
+
+Repeating the step on a throwaway branch on 2026-12-26, with a sample of the memory every second,
+gave the numbers below. "Needed" is the memory and swap in use at the peak.
+
+| Build | Builds | Lost | Compile (s) | Lowest memory available (MB) | Most swap used (MB) | Needed (MB) |
+|---|---|---|---|---|---|---|
+| as it was | 12 | 2 | 402 to 643, and 916 without a cache | 191 to 1,524 | all of it, in every build | 16,780 to 18,580 |
+| as it was, with a 16 GB swap file added | 17 | 4 | 395 to 658 | 745 to 1,833 | 4,563 to 7,821 | 18,389 to 22,033 |
+| `lib tests (ubuntu, biorouter)` now | 7 | 0 | 284 to 393 | 1,308 to 1,688 | 1 to 403 | 14,304 to 14,414 |
+| `lib tests (ubuntu, others)` now | 3 | 0 | 271 to 413 | 8,269 to 8,428 | 0 | 7,555 to 7,714 |
+| `lib tests (ubuntu, all)` now | 4 | 0 | 662 to 823 | 2,507 to 2,859 | 2 to 673 | 13,139 to 13,466 |
+
+GitHub places a job on one of two kinds of machine, and the setup log names it ("Cloud: AWS" or
+"Azure"). Both builds that were lost as it was ran on AWS, where the swap is compressed memory
+(`/dev/zram0`) and adds little. Two of the three AWS builds were lost, and none of the nine on Azure.
+The swap file left the kernel room but not the machine: four builds with it stopped answering all the
+same, so it was dropped.
+
+On one processor type the `biorouter` part compiles sooner than before: 304 to 325 seconds against
+402 on the AWS machines, and 393 against 591 to 643 on an EPYC 7763. So does the `others` part: 271
+against 464 and 510 on an EPYC 9V45, and 413 against 603 on a Xeon 8573C. The single job on `main`
+compiles longer, 662 and 674 seconds against 402, and 823 against 591 to 643, because the two sides
+take turns there. Letting only the library overlap the tests saved about two minutes of that, but left
+as little as 685 MB available, so the turns stayed. A pull request does not wait for that job.
+
+What is left to watch is the one large process, because it grows with the crate. When the
+`biorouter` part needs swap again, `--jobs 2` in that part is the next step: in two builds it needed
+13,540 and 13,662 MB and no swap, and compiled in 327 and 329 seconds. After that the crate's tests
+have to be divided. The integration shards need far less: at least 5,600 MB stayed available in every
+one measured. The macOS and Windows jobs were not measured, and none was lost in the 124 runs from
+2026-12-14 to 2026-12-26.
 
 **How the integration shards are dealt.** `scripts/ci/deal-integration-shards.py` holds the
 recorded seconds of 31 binaries: the 29 slowest of run 51072592747, and `acp_told_to_end` and
@@ -717,8 +760,8 @@ branch-scoped copy can only be read by its own branch and evicts the shared ones
 - `v0-rust-ubuntu-latest-test-…`: written by `lib tests (ubuntu, all)` on `main`, read by it and by
   a pull request's two library jobs and three shards (`shared-key: ubuntu-latest-test`). The key is
   the one the old `test` job wrote, so the switch needed no cold start. The key also covers every
-  `CARGO_*` variable of the job, so the variable that names the library jobs' runner script is set
-  in the test step alone, and `test-run-lib-part.py` holds that.
+  `CARGO_*` and `RUST*` variable of the job, so the two that name the library jobs' scripts are set in
+  the test step alone, and `test-run-lib-part.py` holds that.
 - `v0-rust-macos-latest-test-…` and `v0-rust-windows-latest-test-…`: the same keys as before,
   written by the full suites on `main`.
 - The `serve` (2.0 GB) and `openapi-contract` (1.3 GB) entries are no longer written; GitHub
@@ -762,8 +805,11 @@ windows-gnu, and `no-ai-coauthor` as before.
 - A new ubuntu test job reads the shared cache with `save-if: "false"`; only `lib-tests` on `main`
   writes it, so five jobs never race to write one key. Keep `cargo test --workspace`, never `-p` or
   `--exclude`, or the job rebuilds the dependencies it should have restored. That holds for the two
-  library jobs as well, which choose what to run and not what to build (109 and 9 crates rebuilt
-  otherwise).
+  library jobs as well, which divide the work with a compiler wrapper and not by package (109 and 9
+  crates rebuilt otherwise).
+- A step that builds the `biorouter` library's tests beside the crates that use it needs more memory
+  than a hosted ubuntu runner has. Put it behind `scripts/ci/build-lib-part.sh`, and measure what it
+  needs first.
 - A new required check needs the owner's branch protection change. A job that only has to block a
   merge can join a gate's `needs` instead.
 - vitest commands are read by `ui/desktop/src/test/vitestIsolation.test.ts`, which hands each one

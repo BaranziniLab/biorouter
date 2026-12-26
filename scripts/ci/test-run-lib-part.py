@@ -1,4 +1,4 @@
-"""Every library's unit tests run in exactly one part of a pull request's `lib-tests` job."""
+"""Every library's unit tests are built and run in exactly one part of a pull request's `lib-tests` job."""
 
 import json
 import os
@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/ci/run-lib-part.sh"
+WRAPPER = ROOT / "scripts/ci/build-lib-part.sh"
 RUNNER_VARIABLE = "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"
 
 
@@ -113,13 +114,108 @@ class RunLibPart(unittest.TestCase):
             "        env:",
             '          BIOROUTER_DISABLE_KEYRING: "true"',
             "          LIB_PART: ${{ matrix.part }}",
+            "          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/scripts/ci/build-lib-part.sh",
             f"          {RUNNER_VARIABLE}: ${{{{ github.workspace }}}}/scripts/ci/run-lib-part.sh",
             "        run: cargo test --workspace --lib --locked --no-fail-fast",
         ])
-        # And nowhere else. In a job's `env:` or in $GITHUB_ENV the variable would change
+        # And nowhere else. In a job's `env:` or in $GITHUB_ENV either variable would change
         # the key rust-cache computes, and no pull request would find main's cache.
-        for name in (r"CARGO_TARGET_\w+_RUNNER", "LIB_PART"):
+        for name in (r"CARGO_TARGET_\w+_RUNNER", "RUSTC_WORKSPACE_WRAPPER", "LIB_PART"):
             self.assertEqual(len(re.findall(name, workflow)), 1, name)
+
+
+class BuildLibPart(unittest.TestCase):
+    """What the rustc wrapper does with each crate. A stand-in rustc and flock record their arguments."""
+
+    def build(self, part, arguments, status=0):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("rustc", "flock"):
+                tool = Path(folder) / name
+                tool.write_text(
+                    f'#!/bin/bash\nprintf "%s\\n" "$@" > "{folder}/{name}.ran"\nexit "$STATUS"\n',
+                    encoding="utf-8",
+                )
+                tool.chmod(0o755)
+            env = {"PATH": f"{folder}:{os.environ['PATH']}", "STATUS": str(status)}
+            if part is not None:
+                env["LIB_PART"] = part
+            rustc = f"{folder}/rustc"
+            result = subprocess.run([WRAPPER, rustc, *arguments], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, status, result.stderr)
+            [ran] = Path(folder).glob("*.ran")
+            given = ran.read_text(encoding="utf-8").splitlines()
+            if ran.name == "rustc.ran":
+                return None, given, result.stderr
+            # flock [--shared] FILE RUSTC ARGS...: every wait is on the same file.
+            lock = "shared" if given[0] == "--shared" else "alone"
+            file, tool, *rest = given[1:] if lock == "shared" else given
+            self.assertEqual((file, tool), (str(WRAPPER), rustc))
+            return lock, rest, result.stderr
+
+    @staticmethod
+    def rustc(crate, kind, uses_biorouter):
+        arguments = ["--crate-name", crate.replace("-", "_"), "--edition=2021", f"crates/{crate}/src/lib.rs"]
+        arguments += ["--test"] if kind == "test" else ["--crate-type", "lib"]
+        arguments += ["--cfg", 'feature="a b.rs"', "-C", "metadata=0f", "--extern", "biorouter_mcp=/t/libbiorouter_mcp.rlib"]
+        if uses_biorouter:
+            arguments += ["--extern", "biorouter=/t/libbiorouter.rmeta"]
+        return arguments
+
+    def built(self, part, crate, kind, uses_biorouter=False):
+        """Whether a crate is compiled from its own source, and the lock it is compiled under."""
+        arguments = self.rustc(crate, kind, uses_biorouter)
+        lock, given, said = self.build(part, arguments)
+        if given == arguments:
+            self.assertNotIn("not built here", said)
+            return True, lock
+        # Left out: an empty source, and nothing else about the call is changed.
+        self.assertEqual(given, ["/dev/null" if a == f"crates/{crate}/src/lib.rs" else a for a in arguments])
+        self.assertIn(f"not built here: {crate.replace('-', '_')} ({kind}),", said)
+        return False, lock
+
+    def test_a_part_builds_the_tests_it_runs_and_no_others(self):
+        run = RunLibPart()
+        for part in parts()[0] + parts()[1]:
+            for crate in libraries() + ["biorouter-not-written-yet"]:
+                for uses in (False, True):
+                    with self.subTest(part=part, crate=crate, uses=uses):
+                        self.assertEqual(self.built(part, crate, "test", uses)[0], run.ran(part, crate))
+
+    def test_the_other_part_builds_every_library(self):
+        for crate in libraries():
+            for uses in (False, True):
+                with self.subTest(crate=crate, uses=uses):
+                    self.assertEqual(self.built("others", crate, "lib", uses), (True, None))
+
+    def test_the_biorouter_part_leaves_out_what_uses_biorouter(self):
+        self.assertEqual(self.built("biorouter", "biorouter", "lib"), (False, None))
+        self.assertEqual(self.built("biorouter", "biorouter-acp", "lib", True), (False, None))
+        # The `biorouter` tests link this one.
+        self.assertEqual(self.built("biorouter", "biorouter-mcp", "lib"), (True, None))
+
+    def test_one_job_builds_the_biorouter_tests_and_what_uses_biorouter_in_turns(self):
+        self.assertEqual(self.built("all", "biorouter", "test"), (True, "alone"))
+        self.assertEqual(self.built("all", "biorouter-server", "test", True), (True, "shared"))
+        self.assertEqual(self.built("all", "biorouter-acp", "lib", True), (True, "shared"))
+        self.assertEqual(self.built("all", "biorouter-mcp", "test"), (True, None))
+        self.assertEqual(self.built("all", "biorouter", "lib"), (True, "shared"))
+
+    def test_a_part_nobody_knows_builds_everything(self):
+        for part in ("other", "biorouter-mcp", "Biorouter"):
+            for crate, kind, uses in (("biorouter", "test", False), ("biorouter-server", "test", True)):
+                with self.subTest(part=part, crate=crate):
+                    self.assertEqual(self.built(part, crate, kind, uses), (True, None))
+
+    def test_a_question_about_rustc_is_passed_on(self):
+        for part in ("biorouter", "others", "all"):
+            for question in (["-vV"], ["-", "--crate-name", "___", "--print=cfg"]):
+                with self.subTest(part=part, question=question):
+                    self.assertEqual(self.build(part, question), (None, question, ""))
+
+    def test_a_failing_compile_fails(self):
+        for part in ("biorouter", "others", "all"):
+            with self.subTest(part=part):
+                self.build(part, self.rustc("biorouter", "test", False), status=101)
 
 
 if __name__ == "__main__":
