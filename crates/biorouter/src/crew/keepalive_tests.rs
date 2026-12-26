@@ -657,14 +657,18 @@ fn next_try_in(manager: &CrewManager) -> Option<Duration> {
 }
 
 /// Wait up to ten seconds for `condition`.
-async fn until(mut condition: impl AsyncFnMut() -> bool) {
-    for _ in 0..500 {
-        if condition().await {
-            return;
+#[track_caller]
+fn until(mut condition: impl AsyncFnMut() -> bool) -> impl std::future::Future<Output = ()> {
+    let asked_at = std::panic::Location::caller();
+    async move {
+        for _ in 0..500 {
+            if condition().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        panic!("the condition of {asked_at} never held");
     }
-    panic!("the condition never held");
 }
 
 #[tokio::test]
