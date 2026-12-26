@@ -57,7 +57,7 @@ BR_HINT_LABEL="cli-pkg"
 # `set -x` is off while the list is read, so the log stays short.
 # shellcheck disable=SC2016
 GGML_SCAN='ggml_magic_at() {
-  [ "$(head -c 4 "$1" | tr -d "\000")" = lmgg ]
+  [ "$(head -c 4 "$1" | LC_ALL=C tr -d "\000")" = lmgg ]
 }
 scan_ggml_list() {
   local f n=0 trace=$-

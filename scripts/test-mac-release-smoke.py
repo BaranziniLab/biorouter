@@ -2,6 +2,7 @@
 """Exercise the Mac smoke shell with fixture commands, never native artifacts."""
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -12,6 +13,12 @@ import unittest
 SOURCE = Path(__file__).with_name('smoke-test-release-artifacts.sh').read_text()
 # From the microphone check (its sentence and `mac_microphone_problems`, which
 # `smoke_mac` calls) to the end of `smoke_mac`.
+# The scan for a shipped speech model, a copy in each script that smoke-tests a package.
+MODEL_SCANS = {
+    name: re.search(r"^GGML_SCAN='.*?^}'$", Path(__file__).with_name(name).read_text(),
+                    re.MULTILINE | re.DOTALL).group(0)
+    for name in ('smoke-test-release-artifacts.sh', 'build-cli-linux-packages.sh')
+}
 MAC_SMOKE = SOURCE[SOURCE.index('MAC_MICROPHONE_USAGE='):SOURCE.index('LINUX_DESKTOP_SMOKE=')]
 
 STUBS = r'''
@@ -217,6 +224,27 @@ class MacReleaseSmoke(unittest.TestCase):
                 self.assertIn('STATE=' + str(allocated[1] / '.local/state'), launch)
                 self.assertIn('--user-data-dir=' + str(allocated[1] / 'userData'), launch)
             return result, trace
+
+    def test_the_model_scan_reads_any_file_without_a_warning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / 'app'
+            app.mkdir()
+            (app / 'program').write_bytes(b'\xcf\xfa\xed\xfe\x07')
+            (app / 'zeros').write_bytes(b'\0\0\0\0')
+            model = Path(folder) / 'model'
+            model.write_bytes(b'lmgg\x01\x00')
+            for name, scan in MODEL_SCANS.items():
+                for files, status in ([app / 'program', app / 'zeros'], 0), ([model], 1):
+                    with self.subTest(script=name, files=files):
+                        result = subprocess.run(
+                            ['/bin/bash', '-c', scan + '\neval "$GGML_SCAN"\nscan_ggml_list'],
+                            input=''.join(f'{file}\n' for file in files), capture_output=True,
+                            text=True, timeout=15,
+                            env={**os.environ, 'LC_ALL': 'en_US.UTF-8'})
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        expected = (f'a speech model file ships in the package: {model}\n'
+                                    if status else '')
+                        self.assertEqual(result.stderr, expected)
 
     def test_early_artifact_failures_clean_only_owned_paths_and_preserve_status(self):
         for mode in ('helper', 'codesign', 'spctl', 'stapler', 'entitlement', 'usage',

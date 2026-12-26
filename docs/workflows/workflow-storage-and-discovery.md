@@ -115,7 +115,7 @@ Each of these is a directory that exists to hold workflows, so listing reads eve
 
 #### Running a workflow kept in the working directory
 
-Discovery and lookup are separate. Naming a workflow — `biorouter run --recipe my-workflow`, or a `path:` in `sub_workflows` — searches the working directory too, in every case, because it opens exactly the file you named (`./my-workflow.yaml`, then `./my-workflow.json`) rather than enumerating the directory. A workflow the CLI's `/workflow` command saved to `./workflow.yaml` therefore still runs by name; it just does not appear in `biorouter workflow list` unless you opt in above.
+Discovery and lookup are separate. Naming a workflow — `biorouter run --workflow my-workflow`, or a `path:` in `sub_workflows` — searches the working directory too, in every case, because it opens exactly the file you named (`./my-workflow.yaml`, then `./my-workflow.json`) rather than enumerating the directory. A workflow the CLI's `/workflow` command saved to `./workflow.yaml` therefore still runs by name; it just does not appear in `biorouter workflow list` unless you opt in above.
 
 #### Example output
 

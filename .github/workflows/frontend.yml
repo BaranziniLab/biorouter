@@ -96,7 +96,7 @@ jobs:
         run: npm ci
 
       - name: Packaged dependency isolation regressions
-        run: node --test scripts/verify-packaged-dependencies.test.cjs scripts/npm-command.test.cjs scripts/prepare-native-dependencies.test.cjs scripts/vite-optional-ws.test.mjs scripts/fetch-esbuild.test.cjs scripts/crew-broker-resources.test.cjs
+        run: node --test scripts/verify-packaged-dependencies.test.cjs scripts/npm-command.test.cjs scripts/prepare-native-dependencies.test.cjs scripts/vite-optional-ws.test.mjs scripts/fetch-esbuild.test.cjs scripts/fetch-llama-server.test.cjs scripts/crew-broker-resources.test.cjs
 
       # Three vendored figure libraries are derived from published files (Vega-Lite lowered to
       # es2020 for the figure worker's engine; the interpreter and the tooltip as plain scripts).
@@ -217,6 +217,13 @@ jobs:
         working-directory: ${{ github.workspace }}
         if: ${{ !cancelled() }}
         run: python3 scripts/docs-lint.py --only tree/loose-at-root,tree/no-index,status/folder-disagreement,tree/research-cites-repo
+
+      # Nothing ran this script, so three of its checks went on refusing what the rules
+      # had come to allow, and it failed on every tree until 2026-12-25.
+      - name: Documents tree checks
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: bash scripts/verify-docs.sh
 
       # The Crew manual and its landing page quote dialog titles, name what a
       # `biorouter serve` browser can do and say who may add people. Each rule

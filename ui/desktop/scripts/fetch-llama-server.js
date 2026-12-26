@@ -63,14 +63,20 @@ const ASSET_SHA256 = {
   [`llama-${LLAMA_BUILD}-bin-ubuntu-arm64.tar.gz`]:
     '529eec8ca95e3efda5bfe0adc5d9b14ea034dfeb43d6916028f75e74aa071b8d',
 };
-// SHA-256 of LICENSE at the pinned tag (fetched only for the Windows zip).
+// SHA-256 of LICENSE at the pinned tag (needed only for the Windows zip).
 const LICENSE_SHA256 = '94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d';
 const BASE_URL = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_BUILD}`;
 // llama.cpp is MIT, whose one obligation is that the copyright notice travels
 // with every distributed copy. The macOS and Linux archives carry a LICENSE
 // file; the Windows zip does not (verified against b9611: no licence-like entry
-// at all), so for Windows we fetch it from the repository at the pinned tag.
-// Without this the shipped Windows app redistributes llama.cpp with no notice.
+// at all), so for Windows it comes from the copy in this repository. Without it
+// the shipped Windows app redistributes llama.cpp with no notice.
+//
+// The copy is used only while it hashes to LICENSE_SHA256. A pin bump whose
+// LICENSE differs replaces the digest and the copy together; until it does, the
+// file is fetched from the pinned tag, as it was on every build before (a 503
+// there failed a release build, 2026-12-25).
+const LICENSE_COPY = path.join(__dirname, 'licenses', 'llama.cpp-LICENSE.txt');
 const LICENSE_URL = `https://raw.githubusercontent.com/ggml-org/llama.cpp/${LLAMA_BUILD}/LICENSE`;
 
 const destDir = path.join(__dirname, '..', 'src', 'bin', 'llamacpp');
@@ -120,9 +126,13 @@ function findFilesRecursive(dir) {
 
 function download(url, dest) {
   // curl handles GitHub's redirect chain and resume; it is present on all
-  // build hosts (macOS, the Linux/Windows docker images, CI runners).
+  // build hosts (macOS, the Linux/Windows docker images, CI runners). It waits
+  // 1, 2, 4 ... seconds between tries after a busy or failing server (HTTP 408,
+  // 429 and 5xx), a timeout or a refused connection: two minutes in all.
   console.log(`Downloading ${url}`);
-  execFileSync('curl', ['-fSL', '--retry', '3', '-o', dest, url], { stdio: 'inherit' });
+  execFileSync('curl', ['-fSL', '--retry', '7', '--retry-connrefused', '-o', dest, url], {
+    stdio: 'inherit',
+  });
 }
 
 function sha256File(file) {
@@ -172,6 +182,16 @@ function downloadVerified(url, dest, expected) {
     );
   }
   fs.renameSync(partial, dest);
+}
+
+// Put llama.cpp's LICENSE at `dest`, always at the pinned digest.
+function placeLicense(dest, { copy = LICENSE_COPY, fetch = downloadVerified } = {}) {
+  if (matchesSha256(copy, LICENSE_SHA256)) {
+    fs.copyFileSync(copy, dest);
+    return;
+  }
+  console.log(`${copy} is not the pinned LICENSE; fetching it from ${LICENSE_URL}`);
+  fetch(LICENSE_URL, dest, LICENSE_SHA256);
 }
 
 function fetchLlamaServer(platform, arch) {
@@ -245,11 +265,11 @@ function fetchLlamaServer(platform, arch) {
     // checked rather than assumed because the gap it closes was invisible:
     // Windows shipped without a notice for as long as the bundle existed, and
     // nothing failed. If an upstream archive stops carrying LICENSE the same
-    // way, this fetches it rather than going quiet.
+    // way, this adds it rather than going quiet.
     const licensePath = path.join(destDir, 'LICENSE');
     if (!fs.existsSync(licensePath)) {
-      console.log(`${asset} carries no LICENSE; fetching it from ${LICENSE_URL}`);
-      downloadVerified(LICENSE_URL, licensePath, LICENSE_SHA256);
+      console.log(`${asset} carries no LICENSE; adding it`);
+      placeLicense(licensePath);
       copied++;
     }
     if (!fs.existsSync(licensePath) || fs.statSync(licensePath).size === 0) {
@@ -272,4 +292,12 @@ if (require.main === module) {
   fetchLlamaServer(platform, arch);
 }
 
-module.exports = { fetchLlamaServer, LLAMA_BUILD, ASSET_SHA256, sha256File };
+module.exports = {
+  fetchLlamaServer,
+  LLAMA_BUILD,
+  ASSET_SHA256,
+  LICENSE_SHA256,
+  downloadVerified,
+  placeLicense,
+  sha256File,
+};

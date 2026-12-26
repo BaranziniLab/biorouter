@@ -277,9 +277,10 @@ check_dictation_size() { # <platform> <binary path>
 # a package's own file list on stdin (`dpkg -L <package>`, `rpm -ql <package>`), checks
 # each regular file in it, and fails on an empty list. Both fail on the first file that
 # starts with the ggml magic, and turn off `set -x` while they read, so a bundle of
-# thousands of files does not flood the log.
+# thousands of files does not flood the log. The bytes are read under LC_ALL=C: in a UTF-8
+# locale the tr of macOS warns about every file that starts with other bytes (443 in 1.96.1).
 GGML_SCAN='ggml_magic_at() {
-  [ "$(head -c 4 "$1" | tr -d "\000")" = lmgg ]
+  [ "$(head -c 4 "$1" | LC_ALL=C tr -d "\000")" = lmgg ]
 }
 scan_ggml() {
   local f p trace=$-

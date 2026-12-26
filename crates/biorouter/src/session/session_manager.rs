@@ -88,6 +88,18 @@ pub use usage_by_chat::{UsageChatKind, UsageReportChat};
 const SESSIONS_PARENT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id)";
 
+/// The messages without a [`FILL_MESSAGE_UIDS`] id, of which a store normally has none: only a
+/// build from before migration 14 that shares the file still writes one.
+///
+/// Every start looks for them. Without this index that reads the whole table with every
+/// message's text, 4.5 seconds for a 2 GB store that is not in memory; with it, one page.
+///
+/// ⚠ No numbered migration arm, for the reason [`SESSIONS_PARENT_INDEX_DDL`] gives.
+const MESSAGES_WITHOUT_UID_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_messages_without_uid ON messages(id) WHERE msg_uid IS NULL";
+
+const FILL_MESSAGE_UIDS: &str = "UPDATE messages SET msg_uid = 'm' || id WHERE msg_uid IS NULL";
+
 pub const CURRENT_SCHEMA_VERSION: i32 = 21;
 
 /// The arm that adds the decision log's `decisions` table.
@@ -5674,6 +5686,9 @@ impl SessionStorage {
         sqlx::query("CREATE UNIQUE INDEX idx_messages_uid ON messages(session_id, msg_uid)")
             .execute(pool)
             .await?;
+        sqlx::query(MESSAGES_WITHOUT_UID_INDEX_DDL)
+            .execute(pool)
+            .await?;
 
         // FTS5 index for relevance-ranked chat recall (BR-17). See migration 15
         // for details; a fresh DB starts already indexed.
@@ -6623,9 +6638,22 @@ impl SessionStorage {
                 .await?;
         }
 
-        sqlx::query("UPDATE messages SET msg_uid = 'm' || id WHERE msg_uid IS NULL")
-            .execute(pool)
-            .await?;
+        let has_index: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master \
+             WHERE type = 'index' AND name = 'idx_messages_without_uid')",
+        )
+        .fetch_one(pool)
+        .await?;
+        if !has_index {
+            info!(
+                "Reading every message of the chat store once, to find the ones without an id. \
+                 This can take some seconds for a large store, and later starts do not do it."
+            );
+            sqlx::query(MESSAGES_WITHOUT_UID_INDEX_DDL)
+                .execute(pool)
+                .await?;
+        }
+        sqlx::query(FILL_MESSAGE_UIDS).execute(pool).await?;
         sqlx::query(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_uid ON messages(session_id, msg_uid)",
         )
@@ -19859,6 +19887,80 @@ mod tests {
                 .await
                 .unwrap();
         assert!(bp.is_empty());
+    }
+
+    /// Every start looks for messages without an id. It must not read the messages for that:
+    /// a large store then takes seconds to open. And it must still find one that a build from
+    /// before the ids left there.
+    #[tokio::test]
+    async fn a_start_finds_messages_without_an_id_without_reading_the_others() {
+        let temp_dir = TempDir::new().unwrap();
+        let data_dir = temp_dir.path().to_path_buf();
+        let manager = SessionManager::new(data_dir.clone());
+        let session = manager
+            .create_session(PathBuf::from("/tmp"), "ids".into(), SessionType::User)
+            .await
+            .unwrap();
+        manager
+            .add_message(&session.id, &Message::user().with_text("kept"))
+            .await
+            .unwrap();
+        manager.close().await;
+
+        async fn plan(pool: &Pool<Sqlite>) -> String {
+            let steps: Vec<(i64, i64, i64, String)> =
+                sqlx::query_as(&format!("EXPLAIN QUERY PLAN {FILL_MESSAGE_UIDS}"))
+                    .fetch_all(pool)
+                    .await
+                    .unwrap();
+            steps
+                .into_iter()
+                .map(|step| step.3)
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+
+        // A new store has the index from the start, and a store that 1.96.1 made gets it when it
+        // is opened. In both, an older build has left a message without an id.
+        for made_by_1961 in [false, true] {
+            let db = data_dir.join(SESSIONS_FOLDER).join(DB_NAME);
+            let older_build = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(SqliteConnectOptions::new().filename(&db))
+                .await
+                .unwrap();
+            if made_by_1961 {
+                sqlx::query("DROP INDEX idx_messages_without_uid")
+                    .execute(&older_build)
+                    .await
+                    .unwrap();
+            }
+            let steps = plan(&older_build).await;
+            assert_eq!(steps.contains("INDEX"), !made_by_1961, "{steps}");
+            sqlx::query(
+                "INSERT INTO messages (session_id, role, content_json, created_timestamp) \
+                 VALUES (?, 'user', '[]', 0)",
+            )
+            .bind(&session.id)
+            .execute(&older_build)
+            .await
+            .unwrap();
+            older_build.close().await;
+
+            let manager = SessionManager::new(data_dir.clone());
+            let pool = manager.storage().pool().await.unwrap();
+            let steps = plan(pool).await;
+            assert!(steps.contains("idx_messages_without_uid"), "{steps}");
+            let rows: Vec<(i64, Option<String>)> =
+                sqlx::query_as("SELECT id, msg_uid FROM messages ORDER BY id")
+                    .fetch_all(pool)
+                    .await
+                    .unwrap();
+            assert!(rows.iter().all(|(_, uid)| uid.is_some()), "{rows:?}");
+            let (id, uid) = rows.last().unwrap();
+            assert_eq!(uid.as_deref(), Some(format!("m{id}").as_str()));
+            manager.close().await;
+        }
     }
 
     // ---- BR-17: FTS5 relevance-ranked chat recall ----
