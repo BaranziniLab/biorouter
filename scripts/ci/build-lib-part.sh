@@ -3,14 +3,15 @@
 #
 #   LIB_PART=biorouter|others|all  build-lib-part.sh RUSTC [ARGS...]
 #
-# The unit tests of the `biorouter` crate are one rustc process of 13 GB. Cargo builds
-# them beside the `biorouter` library and the crates that use it, which together needs
-# more memory than the 16 GB machine has, and the machine is lost. So they never build
-# beside each other:
+# The unit tests of the `biorouter` crate are one rustc process that grows to 13 GB over
+# several minutes. Cargo starts it beside the `biorouter` library, so the crates that use
+# the library build beside it when it is large. Together that needs more memory than the
+# 16 GB machine has, and the machine is lost. So:
 #
 #   biorouter  builds the `biorouter` tests, and nothing that only the other job needs.
 #   others     builds everything else.
-#   all        builds everything, and the two sides take turns through a lock.
+#   all        builds everything, but the `biorouter` library and its tests in turn. What
+#              uses the library then builds beside those tests while they are still small.
 #
 # Cargo still plans the whole workspace, so features resolve as before and main's cache
 # fits. A crate that is left out is compiled from an empty file. run-lib-part.sh never
@@ -37,8 +38,8 @@ case "${LIB_PART:-all}/$crate/$kind" in
   biorouter/biorouter/test) ;;
   biorouter/*/test | others/biorouter/test) left_out=yes ;;
   biorouter/*/lib) left_out=$uses ;;
-  all/biorouter/test) exec flock "$0" "$@" ;;
-  all/*) if [ -n "$uses" ]; then exec flock --shared "$0" "$@"; fi ;;
+  # The library comes first, because Cargo can start it before what its tests link is built.
+  all/biorouter/*) exec flock "$0" "$@" ;;
 esac
 if [ -n "$left_out" ]; then
   echo "not built here: $crate ($kind), which the other 'lib tests (ubuntu, ...)' job builds" >&2

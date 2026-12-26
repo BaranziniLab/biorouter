@@ -3,10 +3,10 @@
 #
 #   LIB_PART=biorouter|others|all  run-lib-part.sh TEST_BINARY [ARGS...]
 #
-# A pull request runs that job twice at once, as `biorouter` and `others`. Both build
-# the same tests with the same command, so both fit the cache `main` writes, and Cargo
-# starts this script in place of each test binary. Each job then runs its own part:
-# the `biorouter` crate, or every other crate.
+# A pull request runs that job twice at once, as `biorouter` and `others`. Both give
+# Cargo the same command, so both fit the cache `main` writes, and Cargo starts this
+# script in place of each test binary. Each job then runs its own part: the `biorouter`
+# crate, or every other crate. build-lib-part.sh leaves out the same crates' compiles.
 #
 # Any other LIB_PART runs everything. So a new crate runs in `others` without an edit,
 # and a misspelt part runs too much rather than too little.

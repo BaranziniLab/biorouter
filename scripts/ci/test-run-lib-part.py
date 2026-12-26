@@ -145,12 +145,10 @@ class BuildLibPart(unittest.TestCase):
             [ran] = Path(folder).glob("*.ran")
             given = ran.read_text(encoding="utf-8").splitlines()
             if ran.name == "rustc.ran":
-                return None, given, result.stderr
-            # flock [--shared] FILE RUSTC ARGS...: every wait is on the same file.
-            lock = "shared" if given[0] == "--shared" else "alone"
-            file, tool, *rest = given[1:] if lock == "shared" else given
-            self.assertEqual((file, tool), (str(WRAPPER), rustc))
-            return lock, rest, result.stderr
+                return "at once", given, result.stderr
+            # flock FILE RUSTC ARGS...: every wait is on the same file.
+            self.assertEqual(given[:2], [str(WRAPPER), rustc])
+            return "in turn", given[2:], result.stderr
 
     @staticmethod
     def rustc(crate, kind, uses_biorouter):
@@ -162,16 +160,16 @@ class BuildLibPart(unittest.TestCase):
         return arguments
 
     def built(self, part, crate, kind, uses_biorouter=False):
-        """Whether a crate is compiled from its own source, and the lock it is compiled under."""
+        """Whether a crate is compiled from its own source, and whether that waits its turn."""
         arguments = self.rustc(crate, kind, uses_biorouter)
-        lock, given, said = self.build(part, arguments)
+        when, given, said = self.build(part, arguments)
         if given == arguments:
             self.assertNotIn("not built here", said)
-            return True, lock
+            return True, when
         # Left out: an empty source, and nothing else about the call is changed.
         self.assertEqual(given, ["/dev/null" if a == f"crates/{crate}/src/lib.rs" else a for a in arguments])
         self.assertIn(f"not built here: {crate.replace('-', '_')} ({kind}),", said)
-        return False, lock
+        return False, when
 
     def test_a_part_builds_the_tests_it_runs_and_no_others(self):
         run = RunLibPart()
@@ -185,32 +183,33 @@ class BuildLibPart(unittest.TestCase):
         for crate in libraries():
             for uses in (False, True):
                 with self.subTest(crate=crate, uses=uses):
-                    self.assertEqual(self.built("others", crate, "lib", uses), (True, None))
+                    self.assertEqual(self.built("others", crate, "lib", uses), (True, "at once"))
 
     def test_the_biorouter_part_leaves_out_what_uses_biorouter(self):
-        self.assertEqual(self.built("biorouter", "biorouter", "lib"), (False, None))
-        self.assertEqual(self.built("biorouter", "biorouter-acp", "lib", True), (False, None))
+        self.assertEqual(self.built("biorouter", "biorouter", "lib"), (False, "at once"))
+        self.assertEqual(self.built("biorouter", "biorouter-acp", "lib", True), (False, "at once"))
         # The `biorouter` tests link this one.
-        self.assertEqual(self.built("biorouter", "biorouter-mcp", "lib"), (True, None))
+        self.assertEqual(self.built("biorouter", "biorouter-mcp", "lib"), (True, "at once"))
 
-    def test_one_job_builds_the_biorouter_tests_and_what_uses_biorouter_in_turns(self):
-        self.assertEqual(self.built("all", "biorouter", "test"), (True, "alone"))
-        self.assertEqual(self.built("all", "biorouter-server", "test", True), (True, "shared"))
-        self.assertEqual(self.built("all", "biorouter-acp", "lib", True), (True, "shared"))
-        self.assertEqual(self.built("all", "biorouter-mcp", "test"), (True, None))
-        self.assertEqual(self.built("all", "biorouter", "lib"), (True, "shared"))
+    def test_one_job_builds_the_biorouter_library_and_its_tests_in_turn(self):
+        self.assertEqual(self.built("all", "biorouter", "lib"), (True, "in turn"))
+        self.assertEqual(self.built("all", "biorouter", "test"), (True, "in turn"))
+        # What uses the library builds beside its tests while those are small.
+        self.assertEqual(self.built("all", "biorouter-server", "test", True), (True, "at once"))
+        self.assertEqual(self.built("all", "biorouter-acp", "lib", True), (True, "at once"))
+        self.assertEqual(self.built("all", "biorouter-mcp", "test"), (True, "at once"))
 
     def test_a_part_nobody_knows_builds_everything(self):
         for part in ("other", "biorouter-mcp", "Biorouter"):
             for crate, kind, uses in (("biorouter", "test", False), ("biorouter-server", "test", True)):
                 with self.subTest(part=part, crate=crate):
-                    self.assertEqual(self.built(part, crate, kind, uses), (True, None))
+                    self.assertEqual(self.built(part, crate, kind, uses), (True, "at once"))
 
     def test_a_question_about_rustc_is_passed_on(self):
         for part in ("biorouter", "others", "all"):
             for question in (["-vV"], ["-", "--crate-name", "___", "--print=cfg"]):
                 with self.subTest(part=part, question=question):
-                    self.assertEqual(self.build(part, question), (None, question, ""))
+                    self.assertEqual(self.build(part, question), ("at once", question, ""))
 
     def test_a_failing_compile_fails(self):
         for part in ("biorouter", "others", "all"):

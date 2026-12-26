@@ -644,11 +644,12 @@ jobs:
       # the crates that use it, which needed 16,800 to 18,600 MB in all, on a
       # machine with 16,000 MB and 3,071 MB of swap. Pull request #740 lost its
       # machine twice that way (2026-12-26), and so did 2 of 12 builds that
-      # repeated this step. The wrapper keeps the two sides apart: each part of
-      # a pull request builds its own side, and `all` builds them in turns. A
-      # 16 GB swap file did not help, because 4 of 17 such builds lost the
-      # machine. Numbers: docs/testing/continuous-integration.md, "Why each
-      # library job builds only its own part".
+      # repeated this step. With the wrapper each part of a pull request builds
+      # its own side, and in `all` the tests wait for the library, so that what
+      # uses it builds while they are still small. A 16 GB swap file did not
+      # help, because 4 of 17 such builds lost the machine. Numbers:
+      # docs/testing/continuous-integration.md, "Why each library job builds
+      # only its own part".
       #
       # ⚠ Keep the wrapper and the runner variable in THIS step. rust-cache
       # hashes every CARGO_* and RUST* variable it can see, so in the job's

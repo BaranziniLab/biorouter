@@ -115,10 +115,10 @@ of the three larger crates there, would turn that round rather than close it.
 **Why each library job builds only its own part.** Until 2026-12-26 both jobs built every library's
 tests, and on pull request #740 that build lost its machine twice in a row: once with "The runner has
 received a shutdown signal" and exit code 143, once with "The hosted runner lost communication with
-the server". The cause is memory. The tests of the `biorouter` crate are one `rustc` process of up to
-13,800 MB. Cargo builds them beside the `biorouter` library (6,600 MB) and then beside the tests of
-`biorouter-server` (5,000 MB) and `biorouter-cli` (3,500 MB). A hosted ubuntu runner has 15,700 or
-16,000 MB of memory, 3,071 MB of swap and four processors.
+the server". The cause is memory. The tests of the `biorouter` crate are one `rustc` process that grows
+to 14,000 MB over several minutes. Cargo built them beside the `biorouter` library (6,700 MB) and then
+beside the tests of `biorouter-server` (5,000 MB) and `biorouter-cli` (3,500 MB). A hosted ubuntu
+runner has 15,700 or 16,000 MB of memory, 3,071 MB of swap and four processors.
 
 Repeating the step on a throwaway branch on 2026-12-26, with a sample of the memory every second,
 gave the numbers below. "Needed" is the memory and swap in use at the peak.
@@ -128,8 +128,11 @@ gave the numbers below. "Needed" is the memory and swap in use at the peak.
 | as it was | 12 | 2 | 402 to 643, and 916 without a cache | 191 to 1,524 | all of it, in every build | 16,780 to 18,580 |
 | as it was, with a 16 GB swap file added | 17 | 4 | 395 to 658 | 745 to 1,833 | 4,563 to 7,821 | 18,389 to 22,033 |
 | `lib tests (ubuntu, biorouter)` now | 7 | 0 | 284 to 393 | 1,308 to 1,688 | 1 to 403 | 14,304 to 14,414 |
+| the same without a cache | 4 | 0 | 495 to 708 | 1,221 to 1,419 | 1 to 663 | 14,566 to 15,025 |
 | `lib tests (ubuntu, others)` now | 3 | 0 | 271 to 413 | 8,269 to 8,428 | 0 | 7,555 to 7,714 |
-| `lib tests (ubuntu, all)` now | 4 | 0 | 662 to 823 | 2,507 to 2,859 | 2 to 673 | 13,139 to 13,466 |
+| the same without a cache | 1 | 0 | 539 | 7,177 | 0 | 8,522 |
+| `lib tests (ubuntu, all)` now | 11 | 0 | 405 to 699 | 1,727 to 2,911 | 840 to 1,879 | 14,299 to 14,983 |
+| the same without a cache | 1 | 0 | 587 | 2,715 | 1,707 | 14,831 |
 
 GitHub places a job on one of two kinds of machine, and the setup log names it ("Cloud: AWS" or
 "Azure"). Both builds that were lost as it was ran on AWS, where the swap is compressed memory
@@ -139,13 +142,24 @@ same, so it was dropped.
 
 On one processor type the `biorouter` part compiles sooner than before: 304 to 325 seconds against
 402 on the AWS machines, and 393 against 591 to 643 on an EPYC 7763. So does the `others` part: 271
-against 464 and 510 on an EPYC 9V45, and 413 against 603 on a Xeon 8573C. The single job on `main`
-compiles longer, 662 and 674 seconds against 402, and 823 against 591 to 643, because the two sides
-take turns there. Letting only the library overlap the tests saved about two minutes of that, but left
-as little as 685 MB available, so the turns stayed. A pull request does not wait for that job.
+against 464 and 510 on an EPYC 9V45, and 413 against 603 on a Xeon 8573C.
 
-What is left to watch is the one large process, because it grows with the crate. When the
-`biorouter` part needs swap again, `--jobs 2` in that part is the next step: in two builds it needed
+**What the single job on `main` does.** It builds both sides, so there the order matters. The
+`biorouter` tests wait until the `biorouter` library is built, and what uses the library then builds
+beside those tests while they are still small. The wait costs about 100 seconds of a job that takes 27
+to 30 minutes: five AWS builds compiled in 478 to 507 seconds against 402 before, and four on an EPYC
+9V74 in 518 to 699 against 458 and 497. On a Xeon 8573C it cost 46 seconds, and on an EPYC 9V45
+nothing. Two other orders were measured and dropped. When what uses the library never built beside the
+tests, a build took 662 to 823 seconds. When the library itself was built beside them, a build took 519
+to 572 seconds and left as little as 685 MB available.
+
+**Without a cache** the parts hold as well. The `biorouter` tests cannot start before `biorouter-mcp`
+and all it needs are built, so by then almost no dependency is left. What still ran beside them was C
+code and small crates, in the first 20 seconds and at most 540 MB each, while the tests themselves took
+less than 3,000 MB.
+
+What is left to watch is the one large process, because it grows with the crate. When less than
+1,000 MB stays available in the `biorouter` part, `--jobs 2` there is the next step: in two builds it needed
 13,540 and 13,662 MB and no swap, and compiled in 327 and 329 seconds. After that the crate's tests
 have to be divided. The integration shards need far less: at least 5,600 MB stayed available in every
 one measured. The macOS and Windows jobs were not measured, and none was lost in the 124 runs from
