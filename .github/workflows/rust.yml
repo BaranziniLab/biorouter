@@ -492,17 +492,17 @@ jobs:
   # package alone: the Ollama step's `-p biorouter` rebuilt 124 crates on every
   # run (3.6 minutes on ubuntu, 8 on macOS) for that reason alone.
   #
-  # The two lib parts of a pull request keep to that rule. Both build every
-  # library's tests with the one command, and scripts/ci/run-lib-part.sh, which
-  # Cargo starts in place of each test binary, runs `biorouter` in one job and
-  # every other crate in the other. Choosing packages instead would leave
-  # main's cache: compared as unit graphs on 2026-12-22, `-p biorouter --lib`
-  # rebuilds 109 external crates and `--exclude biorouter` 9. It would not
-  # compile much sooner either, because the build is one chain (biorouter-mcp,
-  # then biorouter, then the biorouter or the server tests). What the split
-  # saves is running time: in job 157466614567 (run 51004841283, pull request
-  # #725, 2026-12-22) the libraries' tests took 640 seconds, 361 of them
-  # `biorouter`'s.
+  # The two lib parts of a pull request keep to that rule. Both give Cargo the
+  # one command, and two scripts divide the work: `biorouter`'s tests in one
+  # job, every other crate's in the other. Cargo starts
+  # scripts/ci/build-lib-part.sh in place of rustc for each workspace crate,
+  # and scripts/ci/run-lib-part.sh in place of each test binary. Choosing
+  # packages instead would leave main's cache: compared as unit graphs on
+  # 2026-12-22, `-p biorouter --lib` rebuilds 109 external crates and
+  # `--exclude biorouter` 9. What the split saves is running time (in job
+  # 157466614567, run 51004841283, pull request #725, 2026-12-22, the
+  # libraries' tests took 640 seconds, 361 of them `biorouter`'s) and, since
+  # 2026-12-26, memory: see the test step below.
   #
   # Main, the nightly and a dispatch run one job, `all`, for the reason the
   # integration job below gives.
@@ -639,15 +639,28 @@ jobs:
       # live requests per run to a third-party worker; gate such a test (it is
       # opt-in behind BIOROUTER_TEST_LAPSTONE_TUNNEL now), not the selector.
       #
-      # ⚠ Keep the runner variable in THIS step. rust-cache hashes every
-      # CARGO_* variable it can see, so in the job's `env:` it would change the
-      # key and no pull request would find main's cache.
-      # scripts/ci/test-run-lib-part.py, in `guards`, holds that, and that
-      # every library runs in exactly one part.
+      # ⚠ The rustc wrapper is about memory. `biorouter`'s unit tests are one
+      # rustc of 13 GB. Cargo builds them beside the `biorouter` library and
+      # the crates that use it, which needed 16,800 to 18,600 MB in all, on a
+      # machine with 16,000 MB and 3,071 MB of swap. Pull request #740 lost its
+      # machine twice that way (2026-12-26), and so did 2 of 12 builds that
+      # repeated this step. With the wrapper each part of a pull request builds
+      # its own side, and in `all` the tests wait for the library, so that what
+      # uses it builds while they are still small. A 16 GB swap file did not
+      # help, because 4 of 17 such builds lost the machine. Numbers:
+      # docs/testing/continuous-integration.md, "Why each library job builds
+      # only its own part".
+      #
+      # ⚠ Keep the wrapper and the runner variable in THIS step. rust-cache
+      # hashes every CARGO_* and RUST* variable it can see, so in the job's
+      # `env:` they would change the key and no pull request would find main's
+      # cache. scripts/ci/test-run-lib-part.py, in `guards`, holds that, and
+      # that every library is built and run in exactly one part.
       - name: cargo test (workspace, every library's unit tests)
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
           LIB_PART: ${{ matrix.part }}
+          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/scripts/ci/build-lib-part.sh
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/ci/run-lib-part.sh
         run: cargo test --workspace --lib --locked --no-fail-fast
 
