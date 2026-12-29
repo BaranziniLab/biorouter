@@ -176,6 +176,7 @@ async fn the_private_set_is_a_table_of_reviewed_decisions() {
         "google",
         "groq",
         "baseten",
+        "trustedrouter",
         "unknown_provider",
     ] {
         assert_eq!(

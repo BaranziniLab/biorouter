@@ -299,6 +299,18 @@ Available models include:
 - `google/gemini-4-hydrogen`, `google/gemini-4-argon`, `google/gemini-3.1-pro-preview`, `google/gemini-3.8-flash`
 - `x-ai/grok-4.7`, `deepseek/deepseek-v4.1-flash`, `moonshotai/kimi-k3`, `z-ai/glm-5.3`, `qwen/qwen3-coder-next`, `minimax/minimax-m3`
 
+#### TrustedRouter
+
+**Environment variable:** `TRUSTEDROUTER_API_KEY`
+
+Provider id `trustedrouter`. Many model families through one gateway (`https://api.trustedrouter.com/v1`) that publishes attestation evidence for the build it runs. It is a public provider, so never use it with PHI.
+
+Default model: `z-ai/glm-5.3`
+
+Available models: `z-ai/glm-5.3`, `trustedrouter/confidential`, `moonshotai/kimi-k3.1-pro`, `moonshotai/kimi-k3`, `deepseek/deepseek-v4.1-flash`, `deepseek/deepseek-v4-pro`, `qwen/qwen3-coder-next`, `openai/gpt-oss-120b`, `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5`, `anthropic/claude-haiku-5.5`. For any other id in the [catalog](https://trustedrouter.com/models), choose **Enter a model not listed…**.
+
+`trustedrouter/confidential` only uses routes with attested provider compute, provider-side encryption and zero data retention. Other models follow the policy of the route that serves them. Biorouter shows no cost for these models, because the price depends on the route.
+
 #### Tetrate Agent Router Service
 
 **Environment variable:** `TETRATE_API_KEY` (optional `TETRATE_HOST`)

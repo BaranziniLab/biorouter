@@ -1,0 +1,106 @@
+{
+  "name": "trustedrouter",
+  "engine": "openai",
+  "display_name": "TrustedRouter",
+  "description": "Many model families through one attested gateway, with a confidential route",
+  "api_key_env": "TRUSTEDROUTER_API_KEY",
+  "base_url": "https://api.trustedrouter.com/v1",
+  "models": [
+    {
+      "name": "z-ai/glm-5.3",
+      "context_limit": 1048576
+    },
+    {
+      "name": "trustedrouter/confidential",
+      "context_limit": 1048576
+    },
+    {
+      "name": "moonshotai/kimi-k3.1-pro",
+      "context_limit": 1048576,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    },
+    {
+      "name": "moonshotai/kimi-k3",
+      "context_limit": 1048576,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    },
+    {
+      "name": "deepseek/deepseek-v4.1-flash",
+      "context_limit": 1048576,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    },
+    {
+      "name": "deepseek/deepseek-v4-pro",
+      "context_limit": 1000000
+    },
+    {
+      "name": "qwen/qwen3-coder-next",
+      "context_limit": 262144
+    },
+    {
+      "name": "openai/gpt-oss-120b",
+      "context_limit": 131072
+    },
+    {
+      "name": "anthropic/claude-opus-5.5",
+      "context_limit": 1000000,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    },
+    {
+      "name": "anthropic/claude-sonnet-5.5",
+      "context_limit": 1000000,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    },
+    {
+      "name": "anthropic/claude-haiku-5.5",
+      "context_limit": 1000000,
+      "supports_vision": true,
+      "supported_input_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+        "image/gif"
+      ]
+    }
+  ],
+  "headers": {
+    "X-Title": "biorouter"
+  },
+  "supports_streaming": true
+}

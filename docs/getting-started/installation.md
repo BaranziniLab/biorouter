@@ -92,6 +92,7 @@ These are on the **Public** tab of the provider screens. For direct access using
 | X.AI (Grok) | [console.x.ai](https://console.x.ai) |
 | Venice AI | [venice.ai](https://venice.ai) |
 | OpenRouter | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| TrustedRouter | [trustedrouter.com](https://trustedrouter.com) |
 
 **Desktop setup:**
 
