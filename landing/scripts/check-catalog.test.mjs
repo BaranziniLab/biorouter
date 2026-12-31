@@ -311,14 +311,14 @@ test('gptragent has no listing while the map keeps its rename to gptr', () => {
   assert.equal(row.status, 'active');
   assert.equal(row.manifest_name, 'gptr');
   assert.equal(row.renamed_locally_to, undefined);
-  assert.equal(row.version, '1.5.0');
-  // BAAM installs gptr.brxt from gptr's own v1.5.0 release, which is GitHub
+  assert.equal(row.version, '1.6.0');
+  // BAAM installs gptr.brxt from gptr's own v1.6.0 release, which is GitHub
   // Latest; the digest is the gptr.brxt line of that release's SHA256SUMS and
   // GitHub's digest for the asset. The tag is a plain vX.Y.Z, so the row needs
   // no legacy_tag and the release-tag rule holds it like any other row.
-  assert.equal(row.release.tag, 'v1.5.0');
+  assert.equal(row.release.tag, 'v1.6.0');
   assert.equal(row.release.asset, 'gptr.brxt');
-  assert.equal(row.release.sha256, '7cf1d5ee4643c622868b22d90c439580c24562abe78e54aff8e8e8a6251d4307');
+  assert.equal(row.release.sha256, 'e66a5edbcde7e6dde4a9f65c1f2fee110ceeca3e93f384b79d9755eab9b03725');
   assert.equal(row.release.legacy_tag, undefined);
   assert.deepEqual(row.aliases, ['gptragent', 'gptr-live-r']);
   assert.ok(!row.summary.includes('GptrAgent'));
