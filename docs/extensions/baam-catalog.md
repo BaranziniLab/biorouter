@@ -172,7 +172,7 @@ The Frontend workflow runs `write-icons.mjs --check` and `icon-check.test.mjs`. 
 2. In `landing/baam.html`, change the card's version in `.ext-org` and its download link, and its description if the release changed what it does.
 3. In `landing/catalog/extensions.json`, change `version`, `release.tag`, `release.sha256` (the line for `<id>.brxt` in `SHA256SUMS`), `summary` and `keywords` to match the card, and add a `history` entry with its `origin` and `licence`.
 4. Bring the row's provenance up to date: in `source.upstreams`, the version or commit of every program it bundles, launches or depends on, with its licence and copyright line; every service or dataset it now reaches in `source.data_and_services`; and for an adapter, `source.built_with`.
-5. Update the row's tool list in `landing/baam-details.js`.
+5. Update the row's tool list in `landing/baam-details.js`, and its `version` and copy in `ui/desktop/src/components/library/extensionDetails.json`, which the app's library page reads.
 6. Run `node landing/scripts/write-credits.mjs`, then `node landing/scripts/build-registry.mjs`, then both with `--check`, and the check above.
 7. Run `node landing/scripts/sync-icons.mjs --only extension:<id>`, then `node landing/scripts/write-icons.mjs`, so the mirror holds the icon at the new tag.
 
