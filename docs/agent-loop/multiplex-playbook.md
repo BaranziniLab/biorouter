@@ -131,6 +131,7 @@ Saving each paper at once means that a run that stops early loses one paper, not
 | Items never reach a subagent | Tick off every item against the calls that were sent |
 | Two subagents change one file | One owner per file, written before the start |
 | Every piece fails for the same reason | Run one piece first |
+| Values change while an answer is retyped | Results in files, joined by a command |
 | A gap disappears in the summary | Name each missing piece in the final answer |
 | A brief says "it" or "that file" | Full names and paths in every brief |
 | A step fails because the computer is overloaded | Fewer heavy pieces at once, and a second run of the failed step by itself |

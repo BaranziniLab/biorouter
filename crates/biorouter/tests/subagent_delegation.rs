@@ -1060,6 +1060,8 @@ struct EndingParent {
     /// Stand in for a coding agent: make the calls over the tool bridge, inside the
     /// request, and then end the reply.
     bridged: bool,
+    /// The parent requests answered with a call written as text, which runs nothing.
+    written: std::ops::Range<usize>,
 }
 
 impl EndingParent {
@@ -1074,6 +1076,7 @@ impl EndingParent {
             park_at: None,
             context_limit: None,
             bridged: false,
+            written: 0..0,
         }
     }
 
@@ -1148,6 +1151,10 @@ impl Provider for EndingParent {
             self.give_up.cancel();
         }
         let reply = match self.batches.get(&call) {
+            _ if self.written.contains(&call) => Message::assistant().with_text(format!(
+                "Step {call}: one subagent checks it.\n\n[called tool: workspace__subagent, \
+                 Args: {{\"role\": \"check\"}}]"
+            )),
             Some(batch) if self.bridged => {
                 self.call_over_the_bridge(batch).await;
                 Message::assistant().with_text("Started.")
@@ -1432,6 +1439,29 @@ async fn assert_the_answer_came_to_the_parent(
 async fn a_parent_that_only_ends_its_reply_gets_the_answer_in_three_requests() {
     let (h, parent, messages) = run_parent(EndingParent::new(one_lone_child())).await;
     assert_the_answer_came_to_the_parent(&h, &parent, &messages).await;
+}
+
+/// SUB: a parent that wrote its call as text is told once that nothing ran, and makes it. One
+/// that does it again right away ends its turn, as any reply without a call does.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn a_call_written_as_text_is_asked_for_once() {
+    let mut parent = EndingParent::new(Vec::new());
+    parent.batches = HashMap::from([(1, one_lone_child())]);
+    parent.written = 0..1;
+    let (_, parent, _) = run_parent(parent).await;
+    assert_eq!(parent.requests(), 4, "written, made, ended, answered");
+    assert!(!parent.request_words(0).contains("Nothing ran"));
+    assert!(parent
+        .request_words(1)
+        .contains("Nothing ran: your reply ended on a tool call written as text"));
+    assert!(parent.request_words(3).contains("1 subagent: 1 answered"));
+
+    let mut stubborn = EndingParent::new(Vec::new());
+    stubborn.batches.clear();
+    stubborn.written = 0..GIVE_UP_AFTER;
+    let (_, stubborn, _) = run_parent(stubborn).await;
+    assert_eq!(stubborn.requests(), 2);
 }
 
 /// SUB: the same when the parent offers a structured final output instead of text: the

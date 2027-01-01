@@ -44,7 +44,7 @@ With the command, the steps and your task go to the model in one message, with a
 
 5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each try gets further, and has other subagents check the result. Then it starts the next stage, or answers.
 
-Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist.
+Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist, and asks once for a call that the model only wrote as text.
 
 What a message, Stop or a limit does during the wait, and how a long answer is shortened, is in [How the answers come back](subagents.md#how-the-answers-come-back). A restart of Biorouter ends the wait, and the answers that had not come are not added.
 

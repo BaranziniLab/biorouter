@@ -146,6 +146,24 @@ const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
 /// Model-only note for the corrective attempt. Without it the request is the
 /// one that just came back empty.
 const EMPTY_REPLY_NOTE: &str = "Your previous reply was empty: it had no text and no tool call, so nothing reached the person. Continue the task now. Answer in text, or call the tool you need.";
+/// Model-only note when a reply ended on a call written as text. Without it the turn ended
+/// there, with the work the call was for not done.
+const WRITTEN_CALL_NOTE: &str = "Nothing ran: your reply ended on a tool call written as text. Make that call with the tool itself, or finish your answer without it.";
+
+/// Whether this reply needs [`WRITTEN_CALL_NOTE`]. Never twice in a row: a model that does it
+/// again right after the note ends the turn.
+fn needs_written_call_note(reply: &Conversation, before: &Conversation) -> bool {
+    let noted = |message: &Message| message.as_concat_text() == WRITTEN_CALL_NOTE;
+    let text: String = reply
+        .messages()
+        .iter()
+        .filter(|message| message.role == rmcp::model::Role::Assistant)
+        .map(Message::as_concat_text)
+        .collect();
+    crate::providers::coding_agent::transcript::ends_on_a_written_call(&text)
+        && !before.messages().last().is_some_and(noted)
+}
+
 /// Shown while the corrective attempt runs, as a transient notice.
 const EMPTY_REPLY_RETRY_NOTICE: &str = "The model sent an empty reply. Asking it once more…";
 /// Stored when the corrective attempt came back empty too, and the turn ends.
@@ -20847,6 +20865,11 @@ impl Agent {
                                 EMPTY_REPLY_STOP_NOTICE.to_string(),
                             ));
                         }
+                        } else if !is_token_cancelled(&cancel_token)
+                            && needs_written_call_note(&messages_to_add, &conversation)
+                        {
+                        warn!("The reply ended on a tool call written as text; asking for the call");
+                        messages_to_add.push(named(model_only_user_text(WRITTEN_CALL_NOTE)));
                         } else {
                         // F3 and after: a reply the provider stopped before any
                         // text, one that holds only a thought, or words a filter

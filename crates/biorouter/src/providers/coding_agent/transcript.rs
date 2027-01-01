@@ -65,6 +65,21 @@ const HISTORY_CLOSE: &str = "</conversation_history>";
 /// that ordinary results are untouched.
 const TOOL_RESULT_CHAR_BUDGET: usize = 4_000;
 
+/// How a call the model made earlier opens in the transcript.
+const CALLED_TOOL: &str = "[called tool: ";
+
+/// Whether a reply ends on a call written in the transcript's notation instead of made. A
+/// model that has read many such lines can write its next call the same way, and nothing runs.
+pub(crate) fn ends_on_a_written_call(reply: &str) -> bool {
+    let reply = reply.trim_end();
+    reply.ends_with(']')
+        && reply
+            .rsplit_once(CALLED_TOOL)
+            .is_some_and(|(before, call)| {
+                (before.is_empty() || before.ends_with('\n')) && call.contains("Args: ")
+            })
+}
+
 /// Render one message's content as transcript text.
 ///
 /// Tool traffic is included, as text. The child cannot be handed BioRouter's
@@ -81,9 +96,7 @@ fn render_content(content: &MessageContent) -> Option<String> {
             Some(mime_type) => format!("[image attached: {mime_type}]"),
             None => "[image omitted: unsupported media type]".to_string(),
         }),
-        MessageContent::ToolRequest(r) => {
-            Some(format!("[called tool: {}]", r.to_readable_string()))
-        }
+        MessageContent::ToolRequest(r) => Some(format!("{CALLED_TOOL}{}]", r.to_readable_string())),
         MessageContent::ToolResponse(r) => Some(match &r.tool_result {
             Ok(result) => {
                 // What a model is sent and nothing else: the filter every provider
@@ -253,6 +266,37 @@ mod tests {
     /// The single-turn case is passed through untouched. Scaffolding a lone
     /// question measurably degrades the answer, and this is by far the most
     /// common shape.
+    /// The first two are how two live runs of Claude Haiku ended, their work half done.
+    #[test]
+    fn a_call_written_in_the_transcripts_notation_is_seen() {
+        let earlier = Message::assistant().with_tool_request(
+            "1",
+            Ok(rmcp::model::CallToolRequestParams {
+                task: None,
+                meta: None,
+                name: "workspace__subagent".into(),
+                arguments: Some(rmcp::object!({ "role": "check" })),
+            }),
+        );
+        let rendered = render_content(&earlier.content[0]).unwrap();
+        for reply in [
+            "I'm sending one checker.\n\n[called tool: mcp__biorouter__workspace__subagent, Args: {\n  \"role\": \"check\"\n}]",
+            "[called tool: workspace__subagent, Args: {\"role\": \"check [a]\"}]\n",
+            rendered.as_str(),
+        ] {
+            assert!(ends_on_a_written_call(reply), "{reply}");
+        }
+        for reply in [
+            "",
+            "Done.",
+            "The list is [1, 2]",
+            "The transcript writes [called tool: shell, Args: {}]",
+            "[called tool: shell, Args: {}]\n\nThat is how the transcript shows a call.",
+        ] {
+            assert!(!ends_on_a_written_call(reply), "{reply}");
+        }
+    }
+
     #[test]
     fn a_lone_user_message_is_the_prompt_verbatim() {
         let out = flatten(&[user("What gene is linked to MS?")]).unwrap();
