@@ -101,7 +101,7 @@ async fn run_child(
     let task_config = TaskConfig::new(provider, "parent-1", temp.path(), extensions);
     tokio::time::timeout(
         std::time::Duration::from_secs(120),
-        run_complete_subagent_task(config, workflow, task_config, true, child.id.clone(), None),
+        run_complete_subagent_task(config, workflow, task_config, child.id.clone(), None),
     )
     .await
     .expect("the child run finishes");

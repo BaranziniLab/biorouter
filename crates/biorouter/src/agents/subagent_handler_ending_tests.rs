@@ -162,7 +162,6 @@ where
             config,
             serde_json::from_value(workflow).unwrap(),
             task,
-            true,
             child.id.clone(),
             stop,
         ),

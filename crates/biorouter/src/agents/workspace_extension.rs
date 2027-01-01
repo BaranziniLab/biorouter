@@ -15149,7 +15149,7 @@ pub(crate) mod tests {
         let handle = BackgroundSubagent::register(
             "caller",
             &child,
-            "large summary:false result",
+            "large result",
             CancellationToken::new(),
         );
         let mut injection = Message::user()
@@ -15159,31 +15159,20 @@ pub(crate) mod tests {
                 from_session_id: Some("caller".into()),
                 from_session_name: Some("parent".into()),
             });
-        let mut large_tool_result = Message::user().with_tool_response(
-            "large-tool-result",
-            Ok(rmcp::model::CallToolResult::success(vec![Content::text(
-                "x".repeat(WATCH_RESULT_MAX_CHARS + 10_000),
-            )])),
-        );
-        let mut final_answer = Message::assistant()
-            .with_text("FINAL CHILD ANSWER: Soul and both OKF skills verified.");
-        for message in [&mut injection, &mut large_tool_result, &mut final_answer] {
+        let mut final_answer = Message::assistant().with_text(format!(
+            "FINAL CHILD ANSWER: {}",
+            "x".repeat(WATCH_RESULT_MAX_CHARS + 10_000)
+        ));
+        for message in [&mut injection, &mut final_answer] {
             c.context
                 .session_manager
                 .add_message_adopting_uid(&child, message)
                 .await
                 .expect("persist the child transcript");
         }
-        let conversation = crate::conversation::Conversation::new_unvalidated([
-            injection,
-            large_tool_result,
-            final_answer,
-        ]);
-        handle.complete(SubagentResult::from_conversation(
-            &conversation,
-            None,
-            false,
-        ));
+        let conversation =
+            crate::conversation::Conversation::new_unvalidated([injection, final_answer]);
+        handle.complete(SubagentResult::from_conversation(&conversation, None));
 
         let watch_args = || {
             serde_json::from_value::<rmcp::model::JsonObject>(serde_json::json!({

@@ -582,7 +582,6 @@ pub async fn run_complete_subagent_task(
     config: AgentConfig,
     workflow: Workflow,
     task_config: TaskConfig,
-    return_last_only: bool,
     session_id: String,
     cancellation_token: Option<CancellationToken>,
 ) -> SubagentResult {
@@ -590,7 +589,6 @@ pub async fn run_complete_subagent_task(
         config,
         workflow,
         task_config,
-        return_last_only,
         session_id,
         cancellation_token,
     )
@@ -605,7 +603,6 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     config: AgentConfig,
     workflow: Workflow,
     task_config: TaskConfig,
-    return_last_only: bool,
     session_id: String,
     cancellation_token: Option<CancellationToken>,
 ) -> SubagentRunOutcome {
@@ -728,7 +725,7 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     let transcript = without_user_only_notices(&messages);
     let mut result = match aborted {
         Some((code, message)) => SubagentResult::from_aborted_turn(&transcript, &code, message),
-        None => SubagentResult::from_run(&transcript, final_output, return_last_only, stop),
+        None => SubagentResult::from_run(&transcript, final_output, stop),
     };
     let cancelled = run_token.is_cancelled();
     if cancelled {
@@ -2265,8 +2262,7 @@ mod tests {
             .register_agent(child.id.clone(), sentinel.clone())
             .await;
 
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.id.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.id.clone(), None);
 
         // The provider fails, so the envelope reports an error/incomplete run.
         // Assert its SHAPE — `SubagentResult` always carries a status and a
@@ -2357,7 +2353,7 @@ mod tests {
         let cached = manager.get_or_create_agent(child.clone()).await.unwrap();
 
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let _ = run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let _ = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
 
         // `Deregister::drop` releases on a spawned task, so poll until the pin
         // stops answering — `peek_agent` reports the run's live child until then,
@@ -2743,8 +2739,7 @@ mod tests {
 
         let spy = LeaseSpy::new().watching_for(sentinel.clone()).install();
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         assert_eq!(
@@ -2830,7 +2825,7 @@ mod tests {
             .install();
         let (config, mut workflow, task_config) = bracket_fixture(&temp, &sm);
         workflow.skills = Some(vec!["single-cell".to_string()]);
-        let _ = run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let _ = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         let session = sm.get_session(&child, false).await.unwrap();
@@ -2888,7 +2883,6 @@ mod tests {
             config,
             workflow,
             task_config,
-            true,
             child.clone(),
             Some(parent_token.clone()),
         );
@@ -2935,8 +2929,7 @@ mod tests {
             .refusing("turn-77 is already running")
             .install();
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         assert_eq!(
@@ -3045,8 +3038,7 @@ mod tests {
             preset: None,
         };
 
-        let _result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.id.clone(), None);
+        let _result = run_subagent_bounded!(config, workflow, task_config, child.id.clone(), None);
 
         // Drain the whole ring into a Vec, because every property this task is
         // about is a property of the SEQUENCE, not of set membership. The
@@ -3294,8 +3286,7 @@ mod tests {
         let mut rx = session_events::subscribe(&ghost);
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
 
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, ghost.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, ghost.clone(), None);
         assert_eq!(
             result.status,
             crate::agents::subagent_result::SubagentStatus::Error,
@@ -3353,7 +3344,6 @@ mod tests {
             config,
             workflow,
             task_config,
-            true,
             ghost.clone(),
             Some(parent_token),
         );
@@ -3401,7 +3391,7 @@ mod tests {
         // Spawned so the panic is contained here instead of failing the test:
         // it is the subject, not an accident.
         let joined = tokio::spawn(async move {
-            run_subagent_bounded!(config, workflow, task_config, true, ghost, None)
+            run_subagent_bounded!(config, workflow, task_config, ghost, None)
         })
         .await;
         assert!(
@@ -3662,14 +3652,7 @@ mod tests {
             vec![],
         )
         .with_decision_service(Some(service));
-        run_subagent_bounded!(
-            config,
-            workflow,
-            task_config,
-            true,
-            child_id.to_string(),
-            None
-        )
+        run_subagent_bounded!(config, workflow, task_config, child_id.to_string(), None)
     }
 
     /// A monitor on the child that stops its run: the run ends on ordinary
@@ -3791,7 +3774,7 @@ mod tests {
 
         let transcript = without_user_only_notices(&conversation);
         assert_eq!(transcript.len(), 3, "only the two notices go");
-        let result = SubagentResult::from_conversation(&transcript, None, true);
+        let result = SubagentResult::from_conversation(&transcript, None);
         assert_eq!(result.status, SubagentStatus::Completed, "{result:?}");
         assert_eq!(result.summary, "Done. The notes are summarised.");
     }
@@ -3828,7 +3811,7 @@ mod tests {
         ]);
 
         let transcript = without_user_only_notices(&conversation);
-        let result = SubagentResult::from_conversation(&transcript, None, true);
+        let result = SubagentResult::from_conversation(&transcript, None);
         assert_eq!(result.status, SubagentStatus::Incomplete, "{result:?}");
         assert!(
             result
@@ -3849,8 +3832,7 @@ mod tests {
                 )
                 .user_only(),
         ]);
-        let result =
-            SubagentResult::from_conversation(&without_user_only_notices(&prose), None, true);
+        let result = SubagentResult::from_conversation(&without_user_only_notices(&prose), None);
         assert_eq!(result.status, SubagentStatus::Completed, "{result:?}");
     }
 

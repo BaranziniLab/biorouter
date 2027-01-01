@@ -1692,7 +1692,6 @@ mod tests {
         SubagentResult::from_conversation(
             &Conversation::new_unvalidated(vec![Message::assistant().with_text(text)]),
             None,
-            true,
         )
     }
 

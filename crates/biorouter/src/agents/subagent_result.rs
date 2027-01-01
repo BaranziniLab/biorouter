@@ -502,11 +502,10 @@ impl SubagentResult {
     pub fn from_run(
         conversation: &Conversation,
         final_output: Option<String>,
-        return_last_only: bool,
         stop: Option<TurnStopRecord>,
     ) -> Self {
         let Some(stop) = stop.filter(|stop| stop.reason.is_limit_stop()) else {
-            return Self::from_conversation(conversation, final_output, return_last_only);
+            return Self::from_conversation(conversation, final_output);
         };
         let mut rows = conversation.messages().to_vec();
         if stop.reason != TurnStopReason::UsageLimitStop {
@@ -515,7 +514,7 @@ impl SubagentResult {
             }
         }
         let rows = Conversation::new_unvalidated(rows);
-        let mut result = Self::from_conversation(&rows, final_output, return_last_only);
+        let mut result = Self::from_conversation(&rows, final_output);
         result.status = SubagentStatus::Incomplete;
         result.question = None;
         result.summary = format!(
@@ -529,21 +528,14 @@ impl SubagentResult {
 
     /// Build an envelope from a completed subagent conversation.
     ///
-    /// * `final_output` — the response-schema value when the workflow defined
-    ///   one (an explicit, structured final output).
-    /// * `return_last_only` — mirrors the `summary` tool param: last message
-    ///   only vs. all text concatenated.
-    pub fn from_conversation(
-        conversation: &Conversation,
-        final_output: Option<String>,
-        return_last_only: bool,
-    ) -> Self {
+    /// `final_output` is the response-schema value when the workflow defined one
+    /// (an explicit, structured final output).
+    pub fn from_conversation(conversation: &Conversation, final_output: Option<String>) -> Self {
         let artifacts = collect_artifacts(conversation);
 
         // The blocked marker lives in the child's CLOSING statement, never in
         // the middle of a transcript, so it is read from that statement
-        // directly rather than from `summary`, which under `summary: false` is
-        // the whole run and opens with the child's first words.
+        // directly rather than from `summary`, which may be earlier text.
         let closing = final_output
             .clone()
             .or_else(|| last_message_text(conversation));
@@ -552,29 +544,20 @@ impl SubagentResult {
         // A response schema is an explicit, structured final output — trust it.
         let (status, summary) = if let Some(output) = final_output {
             (SubagentStatus::Completed, output)
-        } else if return_last_only {
-            if let Some(text) = last_message_text(conversation) {
-                (SubagentStatus::Completed, text)
-            } else if let Some(text) = last_nonempty_text(conversation) {
-                // The child ended on a tool call / empty message. Salvage the
-                // most recent substantive text so the parent isn't left blind.
-                (
-                    SubagentStatus::Incomplete,
-                    format!(
-                        "Subagent ended without a final summary (last step was not text). \
-                         Best-effort recap from its work:\n\n{text}"
-                    ),
-                )
-            } else {
-                (SubagentStatus::Incomplete, describe_activity(conversation))
-            }
+        } else if let Some(text) = last_message_text(conversation) {
+            (SubagentStatus::Completed, text)
+        } else if let Some(text) = last_nonempty_text(conversation) {
+            // The child ended on a tool call / empty message. Salvage the
+            // most recent substantive text so the parent isn't left blind.
+            (
+                SubagentStatus::Incomplete,
+                format!(
+                    "Subagent ended without a final summary (last step was not text). \
+                     Best-effort recap from its work:\n\n{text}"
+                ),
+            )
         } else {
-            let concatenated = concatenate_text(conversation);
-            if concatenated.trim().is_empty() {
-                (SubagentStatus::Incomplete, describe_activity(conversation))
-            } else {
-                (SubagentStatus::Completed, concatenated)
-            }
+            (SubagentStatus::Incomplete, describe_activity(conversation))
         };
 
         // The child's own report is what tells us it stopped, so the promotion
@@ -824,53 +807,6 @@ fn message_text(message: &Message) -> Option<String> {
     })
 }
 
-/// All text + tool-result text, concatenated (the `summary=false` path).
-///
-/// Agent-invisible rows are skipped. `summary: false` means "give the parent the
-/// child's transcript", and a row the child's own model was not allowed to see is
-/// not part of that transcript:
-///
-/// * BR-71 Task 32 makes the child's first stored message its entire rendered
-///   spawn context (`agent_visible: false`). A child that compacts mid-run gets
-///   `AgentEvent::HistoryReplaced`, which swaps the handler's local conversation
-///   for the stored one — so without this filter the child's whole system prompt
-///   would be concatenated into the parent's tool result.
-/// * Compaction's hidden originals are already represented by the summary that
-///   replaced them, so carrying both duplicated the transcript on top of the
-///   bloat. That leak predates BR-71; this filter closes it too.
-///
-/// The empty case is safe: `from_conversation` falls back to `describe_activity`
-/// when the concatenation is blank.
-fn concatenate_text(conversation: &Conversation) -> String {
-    let parts: Vec<String> = conversation
-        .iter()
-        .filter(|message| message.is_agent_visible())
-        .flat_map(|message| {
-            message.content.iter().filter_map(|content| match content {
-                MessageContent::Text(text) => Some(text.text.clone()),
-                MessageContent::ToolResponse(tool_response) => {
-                    let result = tool_response.tool_result.as_ref().ok()?;
-                    let texts: Vec<String> = result
-                        .content
-                        .iter()
-                        .filter_map(|c| match &c.raw {
-                            rmcp::model::RawContent::Text(raw) => Some(raw.text.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if texts.is_empty() {
-                        None
-                    } else {
-                        Some(format!("Tool result: {}", texts.join("\n")))
-                    }
-                }
-                _ => None,
-            })
-        })
-        .collect();
-    parts.join("\n")
-}
-
 /// Describe a child's activity when it produced no text at all — so an empty
 /// run still reports something concrete instead of a placeholder.
 fn describe_activity(conversation: &Conversation) -> String {
@@ -957,7 +893,6 @@ mod tests {
         let mut result = SubagentResult::from_conversation(
             &Conversation::new_unvalidated(vec![Message::assistant().with_text("Done.")]),
             None,
-            true,
         );
         assert!(serde_json::to_value(&result)
             .unwrap()
@@ -997,7 +932,7 @@ mod tests {
             Message::user().with_text("do it"),
             Message::assistant().with_text("Here is the summary of my work."),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
         assert_eq!(r.status, SubagentStatus::Completed);
         assert_eq!(r.summary, "Here is the summary of my work.");
     }
@@ -1027,7 +962,7 @@ mod tests {
             TurnStopReason::StallStop,
             TurnStopReason::BudgetStop,
         ] {
-            let r = SubagentResult::from_run(&c, None, true, stopped(reason));
+            let r = SubagentResult::from_run(&c, None, stopped(reason));
             let code = reason.as_str();
             assert_eq!(r.status, SubagentStatus::Incomplete, "{code}");
             assert!(
@@ -1049,7 +984,7 @@ mod tests {
             Message::user().with_text("do it"),
             Message::assistant().with_text("Found 3 of the 5 files."),
         ]);
-        let r = SubagentResult::from_run(&c, None, true, stopped(TurnStopReason::UsageLimitStop));
+        let r = SubagentResult::from_run(&c, None, stopped(TurnStopReason::UsageLimitStop));
         assert_eq!(r.status, SubagentStatus::Incomplete);
         assert!(r.summary.contains("(usage_limit_stop)"), "{}", r.summary);
         assert!(
@@ -1071,7 +1006,7 @@ mod tests {
             stopped(TurnStopReason::MonitorStop),
             stopped(TurnStopReason::Cancelled),
         ] {
-            let r = SubagentResult::from_run(&c, None, true, stop);
+            let r = SubagentResult::from_run(&c, None, stop);
             assert_eq!(r.status, SubagentStatus::Completed, "{stop:?}");
             assert_eq!(r.summary, "All 5 files are checked.", "{stop:?}");
         }
@@ -1085,7 +1020,7 @@ mod tests {
             Message::assistant()
                 .with_tool_request("t1", Ok(tool_call("shell", json!({"command": "ls"})))),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
         assert_eq!(r.status, SubagentStatus::Incomplete);
         assert!(r.summary.contains("found the answer is 42"));
         // Must never surface the old lossy placeholder.
@@ -1099,7 +1034,7 @@ mod tests {
             Message::assistant()
                 .with_tool_request("t1", Ok(tool_call("shell", json!({"command": "ls"})))),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
         assert_eq!(r.status, SubagentStatus::Incomplete);
         assert!(r.summary.contains("`shell`"));
         assert!(!r.summary.contains("No text content in last message"));
@@ -1108,7 +1043,7 @@ mod tests {
     #[test]
     fn final_output_is_completed() {
         let c = conv(vec![Message::user().with_text("do it")]);
-        let r = SubagentResult::from_conversation(&c, Some("structured answer".into()), true);
+        let r = SubagentResult::from_conversation(&c, Some("structured answer".into()));
         assert_eq!(r.status, SubagentStatus::Completed);
         assert_eq!(r.summary, "structured answer");
     }
@@ -1136,52 +1071,8 @@ mod tests {
             ),
             Message::assistant().with_text("done"),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
         assert_eq!(r.artifacts, vec!["/tmp/out.py", "/tmp/report.md"]);
-    }
-
-    #[test]
-    fn concatenate_path_joins_all_text() {
-        let c = conv(vec![
-            Message::assistant().with_text("first"),
-            Message::assistant().with_text("second"),
-        ]);
-        let r = SubagentResult::from_conversation(&c, None, false);
-        assert_eq!(r.status, SubagentStatus::Completed);
-        assert!(r.summary.contains("first"));
-        assert!(r.summary.contains("second"));
-    }
-
-    /// BR-71 Task 32: the child's first stored message is now its whole
-    /// rendered spawn context, `agent_visible: false`. If the child compacts
-    /// mid-run, `AgentEvent::HistoryReplaced` swaps the handler's local
-    /// conversation for the STORED one — which contains that record — and the
-    /// `summary: false` path concatenates every message. Without a visibility
-    /// filter the parent's tool result would carry the child's entire system
-    /// prompt. Same rule for the agent-invisible originals a compaction leaves
-    /// behind: they are already represented by the summary that replaced them,
-    /// so including both duplicates the transcript as well as bloating it.
-    #[test]
-    fn concatenate_path_skips_agent_invisible_rows() {
-        let hidden = Message::user()
-            .with_text("## Subagent spawn context\n### Rendered system prompt\nSECRET PROMPT")
-            .with_metadata(
-                crate::conversation::message::MessageMetadata::default().with_agent_invisible(),
-            );
-        let c = conv(vec![
-            hidden,
-            Message::assistant().with_text("first"),
-            Message::assistant().with_text("second"),
-        ]);
-        let r = SubagentResult::from_conversation(&c, None, false);
-        assert_eq!(r.status, SubagentStatus::Completed);
-        assert!(r.summary.contains("first"));
-        assert!(r.summary.contains("second"));
-        assert!(
-            !r.summary.contains("SECRET PROMPT"),
-            "the child's spawn context must not ride back to the parent's model: {}",
-            r.summary
-        );
     }
 
     /// Flatten prose before asserting on it, so re-flowing a paragraph cannot
@@ -1210,7 +1101,7 @@ mod tests {
                  I found two candidates and changed neither: `a/config.rs` and `b/config.rs`.",
             ),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
 
         assert_eq!(
             r.status,
@@ -1244,7 +1135,7 @@ mod tests {
             conv(vec![Message::assistant().with_text(
                 "BLOCKED: which of the two config files did you mean?",
             )]);
-        let result = SubagentResult::from_conversation(&c, None, true);
+        let result = SubagentResult::from_conversation(&c, None);
         let text = flatten_prose(&result.to_agent_text());
 
         // What happened, stated ABOVE the child's own report: a parent reads
@@ -1299,7 +1190,7 @@ mod tests {
             "BLOCKED\n\nwhich one?",
         ] {
             let c = conv(vec![Message::assistant().with_text(opening)]);
-            let r = SubagentResult::from_conversation(&c, None, true);
+            let r = SubagentResult::from_conversation(&c, None);
             assert_eq!(
                 r.status,
                 SubagentStatus::Blocked,
@@ -1317,7 +1208,7 @@ mod tests {
             let c = conv(vec![
                 Message::assistant().with_text(format!("BLOCKED: {question}"))
             ]);
-            let r = SubagentResult::from_conversation(&c, None, true);
+            let r = SubagentResult::from_conversation(&c, None);
             assert_eq!(r.question.as_deref(), Some(question));
         }
     }
@@ -1341,7 +1232,7 @@ mod tests {
             "BLOCKED:\n\nNothing.",
         ] {
             let c = conv(vec![Message::assistant().with_text(summary)]);
-            let r = SubagentResult::from_conversation(&c, None, true);
+            let r = SubagentResult::from_conversation(&c, None);
             assert_eq!(
                 r.status,
                 SubagentStatus::Completed,
@@ -1349,25 +1240,6 @@ mod tests {
             );
             assert_eq!(r.question, None);
         }
-    }
-
-    /// `summary: false` hands the parent the whole transcript, which OPENS with
-    /// the child's first words, so the marker cannot be read off `summary` and
-    /// is read off the closing message instead. Without this the blocked status
-    /// silently vanishes on one of the two summary modes.
-    #[test]
-    fn blocked_is_detected_in_whole_transcript_mode_too() {
-        let c = conv(vec![
-            Message::assistant().with_text("Looking for the file now."),
-            Message::assistant().with_text("BLOCKED: which config file did you mean?"),
-        ]);
-        let r = SubagentResult::from_conversation(&c, None, false);
-        assert_eq!(r.status, SubagentStatus::Blocked);
-        assert_eq!(
-            r.question.as_deref(),
-            Some("which config file did you mean?")
-        );
-        assert!(r.summary.contains("Looking for the file now."));
     }
 
     /// A run that never produced a usable result stays an error, and one that
@@ -1395,7 +1267,7 @@ mod tests {
             Message::assistant()
                 .with_tool_request("t1", Ok(tool_call("shell", json!({"command": "ls"})))),
         ]);
-        let r = SubagentResult::from_conversation(&c, None, true);
+        let r = SubagentResult::from_conversation(&c, None);
         assert_eq!(r.status, SubagentStatus::Incomplete);
         assert_eq!(r.question, None);
     }
@@ -1405,7 +1277,6 @@ mod tests {
         let mut result = SubagentResult::from_conversation(
             &conv(vec![Message::assistant().with_text("partial work")]),
             None,
-            true,
         );
         result.artifacts.push("partial.txt".into());
         result.mark_cancelled();
@@ -1455,7 +1326,6 @@ mod tests {
         let mut r = SubagentResult::from_conversation(
             &conv(vec![Message::assistant().with_text("clean summary")]),
             None,
-            true,
         );
         r.tokens = Some(SubagentTokens {
             total: 1234,
@@ -1473,7 +1343,6 @@ mod tests {
         let r = SubagentResult::from_conversation(
             &conv(vec![Message::assistant().with_text("just the summary")]),
             None,
-            true,
         );
         // No tokens, no artifacts, completed -> bare summary, no footer.
         assert_eq!(r.to_agent_text(), "just the summary");
@@ -1588,7 +1457,6 @@ mod tests {
             let mut result = SubagentResult::from_conversation(
                 &conv(vec![Message::assistant().with_text("counted to 12")]),
                 None,
-                true,
             );
             result.mark_cancelled();
 
@@ -1619,7 +1487,7 @@ mod tests {
         }
 
         // A run that produced nothing still reads as the reason alone.
-        let mut empty = SubagentResult::from_conversation(&conv(vec![]), None, true);
+        let mut empty = SubagentResult::from_conversation(&conv(vec![]), None);
         empty.summary = String::new();
         let sentence = empty.note_stop_cause(&ChildStopCause::ParentStopped);
         assert_eq!(empty.summary, sentence);
@@ -1657,7 +1525,7 @@ mod tests {
         ]);
 
         // The parent's own agent set it.
-        let mut result = SubagentResult::from_conversation(&finished_text, None, true);
+        let mut result = SubagentResult::from_conversation(&finished_text, None);
         assert_eq!(result.status, SubagentStatus::Completed);
         result.apply_monitor_stop(&report(
             MonitorOwner::Agent,
@@ -1737,7 +1605,7 @@ mod tests {
             (false, "set by the person"),
             (true, "the person's, from this chat"),
         ] {
-            let mut result = SubagentResult::from_conversation(&finished_text, None, true);
+            let mut result = SubagentResult::from_conversation(&finished_text, None);
             result.apply_monitor_stop(&report(
                 MonitorOwner::Person,
                 inherited,
@@ -1778,7 +1646,6 @@ mod tests {
         let mut result = SubagentResult::from_conversation(
             &conv(vec![Message::assistant().with_text("BLOCKED: which file?")]),
             None,
-            true,
         );
         assert_eq!(result.status, SubagentStatus::Blocked);
         result.apply_monitor_stop(&report(
@@ -1881,7 +1748,6 @@ mod tests {
         let mut result = SubagentResult::from_conversation(
             &conv(vec![Message::assistant().with_text("done")]),
             None,
-            true,
         );
         assert!(!result.to_agent_text().contains("Decision models"));
         let structured = result

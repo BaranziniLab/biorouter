@@ -45,11 +45,10 @@ With four subagents or fewer, each is a row led by its mark: its role (the short
 
 Everything else is in the subagent's **card**. Hover over a square or a row and the card appears beside it: its name, its model and where it runs (and, for a decision model, that it is one), which of the chat's monitors also watch it, the task, the result and how long it ran, and under Details the extensions, skills and knowledge bases it was given (by name) and what it used. Click and the card stays open, so you can use **Open in a tab**, which opens that subagent as a tab. A click never opens the tab by itself. This is the app's one rule for the pointer: hover peeks, click pins.
 
-Three things open a tab when the subagent starts, instead of leaving it in the background:
+Two things open a tab when the subagent starts, instead of leaving it in the background:
 
-- **You ask for one.** Ask the agent to let you watch a subagent in its own tab, and it passes `visible: true` (or a `placement`) on the spawn.
+- **You ask for one.** Ask the agent to let you watch a subagent in its own tab, and it passes a `placement` (`tab`, `split` or `window`) on the spawn.
 - Choose **Settings → Chats → Open tabs automatically → Always** to request a background tab for each new subagent (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default).
-- **A `placement`** on the spawn (`tab`, `split` or `window`) is itself a request for a tab.
 
 Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **Never** choice for **Open tabs automatically** described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
 

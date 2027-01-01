@@ -1502,7 +1502,7 @@ fn record_child_turn_outcome_with(
             "Child turn ended with an error; inspect its conversation for the classified cause",
         )
     } else {
-        biorouter::agents::SubagentResult::from_run(&transcript, None, true, decisions.stop)
+        biorouter::agents::SubagentResult::from_run(&transcript, None, decisions.stop)
     };
     if cancelled {
         child_result.mark_cancelled();

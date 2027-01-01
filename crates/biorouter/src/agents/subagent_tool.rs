@@ -858,7 +858,7 @@ async fn announce_open_frame(
         .map(|_| ())
 }
 
-/// Appended to every ad-hoc spawn's instructions (see `default_summary`).
+/// Appended to every spawn's instructions ([`build_workflow`]).
 ///
 /// The last two items are load-bearing, not padding. A subagent given an
 /// ambiguous task ("fix it and make sure it's consistent with the other one")
@@ -949,8 +949,6 @@ pub struct SubagentParams {
     #[serde(default)]
     pub remove_skills: Vec<String>,
     pub settings: Option<SubagentSettings>,
-    #[serde(default = "default_summary")]
-    pub summary: bool,
     /// Backward-compatible input retained for persisted workflows. Parent-facing
     /// delegation now forces this on so every provider can supervise the child.
     #[serde(default)]
@@ -1015,10 +1013,6 @@ pub(crate) fn normalize_phase(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|phase| !phase.is_empty())
         .map(str::to_string)
-}
-
-fn default_summary() -> bool {
-    true
 }
 
 fn should_run_in_background(params: &SubagentParams, force_background: bool) -> bool {
@@ -2515,7 +2509,6 @@ async fn run_blocking_child(
         config,
         workflow,
         task_config,
-        params.summary,
         session.id,
         cancellation_token,
     )
@@ -3058,7 +3051,6 @@ async fn spawn_background_subagent(
     max_pending: usize,
     child_privacy: &ChildPrivacy,
 ) -> CallToolResult {
-    let summary = params.summary;
     let title = (params.role.clone()).unwrap_or_else(|| background_title(&workflow));
     let cancel = CancellationToken::new();
     let handle = BackgroundSubagent::register_initializing(
@@ -3109,7 +3101,6 @@ async fn spawn_background_subagent(
                 config,
                 workflow,
                 task_config,
-                summary,
                 child_session_id,
                 Some(cancel),
             )
@@ -3305,21 +3296,16 @@ fn build_workflow(
         build_adhoc_workflow(params)?
     };
 
-    if params.summary {
-        let current = workflow.instructions.unwrap_or_default();
-        workflow.instructions = Some(format!("{}\n{}", current, SUMMARY_INSTRUCTIONS));
-    }
-
-    // #145, and UNCONDITIONAL where the summary block above is not. `summary`
-    // is a caller-settable flag about the shape of the child's report; whether
-    // its parent can correct it mid-task is not a reporting preference, and a
-    // child spawned with `summary: false` is exactly as steerable as one
-    // spawned without. Appended AFTER `build_adhoc_workflow`'s
-    // `check_for_security_warnings`, which scans caller-supplied text — this is
-    // ours, and running the scanner over our own instruction block would let a
-    // heuristic aimed at hostile task text veto every spawn.
-    let current = workflow.instructions.unwrap_or_default();
-    workflow.instructions = Some(format!("{}\n{}", current, supervisory_steer_instructions()));
+    // How to report, and that the parent may correct it mid-task (#145). Appended
+    // AFTER `build_adhoc_workflow`'s `check_for_security_warnings`, which scans
+    // caller-supplied text: this is ours, and running the scanner over our own
+    // instruction block would let a heuristic aimed at hostile task text veto
+    // every spawn.
+    workflow.instructions = Some(format!(
+        "{}\n{SUMMARY_INSTRUCTIONS}\n{}",
+        workflow.instructions.unwrap_or_default(),
+        supervisory_steer_instructions()
+    ));
 
     Ok(workflow)
 }
@@ -6494,7 +6480,7 @@ mod tests {
         let old: SubagentParams =
             serde_json::from_value(json!({"instructions": "x", "visible": true, "summary": false}))
                 .expect("a call in the old form still works");
-        assert_eq!((old.visible, old.summary), (Some(true), false));
+        assert_eq!(old.visible, Some(true));
 
         let placement = schema["properties"]["placement"]["description"]
             .as_str()
@@ -6728,18 +6714,10 @@ mod tests {
         );
     }
 
-    /// #145: the child is pre-committed to the supervisory channel on EVERY
-    /// spawn, not only on the ones that asked for a summary.
-    ///
-    /// `summary: false` is the fixture on purpose. The natural place to put this
-    /// block is beside `SUMMARY_INSTRUCTIONS`, inside the `if params.summary`
-    /// that already stands there — and on that implementation this test goes
-    /// red, because `summary` is a preference about the shape of the child's
-    /// REPORT and has nothing to say about whether its parent can correct it
-    /// mid-task. A `summary: true` fixture would pass either way and prove
-    /// nothing.
+    /// Every child is told how to report and is pre-committed to the supervisory
+    /// channel (#145), after the caller's own task.
     #[test]
-    fn every_spawn_tells_the_child_about_the_supervisory_channel() {
+    fn every_spawn_tells_the_child_how_to_report_and_who_may_correct_it() {
         let params = SubagentParams {
             instructions: Some("count slowly from 1 to 30".into()),
             subworkflow: None,
@@ -6750,7 +6728,6 @@ mod tests {
             add_skills: Vec::new(),
             remove_skills: Vec::new(),
             settings: None,
-            summary: false,
             background: false,
             visible: None,
             placement: None,
@@ -6762,9 +6739,8 @@ mod tests {
         let workflow = build_workflow(&params, &HashMap::new()).expect("ad-hoc workflow");
         let instructions = workflow.instructions.expect("instructions");
         assert!(
-            !instructions.contains("receives only your final message"),
-            "the fixture must really have summary off, or it proves nothing: \
-             {instructions}"
+            instructions.contains(SUMMARY_INSTRUCTIONS),
+            "{instructions}"
         );
         assert!(
             instructions.contains("count slowly from 1 to 30"),
@@ -6775,8 +6751,7 @@ mod tests {
                 "<{}>",
                 crate::agents::workspace_extension::SUPERVISOR_STEER_TAG
             )),
-            "a child spawned without a summary is exactly as steerable as one \
-             spawned with it: {instructions}"
+            "{instructions}"
         );
     }
 
@@ -6860,14 +6835,6 @@ mod tests {
             summary.contains(&crate::agents::subagent_result::BLOCKED_MARKER.to_lowercase()),
             "the token here must be the one the parser looks for: {summary}"
         );
-
-        // And it actually reaches the child: `default_summary` is true, and the
-        // ad-hoc builder appends this block to the instructions that become the
-        // child's system prompt.
-        assert!(
-            default_summary(),
-            "the summary contract must be on by default"
-        );
     }
 
     #[test]
@@ -6938,8 +6905,7 @@ mod tests {
             "subworkflow": "my_workflow",
             "parameters": {"key": "value"},
             "extensions": ["developer"],
-            "settings": {"model": "gpt-4"},
-            "summary": false
+            "settings": {"model": "gpt-4"}
         }))
         .unwrap();
 
@@ -6947,7 +6913,6 @@ mod tests {
         assert_eq!(params.subworkflow, Some("my_workflow".to_string()));
         assert!(params.parameters.is_some());
         assert_eq!(params.extensions, Some(vec!["developer".to_string()]));
-        assert!(!params.summary);
     }
 
     // --- BR-40: async handle -------------------------------------------------
@@ -6997,7 +6962,6 @@ mod tests {
         let params: SubagentParams = serde_json::from_value(serde_json::json!({
             "instructions": "count files",
             "extensions": ["developer"],
-            "summary": false,
             "background": true,
             "visible": false,
             "placement": "split",
@@ -7010,7 +6974,6 @@ mod tests {
             params.extensions.as_deref(),
             Some(&["developer".to_string()][..])
         );
-        assert!(!params.summary);
         assert!(params.background);
         assert_eq!(params.visible, Some(false));
         assert_eq!(params.placement.as_deref(), Some("split"));

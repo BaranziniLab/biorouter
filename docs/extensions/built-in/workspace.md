@@ -111,15 +111,14 @@ The one spawn tool. Delegates to a fresh agent with its own context window. The 
 
 > "Delegate checking the test suite to a subagent." → `subagent { instructions: "Run the test suite and report failures" }`
 >
-> "Delegate it to a subagent I can watch in a tab." → `subagent { instructions: "Run the test suite and report failures", visible: true }`
+> "Delegate it to a subagent I can watch in a tab." → `subagent { instructions: "Run the test suite and report failures", placement: "tab" }`
 
 A tab opens at spawn only when one is asked for or the setting below is on:
 
-- **`visible: true`** asks for a tab.
-- **`placement`** (`tab`, `split` or `window`) asks for a tab in that place, with `visible` left unset.
+- **`placement`** (`tab`, `split` or `window`) asks for a tab in that place.
 - **Settings → Chats → Open tabs automatically → Always** requests a background tab for each new subagent. It is stored as `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` and is **off** by default.
 
-**Never** under **Open tabs automatically** ([Focus etiquette](#focus-etiquette)) wins over all three: with it on you get a notification instead of a tab. `visible: false` runs a child with no tab and no badge at all. The parent is told when no tab opened, so it never tells you about one that did not. The parent still receives only the child's final summary, which is why it will often follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md).
+**Never** under **Open tabs automatically** ([Focus etiquette](#focus-etiquette)) wins over both: with it on you get a notification instead of a tab. The parent is told when no tab opened, so it never tells you about one that did not. The parent still receives only the child's final summary, which is why it will often follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md).
 
 ### `workspace_orchestrate`
 
