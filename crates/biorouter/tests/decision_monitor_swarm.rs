@@ -669,9 +669,9 @@ impl Provider for SwarmLlm {
 // The harness.
 // ---------------------------------------------------------------------------
 
-/// An orchestrator chat that may delegate: Completely Autonomous, a model
-/// whose name does not start with `gemini`, a user's chat (not a subagent's),
-/// and one extension that was not injected (`developer`).
+/// An orchestrator chat that may delegate: Completely Autonomous, a user's
+/// chat (not a subagent's), and one extension that was not injected
+/// (`developer`).
 struct Swarm {
     agent: Arc<Agent>,
     sessions: Arc<SessionManager>,

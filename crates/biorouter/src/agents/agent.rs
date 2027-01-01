@@ -14086,16 +14086,6 @@ impl Agent {
         if self.config.biorouter_mode.get() != BioRouterMode::Auto {
             return false;
         }
-        // Only the model's name is read, so the binding is read without the privacy and
-        // Crew checks: they gate a model request, and this is none (CROSSCUT-7).
-        if self
-            .bound_provider_unchecked()
-            .await
-            .map(|provider| provider.get_active_model_name().starts_with("gemini"))
-            .unwrap_or(false)
-        {
-            return false;
-        }
         let context = self.extension_manager.get_context();
         if matches!(
             context
@@ -32934,9 +32924,8 @@ mod tests {
     /// already loaded, and `get_prefixed_tools` reads the manager
     /// unconditionally. Without a revocation the grant is permanent — an
     /// application that turns delegation off (so `consult` is the one
-    /// delegation mechanism, the whole point of `set_subagent_tool_enabled`),
-    /// a switch to a Gemini model, or a mode change to Chat all leave
-    /// `workspace__subagent` advertised, and the dispatch gate keys on
+    /// delegation mechanism, the whole point of `set_subagent_tool_enabled`)
+    /// or a mode change to Chat leaves `workspace__subagent` advertised, and the dispatch gate keys on
     /// `session_type`, not on `subagents_enabled`.
     #[tokio::test]
     async fn the_injection_is_revoked_when_delegation_stops_being_enabled() {
@@ -33758,6 +33747,27 @@ mod gate_a_bind_tests {
             .unwrap();
         agent.update_provider(provider, &session.id).await.unwrap();
         (dir, agent, session)
+    }
+
+    /// Gemini models were shut out of delegation by name from the first commit until 2027.
+    #[tokio::test]
+    async fn a_gemini_model_may_start_subagents() {
+        let (_dir, agent, session) = agent_on(Arc::new(TieredProvider {
+            name: "google",
+            model: "gemini-4-hydrogen",
+            tier: ProviderTier::Public,
+        }))
+        .await;
+        agent
+            .add_extension(crate::agents::extension::ExtensionConfig::Platform {
+                name: "todo".into(),
+                description: "todo".into(),
+                bundled: Some(true),
+                available_tools: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(agent.subagents_enabled(&session.id).await);
     }
 
     fn manager(agent: &Agent) -> Arc<SessionManager> {

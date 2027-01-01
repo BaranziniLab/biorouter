@@ -17,7 +17,7 @@ The plan is optional. The tool's description tells the model to use it when you 
 - a subagent session is refused it, like every `workspace_*` tool (`is_workspace_tool_refused_for`), so only the main agent plans;
 - a Claude Code or Codex parent reaches it over the coding-agent tool bridge, where it is on `CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS` beside `subagent`. It reads and writes only the calling chat's own plan, a smaller reach than `workspace_send_prompt` and `workspace_close` on the same list, and it is bridged only while delegation is available, like the spawn tool.
 
-The delegation gate itself (Completely Autonomous mode, at least one ordinary extension, not a subagent, not a `gemini` model, not an app that delegates through `consult`) is described in [Workspace control](workspace-control.md#when-delegation-is-allowed).
+The delegation gate itself (Completely Autonomous mode, at least one ordinary extension, not a subagent, not an app that delegates through `consult`) is described in [Workspace control](workspace-control.md#when-delegation-is-allowed).
 
 ## The plan record
 
