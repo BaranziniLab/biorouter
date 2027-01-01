@@ -361,39 +361,26 @@ impl ChildVisibility {
     /// believing the user could watch a tab that was never opened. If a spawn
     /// asked for a tab and did not get one, the parent is told, whatever the
     /// reason.
-    pub fn parent_note(&self, child_session_id: &str) -> String {
-        match self {
-            ChildVisibility::Headless => format!(
-                "Subagent {child_session_id} is running without a tab: no desktop window is \
-                 attached to this backend, so there is no tab to watch and saying there is \
-                 would be false. Read the child with workspace_read_conversation and report \
-                 what it did yourself."
-            ),
-            ChildVisibility::TabUndelivered { reason } => format!(
-                "Subagent {child_session_id} is running, but NO TAB was opened: the desktop \
-                 window did not take the request ({reason}), so saying a tab opened would be \
-                 false. The user can open it from this chat's side panel or from History, and \
-                 you can read it with workspace_read_conversation."
-            ),
-            ChildVisibility::BackgroundCapped { cap } => format!(
-                "Subagent {child_session_id} is running in the background: you already have \
-                 {cap} subagent tabs open, which is the limit. It is listed in this chat's side \
-                 panel and in History under this conversation, and you can read it with \
-                 workspace_read_conversation."
-            ),
-            ChildVisibility::AnnounceOnly => format!(
-                "Subagent {child_session_id} is running, but no tab was opened: the user \
-                 turned on \"never open tabs automatically\", so saying a tab opened would be \
-                 false. They can open it from this chat's side panel or from History; you can \
-                 read it with workspace_read_conversation."
-            ),
-            ChildVisibility::Background => format!(
-                "Subagent {child_session_id} is running in the background. No tab was opened: \
-                 it is listed in this chat's side panel, where the user can follow its progress \
-                 and open it as a tab if they want to. Never say a tab opened."
-            ),
-            ChildVisibility::Visible | ChildVisibility::OptedOut => String::new(),
-        }
+    ///
+    /// Only that, and short: a stage puts one of these into the chat for every
+    /// subagent. It names no tool to read the subagent with. The receipt above it
+    /// says how the answer arrives, and a model that was told both read on.
+    pub fn parent_note(&self) -> String {
+        let why = match self {
+            ChildVisibility::Headless => "no desktop window is attached".to_string(),
+            ChildVisibility::TabUndelivered { reason } => {
+                format!("the desktop window did not take the request ({reason})")
+            }
+            ChildVisibility::BackgroundCapped { cap } => {
+                format!("{cap} subagent tabs are open already, which is the limit")
+            }
+            ChildVisibility::AnnounceOnly => {
+                "the user turned on \"never open tabs automatically\"".to_string()
+            }
+            ChildVisibility::Background => "it is listed in the side panel".to_string(),
+            ChildVisibility::Visible | ChildVisibility::OptedOut => return String::new(),
+        };
+        format!("No tab was opened: {why}.")
     }
 }
 
@@ -1185,21 +1172,12 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
     let provider_description = provider_override_description(None);
     let model_description = model_override_description(None);
 
-    let schema = json!({
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "instructions": {
                 "type": "string",
-                "description": "The task, for a reader who CANNOT see this conversation. Required for ad-hoc tasks; adds context to a predefined one. Give the goal, the one piece it owns, the absolute paths, names and values, what to leave alone, and the form of the answer. Never write a loose referent such as \"it\" or \"that file\": the subagent must stop and ask. A long shared brief can go in a file that each call names."
-            },
-            "subworkflow": {
-                "type": "string",
-                "description": "Name of a predefined subworkflow to run."
-            },
-            "parameters": {
-                "type": "object",
-                "additionalProperties": true,
-                "description": "Parameters for the subworkflow. Only valid when 'subworkflow' is specified."
+                "description": "The task, for a reader who CANNOT see this conversation. Give the goal, the one piece it owns, the absolute paths, names and values, what to leave alone, and the form of the answer. Never write a loose referent such as \"it\" or \"that file\": the subagent must stop and ask. A long shared brief can go in a file that each call names."
             },
             "extensions": {
                 "type": "array",
@@ -1243,7 +1221,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             },
             "phase": {
                 "type": "string",
-                "description": "Only when this chat has an orchestration plan (declared with workspace_orchestrate): the id of the phase this subagent works in. The phase must exist and must not be completed or skipped. Results handed off from the phases it depends on are added to the subagent's instructions. Omit it when there is no plan."
+                "description": "Only with a plan declared with workspace_orchestrate: the id of the phase this subagent works in, not the name of a stage. The results handed off from the phases it depends on are added to its instructions."
             },
             "role": {
                 "type": "string",
@@ -1253,11 +1231,26 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "preset": {
                 "type": "string",
                 "enum": SpawnPreset::NAMES,
-                "description": "Optional. Fixes what the subagent can use for its whole run, and nothing can be added to it later. \"no_tools\": no tools at all, for an independent reviewer of text you put in instructions (it cannot read files, so paste what it must judge). \"only_extensions\": exactly the extensions you name in extensions, from this chat's own, and none of Biorouter's other tools; do not combine it with add_extensions, and with add_skills name Skills in extensions too. \"read_only\": a verifier that keeps only tools that read (Developer's text_editor for view alone) and loses every tool that writes, runs commands or acts; its result says whether any file in the working folder changed while it ran. Omit it for an ordinary subagent."
+                "description": "Leave this out for an ordinary subagent. It limits what the subagent can use, for its whole run. \"read_only\": a checker that can only read: it cannot run a command or code, and it cannot write. \"no_tools\": a reviewer of text you put in instructions; it cannot read a file. \"only_extensions\": the extensions you name in extensions, from this chat's own, and nothing else; not with add_extensions, and with add_skills name Skills there too."
             },
             "monitors": monitors_schema()
         }
     });
+    // A chat with no subworkflow is not offered the two fields that run one: models
+    // wrote their task into the first and sent the second empty.
+    if sub_workflows.is_empty() {
+        schema["required"] = json!(["instructions"]);
+    } else {
+        schema["properties"]["subworkflow"] = json!({
+            "type": "string",
+            "description": "Name of a predefined subworkflow to run. Instructions then only add context to it."
+        });
+        schema["properties"]["parameters"] = json!({
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Parameters for the subworkflow. Only valid when 'subworkflow' is specified."
+        });
+    }
 
     Tool::new(
         SUBAGENT_TOOL_NAME,
@@ -1295,9 +1288,6 @@ fn monitors_schema() -> Value {
     })
 }
 
-/// `pub(crate)` so `Agent::list_tools` can restore the sub-workflow-enriched
-/// description onto the tool the workspace extension advertises with `&[]` —
-/// only the agent holds the `sub_workflows` map.
 #[cfg(test)]
 mod delegation_restraint_tests {
     use super::*;
@@ -1322,7 +1312,7 @@ mod delegation_restraint_tests {
         let desc = build_tool_description(&[]);
 
         let ask = desc
-            .find("WHEN THE USER ASKS FOR A SUBAGENT")
+            .find("WHEN THE USER ASKS FOR A SUBAGENT OR TO MULTIPLEX, DELEGATE.")
             .expect("an explicit request must be addressed, or restraint reads as refusal");
         let restraint = desc
             .find("Do one small job yourself")
@@ -1346,16 +1336,17 @@ mod delegation_restraint_tests {
     }
 }
 
-pub(crate) fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
+fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     let mut desc = String::from(
         "Start a subagent. It runs in the background, is listed in the side panel, \
          starts with this chat's setup (the other fields change that) and has NO view of \
          this conversation.\n\n\
-         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. This outranks the rest. Otherwise \
-         delegate when work splits into independent pieces, is more reading than this \
-         chat should hold, or needs a check by someone who did not do it. Do one small \
-         job yourself, and do not re-delegate a task that already failed to dispatch.\n\n\
-         Work in stages:\n\
+         WHEN THE USER ASKS FOR A SUBAGENT OR TO MULTIPLEX, DELEGATE. This outranks the \
+         rest. Otherwise delegate when work splits into independent pieces, is more \
+         reading than this chat should hold, or needs a check by someone who did not do \
+         it. Do one small job yourself, and do not re-delegate a task that already failed \
+         to dispatch.\n\n\
+         Work in stages (Multiplex):\n\
          1. Look first. Say in a line which stages you plan, and list every piece of the \
          next one.\n\
          2. Start one subagent per piece, all in one message, with the piece's name in \
@@ -1366,14 +1357,13 @@ pub(crate) fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
          4. Start a missing piece again once. If it fails again, report it as not done.\n\
          5. Have other subagents check what matters against the sources, then start the \
          next stage.\n\n\
-         Pass instructions, subworkflow or both. Status `blocked` is a question: answer \
-         it in a new call that repeats the whole brief, or ask the user. Do not guess, \
-         and do not do the work yourself instead.",
+         Status `blocked` is a question: answer it in a new call that repeats the whole \
+         brief, or ask the user. Do not guess, and do not do the work yourself instead.",
     );
     desc.push_str(&concurrency_sentence());
 
     if !sub_workflows.is_empty() {
-        desc.push_str("\n\nAvailable subworkflows:");
+        desc.push_str("\n\nPass instructions, subworkflow or both. Available subworkflows:");
         for sr in sub_workflows {
             let params_info = get_subworkflow_params_description(sr);
             let sequential_hint = if sr.sequential_when_repeated {
@@ -1536,6 +1526,10 @@ fn handle_subagent_tool_inner(
         }
     };
 
+    // Some models fill in every field. An empty one counts as left out.
+    parsed_params.subworkflow = (parsed_params.subworkflow).filter(|name| !name.trim().is_empty());
+    parsed_params.parameters = (parsed_params.parameters).filter(|values| !values.is_empty());
+
     if parsed_params.instructions.is_none() && parsed_params.subworkflow.is_none() {
         return ToolCallResult::from(Err(ErrorData {
             code: ErrorCode::INVALID_PARAMS,
@@ -1660,6 +1654,24 @@ fn spawn_phase_error(refusal: crate::agents::orchestration_plan::SpawnPhaseRefus
         message: Cow::from(refusal.sentence),
         data,
     }
+}
+
+/// Forget the phase of a spawn in a chat that has no plan, where it names nothing:
+/// models write the name of their stage there. Returns what the receipt then says. A
+/// plan that cannot be read is not "no plan": the phase stays, and its check refuses it.
+async fn drop_phase_without_plan(
+    config: &AgentConfig,
+    parent_session_id: &str,
+    params: &mut SubagentParams,
+) -> Option<&'static str> {
+    params.phase.as_ref()?;
+    let plan =
+        crate::agents::orchestration_plan::load_plan(&config.session_manager, parent_session_id);
+    if !matches!(plan.await, Ok(None)) {
+        return None;
+    }
+    params.phase = None;
+    Some("This chat has no plan, so phase was not used.")
 }
 
 async fn apply_orchestration_phase(
@@ -2286,7 +2298,7 @@ async fn execute_subagent(
     config: AgentConfig,
     mut workflow: Workflow,
     mut task_config: TaskConfig,
-    params: SubagentParams,
+    mut params: SubagentParams,
     working_dir: PathBuf,
     cancellation_token: Option<CancellationToken>,
     force_background: bool,
@@ -2301,6 +2313,8 @@ async fn execute_subagent(
             data: None,
         });
     }
+    let phase_note =
+        drop_phase_without_plan(&config, &task_config.parent_session_id, &mut params).await;
     // Held until this returns: past `spawn_background_subagent` (whose handle
     // the barrier then sees) on the detached path, past the child's whole run
     // on the blocking one. While it is held, `complete` cannot close the phase
@@ -2399,8 +2413,8 @@ async fn execute_subagent(
 
     // BR-40: detached run — create the child session (so the handle can name it),
     // register the handle, and hand it straight back to the parent.
-    if should_run_in_background(&params, force_background) {
-        return start_background_child(
+    let mut receipt = if should_run_in_background(&params, force_background) {
+        start_background_child(
             config,
             workflow,
             task_config,
@@ -2410,21 +2424,23 @@ async fn execute_subagent(
             inflight,
             max_pending,
         )
-        .await;
-    }
-
-    run_blocking_child(
-        config,
-        workflow,
-        task_config,
-        params,
-        monitors,
-        working_dir,
-        cancellation_token,
-        inflight,
-        max_pending,
-    )
-    .await
+        .await?
+    } else {
+        run_blocking_child(
+            config,
+            workflow,
+            task_config,
+            params,
+            monitors,
+            working_dir,
+            cancellation_token,
+            inflight,
+            max_pending,
+        )
+        .await?
+    };
+    receipt.content.extend(phase_note.map(Content::text));
+    Ok(receipt)
 }
 
 /// The blocking half of [`execute_subagent`]: claim a concurrency slot, create
@@ -2495,7 +2511,7 @@ async fn run_blocking_child(
     // slot is released exactly when the child finishes.
     let (visibility, _visible_guard) =
         announce_subagent_tab(&session.id, &task_config.parent_session_id, &params).await;
-    let visibility_note = visibility.parent_note(&session.id);
+    let visibility_note = visibility.parent_note();
     // Taken before `task_config` is moved into the run below.
     let privacy_note = child_privacy.dropped_note(&task_config.dropped_private_extensions);
     let affiliation_note =
@@ -3117,10 +3133,7 @@ async fn spawn_background_subagent(
         .await;
     }));
 
-    let mut text = background_started_message(
-        &handle.child_session_id,
-        &visibility.parent_note(&handle.child_session_id),
-    );
+    let mut text = background_started_message(&handle.child_session_id, &visibility.parent_note());
     // Issue #56: same disclosure as the blocking path. It has to ride this
     // message, because the background path returns before any `SubagentResult`
     // exists.
@@ -5664,21 +5677,17 @@ mod tests {
                 reason: "no GUI attached".to_string(),
             },
         ] {
-            let note = v.parent_note("child-42");
-            assert!(!note.is_empty(), "{v:?} says nothing about having no tab");
-            assert!(note.contains("child-42"), "{v:?}: {note}");
-            assert!(
-                note.contains("no tab")
-                    || note.contains("without a tab")
-                    || note.contains("NO TAB")
-                    || note.contains("background"),
-                "{v:?} does not say a tab is missing: {note}"
-            );
+            let note = v.parent_note();
+            assert!(note.starts_with("No tab was opened: "), "{v:?}: {note}");
+            // The receipt says that the answer arrives by itself. A model that was
+            // also told to read its subagents read 30 of them 72 times.
+            let receipt = background_started_message("child-42", &note);
+            assert!(!receipt.contains("workspace_"), "{v:?}: {receipt}");
         }
         // The two that need no explanation: a real tab, and one the caller
         // explicitly declined.
-        assert_eq!(ChildVisibility::Visible.parent_note("child-42"), "");
-        assert_eq!(ChildVisibility::OptedOut.parent_note("child-42"), "");
+        assert_eq!(ChildVisibility::Visible.parent_note(), "");
+        assert_eq!(ChildVisibility::OptedOut.parent_note(), "");
     }
 
     /// Decisions 7 × 26 must not collide. With announce-only ON, no tab is ever
@@ -5699,9 +5708,8 @@ mod tests {
             "announce-only must not claim a visible-tab slot"
         );
         // …and the parent is told the truth rather than nothing.
-        let note = v.parent_note("child-9");
-        assert!(note.contains("no tab was opened"), "got: {note}");
-        assert!(note.contains("child-9"));
+        let note = v.parent_note();
+        assert!(note.contains("the user turned on"), "got: {note}");
     }
 
     #[test]
@@ -5754,20 +5762,6 @@ mod tests {
         assert_eq!(visible_children_of("storm-parent"), cap);
         drop(granted);
         assert_eq!(visible_children_of("storm-parent"), 0);
-    }
-
-    /// The background default's note is what stops the parent telling the
-    /// user "I opened a tab for it": it says no tab opened and where the child
-    /// is. It names no tool to wait with, because the reply's end does that.
-    #[test]
-    fn the_background_note_points_at_the_side_panel_and_at_no_tool() {
-        let note = ChildVisibility::Background.parent_note("child-bg");
-        assert!(note.contains("child-bg"), "got: {note}");
-        assert!(note.contains("No tab was opened"), "got: {note}");
-        assert!(note.contains("side panel"), "got: {note}");
-        assert!(!note.contains("workspace_"), "got: {note}");
-        assert!(note.contains("Never say a tab opened"), "got: {note}");
-        assert!(!ChildVisibility::Background.is_visible());
     }
 
     /// C-5 (live QA 2026-11-10): a spawn refused because an earlier gate holds
@@ -5827,7 +5821,7 @@ mod tests {
                 reason: "no GUI attached".to_string(),
             },
         ] {
-            let mut text = background_started_message(child, &v.parent_note(child));
+            let mut text = background_started_message(child, &v.parent_note());
             for note in [
                 dropped_extension_note(&["spoke_agent".to_string()]),
                 cross_affiliation_drop_note(&[(
@@ -5868,10 +5862,8 @@ mod tests {
         let capped = ChildVisibility::BackgroundCapped {
             cap: max_visible_child_tabs(),
         };
-        let note = capped.parent_note("child-7");
-        assert!(note.contains("child-7"));
-        assert!(note.contains("background"));
-        assert!(note.contains("History"));
+        let note = capped.parent_note();
+        assert!(note.contains("which is the limit"), "got: {note}");
     }
 
     #[test]
@@ -6150,7 +6142,7 @@ mod tests {
         assert_eq!(visibility, ChildVisibility::Background);
         assert!(guard.is_none(), "a background child holds no tab slot");
         assert_eq!(visible_children_of(parent), 0);
-        assert!(visibility.parent_note("child-bg").contains("side panel"));
+        assert!(visibility.parent_note().contains("side panel"));
 
         let frames = gui.settle(1).await;
         assert_eq!(gui.cmds(), vec!["annotate_tab"], "no tab may open");
@@ -6205,7 +6197,7 @@ mod tests {
         assert!(guard.is_some(), "a visible child must hold a slot");
         assert_eq!(visible_children_of(parent), 1);
         assert_eq!(
-            visibility.parent_note("child-a"),
+            visibility.parent_note(),
             "",
             "a tab that really opened needs no explanation"
         );
@@ -6284,9 +6276,8 @@ mod tests {
             cap,
             "a refused claim must not consume a slot either"
         );
-        let note = visibility.parent_note("child-past-cap");
-        assert!(note.contains("background"), "got: {note}");
-        assert!(note.contains("History"), "got: {note}");
+        let note = visibility.parent_note();
+        assert!(note.contains("which is the limit"), "got: {note}");
 
         // Exactly one more frame, and it is the badge — no tab was opened.
         let frames = gui.settle(cap * 2 + 1).await;
@@ -6334,7 +6325,7 @@ mod tests {
         assert_eq!(visibility, ChildVisibility::AnnounceOnly);
         assert!(guard.is_none(), "announce-only must claim no visible slot");
         assert_eq!(visible_children_of(parent), 0);
-        assert!(visibility.parent_note("child-quiet").contains("no tab"));
+        assert!(visibility.parent_note().contains("No tab"));
 
         // It is still ANNOUNCED — `apply_focus_etiquette` downgrades the open
         // frame to a notification rather than dropping it.
@@ -6378,7 +6369,7 @@ mod tests {
         assert_eq!(visible_children_of("announce-headless-parent"), 0);
         // …but it is not SILENT. Nothing went to a GUI; the parent is still
         // told there is no tab, so it cannot report one to the user.
-        assert!(!visibility.parent_note("child-headless").is_empty());
+        assert!(!visibility.parent_note().is_empty());
         crate::workspace_services::clear_test_override();
     }
 
@@ -6409,9 +6400,8 @@ mod tests {
             0,
             "…or the next child is told the cap is full while zero tabs exist"
         );
-        let note = visibility.parent_note("child-lost");
-        assert!(note.contains("NO TAB"), "got: {note}");
-        assert!(note.contains("child-lost"), "got: {note}");
+        let note = visibility.parent_note();
+        assert!(note.contains("did not take the request"), "got: {note}");
 
         // It really tried — the frame reached the wire and was refused there.
         assert_eq!(gui.cmds(), vec!["open_tab", "annotate_tab"]);
@@ -6437,7 +6427,7 @@ mod tests {
             "got {visibility:?}"
         );
         assert!(guard.is_none());
-        assert!(!visibility.parent_note("child-blip").is_empty());
+        assert!(!visibility.parent_note().is_empty());
         assert_eq!(
             gui.cmds().first().map(String::as_str),
             Some("open_tab"),
@@ -6451,7 +6441,7 @@ mod tests {
             announce_subagent_tab("child-back", parent, &spawn_params(Some(true), None)).await;
         assert_eq!(visibility, ChildVisibility::Visible);
         assert!(guard.is_some(), "a real tab holds a slot");
-        assert_eq!(visibility.parent_note("child-back"), "");
+        assert_eq!(visibility.parent_note(), "");
         assert_eq!(gui.cmds(), vec!["open_tab", "annotate_tab"]);
 
         drop(guard);
@@ -6843,12 +6833,21 @@ mod tests {
         assert_eq!(tool.name, "subagent");
         let description = tool.description.as_deref().unwrap();
         assert!(description.len() <= 1_750, "{}", description.len());
-        assert!(description.contains("Pass instructions, subworkflow or both."));
-        assert!(!tool
-            .description
-            .as_ref()
-            .unwrap()
-            .contains("Available subworkflows"));
+        // Nothing invites a call to fill in a field that has nothing to name.
+        let all = serde_json::to_string(&tool).unwrap();
+        assert!(!all.contains("subworkflow"), "{all}");
+        let schema = &tool.input_schema;
+        assert!(schema["properties"].get("parameters").is_none(), "{all}");
+        assert_eq!(schema["required"], json!(["instructions"]));
+    }
+
+    /// Workers that had to run a command were given `read_only` and could not.
+    #[test]
+    fn the_preset_field_starts_with_leaving_it_out() {
+        let tool = create_subagent_tool(&[]);
+        let preset = (tool.input_schema["properties"]["preset"]["description"].as_str()).unwrap();
+        assert!(preset.starts_with("Leave this out for an ordinary subagent."));
+        assert!(preset.contains("it cannot run a command or code, and it cannot write"));
     }
 
     #[test]
@@ -6868,6 +6867,10 @@ mod tests {
             .unwrap()
             .contains("Available subworkflows"));
         assert!(tool.description.as_ref().unwrap().contains("test_workflow"));
+        for field in ["subworkflow", "parameters"] {
+            assert!(tool.input_schema["properties"].get(field).is_some());
+        }
+        assert!(tool.input_schema.get("required").is_none());
     }
 
     #[test]
@@ -7225,23 +7228,16 @@ mod tests {
         assert_eq!(insert_task_context("task", "ctx"), "task\n\nctx");
     }
 
-    /// A spawn into a phase the plan does not have is refused BEFORE a child
-    /// session exists, with the plan's own sentence: an orphan row would be a
-    /// child the parent is never told about.
+    /// A spawn into a phase the plan does not have, or under a plan that cannot be
+    /// read, is refused BEFORE a child session exists, with the plan's own sentence:
+    /// an orphan row would be a child the parent is never told about.
     #[tokio::test]
     async fn a_spawn_into_an_unknown_phase_creates_nothing() {
         let temp = tempfile::TempDir::new().unwrap();
         let sm = std::sync::Arc::new(crate::session::SessionManager::new(
             temp.path().to_path_buf(),
         ));
-        let parent = sm
-            .create_session(
-                temp.path().to_path_buf(),
-                "parent".to_string(),
-                crate::session::session_manager::SessionType::User,
-            )
-            .await
-            .unwrap();
+        let parent = parent_with_a_handed_off_phase(&sm, temp.path()).await;
         let config = AgentConfig::new(
             sm.clone(),
             crate::config::permission::PermissionManager::instance(),
@@ -7254,26 +7250,30 @@ mod tests {
             )
             .unwrap(),
         );
-        let task_config = TaskConfig::new(provider, &parent.id, temp.path(), vec![]);
+        let task_config = TaskConfig::new(provider, &parent, temp.path(), vec![]);
 
-        let refused = handle_subagent_tool(
-            &config,
-            json!({ "instructions": "do the thing", "phase": "no-such-phase" }),
-            task_config,
-            HashMap::new(),
-            temp.path().to_path_buf(),
-            None,
-        );
-        let err = refused
-            .result
+        for why in [
+            "Phase \"no-such-phase\" is not in this chat's plan.",
+            "Could not read this chat's orchestration plan",
+        ] {
+            let refused = handle_subagent_tool(
+                &config,
+                json!({ "instructions": "do the thing", "phase": "no-such-phase" }),
+                task_config.clone(),
+                HashMap::new(),
+                temp.path().to_path_buf(),
+                None,
+            );
+            let err = refused.result.await.expect_err("nothing is spawned");
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+            assert!(err.message.starts_with(why), "got: {}", err.message);
+            use crate::agents::orchestration_plan::{PLAN_STATE, PLAN_VERSION};
+            sm.update_extension_state(&parent, PLAN_STATE, PLAN_VERSION, |_| {
+                Ok(json!("a form this build cannot read"))
+            })
             .await
-            .expect_err("a spawn into an unknown phase must not spawn");
-        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert!(
-            err.message.contains("no-such-phase"),
-            "got: {}",
-            err.message
-        );
+            .unwrap();
+        }
         assert_eq!(
             sm.count_all_sessions().await.unwrap(),
             1,

@@ -102,8 +102,6 @@ fn test_adhoc_tool_schema_properties() {
     let tool = create_subagent_tool(&[]);
 
     assert_eq!(tool.name, SUBAGENT_TOOL_NAME);
-    let description = tool.description.as_ref().unwrap();
-    assert!(description.contains("Pass instructions, subworkflow or both."));
     assert!(!tool
         .description
         .as_ref()
@@ -117,8 +115,8 @@ fn test_adhoc_tool_schema_properties() {
         .as_object()
         .unwrap();
     assert!(props.contains_key("instructions"));
-    assert!(props.contains_key("subworkflow"));
-    assert!(props.contains_key("parameters"));
+    assert!(!props.contains_key("subworkflow"), "the chat has none");
+    assert!(!props.contains_key("parameters"), "the chat has none");
     assert!(props.contains_key("extensions"));
     assert!(props.contains_key("settings"));
     assert!(!props.contains_key("summary"), "no longer offered");

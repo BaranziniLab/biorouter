@@ -814,6 +814,29 @@ async fn every_preset_holds_on_the_background_path() {
     }
 }
 
+/// Models write the name of their stage into `phase` although the chat has no plan,
+/// and send the fields they do not use empty. Neither stops an ordinary subagent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(workspace_services)]
+async fn a_phase_without_a_plan_and_empty_fields_do_not_stop_a_subagent() {
+    let working = tempfile::TempDir::new().unwrap();
+    let body = json!({
+        "instructions": "Check notes.md.",
+        "phase": "Stage 1",
+        "subworkflow": " ",
+        "parameters": {},
+    });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
+    let receipt = text_of(spawned.result.as_ref().expect("the subagent starts"));
+    assert!(
+        receipt.contains("This chat has no plan, so phase was not used."),
+        "{receipt}"
+    );
+    let record =
+        crate::agents::subagent_roster::read_spawn_record(&spawned.child().await.extension_data);
+    assert_eq!(record.expect("the spawn record").phase_id, None);
+}
+
 /// Removes a probe extension's config entry on every exit.
 struct RemoveEntry(String);
 impl Drop for RemoveEntry {

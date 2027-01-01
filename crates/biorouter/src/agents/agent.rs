@@ -14519,8 +14519,8 @@ impl Agent {
 
         // BR-71: the extension advertises the spawn tool with no sub-workflow
         // knowledge; only the Agent has the map. Restore the enriched
-        // description here so a session that defines sub-workflows still tells
-        // the model their names — the pre-merge behaviour.
+        // description here, and the two fields that run one, so a session that
+        // defines sub-workflows still tells the model their names.
         //
         // The model also learns here which chat providers are set up on this
         // computer, for `settings.provider` (live QA 2026-11-11: told nothing,
@@ -14540,9 +14540,9 @@ impl Agent {
                 .find(|t| t.name == crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED)
             {
                 if !sub_workflows.is_empty() {
-                    spawn.description = Some(
-                        crate::agents::subagent_tool::build_tool_description(&sub_workflows).into(),
-                    );
+                    let full = crate::agents::subagent_tool::create_subagent_tool(&sub_workflows);
+                    spawn.description = full.description;
+                    spawn.input_schema = full.input_schema;
                 }
                 if let Some(roster) = roster.as_deref() {
                     crate::agents::subagent_tool::describe_provider_choices(spawn, roster);
@@ -32264,6 +32264,9 @@ mod tests {
             "got: {description}"
         );
         assert!(description.contains("test_workflow"), "got: {description}");
+        // And so do the two fields that run one.
+        let fields = &spawn.input_schema["properties"];
+        assert!(fields.get("subworkflow").is_some() && fields.get("parameters").is_some());
     }
 
     /// F-class regression: a restricted grant must bind the bare name too.

@@ -87,7 +87,6 @@ const INSTRUCTIONS: &str = indoc! {r#"
     - workspace_show_in_panel: with a window holding this chat, show a file,
       folder, address or figure, navigate within it, or front, close or reload it.
     - subagent: the only delegation tool, one background agent per call.
-      Check tool_calls to see what it really did.
     - workspace_orchestrate: plan phases for a staged run the user requests.
     Only the workspace tools offered in this chat are available.
     Use chatrecall to search past conversations, Memory for durable facts,
@@ -518,8 +517,7 @@ const MONITOR_DESCRIPTION: &str = concat!(
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct WorkspaceWatchParams {
-    /// The conversations to watch (1-32). Typically the ids of subagents you
-    /// spawned with `background: true`, or of sessions you started a turn in.
+    /// The conversations to watch (1-32), for example ones you started a turn in.
     session_ids: Vec<String>,
     /// "any" (default): return as soon as ONE finishes. "all": wait for all of
     /// them (or the timeout).
@@ -1035,7 +1033,7 @@ fn read_conversation_summary(
     }
     if background_generation_is_pending(&handle) {
         summary.push_str(&format!(
-            "\n\nBackground subagent is still running ({}s elapsed).",
+            "\n\nBackground subagent is still running ({}s elapsed). {OWN_ANSWER_NOTE}",
             handle.elapsed().as_secs()
         ));
         return ConversationProjection {
@@ -4996,9 +4994,8 @@ impl WorkspaceClient {
             unknown_liveness,
             parked.cancelled,
         );
-        if parked.steered {
-            report.text.push_str(STEERED_WATCH_NOTE);
-        }
+        let note = watch_note(caller_session_id, &still_running, parked.steered);
+        report.text.push_str(&note);
         if !report.collections.is_empty() {
             let remains_inline =
                 crate::agents::large_response_handler::text_will_remain_inline_for_tool(
@@ -5260,11 +5257,28 @@ struct ParkOutcome {
     steered: bool,
 }
 
+/// Said to a chat that looks at a subagent of its own which still runs. In a watch it
+/// stands under "watch again or read them later", which is for other conversations.
+const OWN_ANSWER_NOTE: &str = "For the answer of a subagent you started, end your reply \
+                               instead of watching or reading again: it is added here.";
+
 /// Appended to a `workspace_watch` that returned because the person steered.
 const STEERED_WATCH_NOTE: &str =
     "\n(Returned early: the user added a message to this turn. The conversations above were \
-     not affected and keep running; read the user's message, then watch again if you still \
-     need to.)";
+     not affected and keep running. Read the user's message first.)";
+
+/// What a `workspace_watch` report ends with, after the list.
+fn watch_note(caller_session_id: &str, still_running: &[&String], steered: bool) -> String {
+    let own = |id: &&String| background_subagent_for(caller_session_id, id).is_some();
+    let mut note = String::new();
+    if still_running.iter().any(own) {
+        note = format!("\n{OWN_ANSWER_NOTE}");
+    }
+    if steered {
+        note.push_str(STEERED_WATCH_NOTE);
+    }
+    note
+}
 
 struct RenderedWatchReport<'a> {
     text: String,
@@ -8284,14 +8298,9 @@ pub(crate) mod tests {
             .find(|t| t.name == "subagent")
             .expect("the merged spawn tool keeps its name (decision 22)");
         // Every pre-merge parameter survives …
+        // (`subworkflow` and `parameters` come back in a chat that has some).
         let props = spawn.input_schema.get("properties").unwrap();
-        for field in [
-            "instructions",
-            "subworkflow",
-            "parameters",
-            "extensions",
-            "settings",
-        ] {
+        for field in ["instructions", "extensions", "settings"] {
             assert!(props.get(field).is_some(), "lost parameter {field}");
         }
         // … plus the BR-71 addition.
@@ -14707,6 +14716,13 @@ pub(crate) mod tests {
             "a running child must never be reported idle: {text}"
         );
         assert!(text.contains("Still running"), "got: {text}");
+
+        // The chat that started it is told here, and where it reads it, how to get
+        // the answer. One that was not read its subagents again and again.
+        assert!(text.contains(OWN_ANSWER_NOTE), "got: {text}");
+        let session = c.context.session_manager.get_session(&child, true).await;
+        let read = read_conversation_summary("caller", &child, &session.unwrap(), &[]).body;
+        assert!(read.contains(OWN_ANSWER_NOTE), "got: {read}");
     }
 
     /// The SAME regression in the DAEMON configuration, which is the normal
@@ -16040,6 +16056,7 @@ pub(crate) mod tests {
             !text.contains("already idle"),
             "an UNKNOWN session must never be reported idle: {text}"
         );
+        assert!(!text.contains(OWN_ANSWER_NOTE), "not its own: {text}");
         assert!(text.contains("Still running"), "got: {text}");
         assert!(
             text.contains("No BioRouter daemon is attached"),

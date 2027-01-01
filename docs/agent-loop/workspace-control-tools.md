@@ -475,7 +475,7 @@ A timeout is not an error in either form.
 
 ### When to reach for it
 
-Immediately after `subagent { background: true }` or after `workspace_send_prompt { mode: "turn" }` without a wait — those two tools' own result text names it. `mode: "all"` for a fan-out you need complete; `mode: "any"` to react to the first result.
+After `workspace_send_prompt { mode: "turn" }` without a wait, whose result text names it. To collect the subagents it started, a chat ends its reply instead, and a watch that returns while one of them still runs says so. `mode: "all"` when you need every one of them; `mode: "any"` to react to the first result.
 
 ---
 
@@ -688,7 +688,7 @@ This is also why `subagent` works in a terminal `biorouter session` with no `wor
 | Name | Type | Default | Meaning |
 |---|---|---|---|
 | `instructions` | string | — | Ad-hoc task. Required unless `subworkflow` is given. |
-| `subworkflow` | string | — | Name of a predefined subworkflow. |
+| `subworkflow` | string | — | Name of a predefined subworkflow. Offered, as `parameters` is, only in a chat that has subworkflows. A blank name or an empty `parameters` counts as left out. |
 | `parameters` | object | — | Only valid with `subworkflow`. |
 | `extensions` | string[] | — | Omit to inherit the chat's live roster (its per-chat capability switches included); a list restricts the child to those, each named by the label a person sees or by its key (`names_extension`, the rule `add_extensions` and `remove_extensions` use). `[]` removes every extension, but Biorouter's own `platform__*` tools stay; use the `no_tools` preset for a child with no tool at all. |
 | `add_extensions` | string[] | — | Extensions or capabilities to give this child on top of what it inherits, by label or key, applied after `extensions`. One the chat does not hold is an enable, judged by `extension_enable_refusal` on the spawning call's capability (tier and affiliation by name before the lookup, then the operator pin), so a public chat cannot add a private extension and nobody adds one turned off in Settings. Workspace Control and Crew are refused. An unknown name refuses the spawn and lists what can be added. |
@@ -698,7 +698,7 @@ This is also why `subagent` works in a terminal `biorouter session` with no `wor
 | `settings` | object | — | `{ provider, model, temperature }` overrides. |
 | `visible` | bool | unset | Not offered to the model any more; a call that sends it still works. `true` asks for a tab. Unset means no tab: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`). `false` runs it with no tab and no badge. With Open tabs automatically set to Never, no tab opens even for `true`: the user gets a notification instead. |
 | `placement` | string | `"tab"` | `tab` \| `split` \| `window`, validated before a session is created. Passing it with `visible` unset asks for a tab. |
-| `phase` | string | — | A phase id from the chat's `workspace_orchestrate` plan. Checked before a child session exists; an unknown or closed phase, or a chat with no plan, is refused. Checked again when the child is recorded into the phase, before it runs: a phase closed or dropped in between, or a plan that has meanwhile reached its 64 subagents, refuses the spawn and deletes the new child session. The child receives the hand-offs that phase depends on. See [Orchestration phases](orchestration-phases.md). |
+| `phase` | string | — | A phase id from the chat's `workspace_orchestrate` plan. Checked before a child session exists; an unknown or closed phase is refused. In a chat with no plan it is not used, and the receipt says so. Checked again when the child is recorded into the phase, before it runs: a phase closed or dropped in between, or a plan that has meanwhile reached its 64 subagents, refuses the spawn and deletes the new child session. The child receives the hand-offs that phase depends on. See [Orchestration phases](orchestration-phases.md). |
 | `role` | string | — | A short label for what the child does, shown beside it on every surface. Control characters are dropped and it is cut at 40 characters. |
 | `preset` | string | — | `no_tools`, `only_extensions` or `read_only`: fixes what the child can use for its whole run, and nothing can be added to it later (`subagent_presets.rs`). `no_tools` holds no tool at all (only the structured-output tool, when a sub-workflow declares a response); `only_extensions` holds exactly the extensions `extensions` names from this chat's live roster, and of Biorouter's `platform__*` tools only the one that reads back its own oversized results; `read_only` holds only tools graded read-only, Developer's `text_editor` for `view` alone, and loses Biorouter Copilot, the Biorouter Browser, Code Execution, app control, Crew and Workspace Control whole. Applied after the privacy filter, so it only takes away and never changes the tier. A contradiction is refused before anything is created and ends "Nothing was started.": `no_tools` with an `extensions` list that names anything, `add_extensions` or `add_skills`; `only_extensions` without `extensions`, with `add_extensions`, naming one this chat does not hold, naming Workspace Control or Crew, or with `add_skills` unless Skills is named in `extensions`. See [Presets](subagents.md#presets-a-reviewer-an-allowlist-a-verifier). |
 | `monitors` | object[] | — | At most 4 decision-model monitors the child starts with, as `workspace_monitor` takes them, stored as monitors this chat's agent set. Checked against this chat's tier before anything is created; a refusal names the monitor and ends "Nothing was started." The child also starts with copies of this chat's "also watch subagents" monitors, a sub-workflow's monitors and its phase's. A sub-workflow that declares an `orchestration_plan` cannot be spawned. |
@@ -716,22 +716,21 @@ Three separate bounds, all env-tunable:
 
 The tab cap is claimed and checked under one lock (`VisibleChildGuard::try_claim`), because subagent dispatch is deliberately excluded from the tool-dispatch semaphore and a parallel fan-out would otherwise all read zero and all claim. The slot is released when the child's run ends, so a parent that spawns four, waits, and spawns four more gets tabs both times — it bounds the burst, not the total.
 
-A downgraded child is told to the parent through `ChildVisibility::parent_note`, appended to the tool result: `Subagent {id} is running in the background: you already have 4 subagent tabs open, which is the limit. It is listed in this chat's side panel and in History under this conversation, and you can read it with workspace_read_conversation.` The announce-only case, the background default and a child with no desktop window attached each get their own note in the same place. `visible: false` alone gets no note, because it is what the caller asked for.
+A downgraded child is told to the parent through `ChildVisibility::parent_note`, appended to the tool result: `No tab was opened: 4 subagent tabs are open already, which is the limit.` The announce-only case, the background default and a child with no desktop window attached each get their own note in the same place. `visible: false` alone gets no note, because it is what the caller asked for.
 
 ### Returns
 
-A spawn from the agent loop always takes the background path (`handle_subagent_tool` forces it), so it answers at once with a handle message naming both ids and the three follow-ups, plus `structured_content` carrying the handle snapshot. The blocking shape (the subagent result envelope, with the visibility note appended) remains only for a caller that does not force background.
+A spawn from the agent loop always takes the background path (`handle_subagent_tool` forces it), so it answers at once with a receipt that says how the answer arrives, plus `structured_content` carrying the handle snapshot. The blocking shape (the subagent result envelope, with the visibility note appended) remains only for a caller that does not force background.
 
 ```text
-Subagent started in the background (handle `…`, session `…`). It keeps working while you do.
-- Wait for it: workspace_watch {"session_ids": ["…"]}
-- Check on it: workspace_read_conversation {"session_id": "…", "view": "summary"}
-- Stop it: workspace_close {"session_id": "…", "scope": "turn"}
+Subagent started in the background (session `…`). Its answer is added here after you end your reply, unless it is stopped or Biorouter restarts.
+
+No tab was opened: it is listed in the side panel.
 ```
 
 Every workspace tool takes the child's **session id**, not the registry handle id.
 
-A spawn with a `preset` appends one sentence to that immediate answer naming the preset and saying nothing can be added to the child later (`SpawnPreset::parent_note`), after any note on what the privacy tier dropped. A `read_only` child's settled result carries a folder check: the working folder compared before and after its run. `workspace_watch` shows it as one sentence in its text (`FolderCheck::sentence`) and has no structured field for it. The structured `folder_check` field is on the `SubagentResult`, which a blocking spawn returns as its structured content and which the handle's snapshot (`HandleSnapshot.result`) holds. The sentence names the files that changed, appeared or disappeared and, every time, what the check leaves out by rule; when it could not compare everything in scope it says what it missed and never reads "no file changed".
+A spawn with a `preset` appends a short note to that immediate answer, naming the preset and what it takes away (`SpawnPreset::parent_note`), after any note on what the privacy tier dropped. A `read_only` child's settled result carries a folder check: the working folder compared before and after its run. `workspace_watch` shows it as one sentence in its text (`FolderCheck::sentence`) and has no structured field for it. The structured `folder_check` field is on the `SubagentResult`, which a blocking spawn returns as its structured content and which the handle's snapshot (`HandleSnapshot.result`) holds. The sentence names the files that changed, appeared or disappeared and, every time, what the check leaves out by rule; when it could not compare everything in scope it says what it missed and never reads "no file changed".
 
 ### False success: a tab announcement the renderer refused
 

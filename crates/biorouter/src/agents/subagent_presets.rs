@@ -96,21 +96,15 @@ impl SpawnPreset {
     pub fn parent_note(self) -> &'static str {
         match self {
             Self::NoTools => {
-                "Preset no_tools: this subagent has no tools at all and works only from the \
-                 instructions you gave it. No tool can be added to it later."
+                "Preset no_tools: it has no tools and works only from its instructions."
             }
             Self::OnlyExtensions => {
-                "Preset only_extensions: this subagent holds no extension you did not name, \
-                 each with the tools it had when the subagent started (a note above names any \
-                 its privacy tier left out). Nothing can be added to it later."
+                "Preset only_extensions: it holds no extension you did not name."
             }
             Self::ReadOnly => {
-                "Preset read_only: this subagent keeps only tools marked read-only (Developer's \
-                 text_editor for view alone); read-only means it changes nothing, not that it \
-                 stays on this computer, so a reader may still ask a decision model or read \
-                 a remote source. Nothing that writes, runs commands or acts can be added to it \
-                 later. Its result says whether any file in the working folder changed while \
-                 it ran."
+                "Preset read_only: it cannot run a command or code, and it cannot write. It may \
+                 still ask a decision model or read a remote source. Its result says whether a \
+                 file in the working folder changed."
             }
         }
     }
