@@ -30,6 +30,8 @@ pub struct TaskConfig {
     pub parent_working_dir: PathBuf,
     pub extensions: Vec<ExtensionConfig>,
     pub max_turns: Option<usize>,
+    /// The effort the spawn named (`settings.effort`). `None` is the default depth.
+    pub effort: Option<crate::agents::effort::ReasoningEffort>,
     /// Issue #56 §8.2: the classification the child's row is BORN with — the
     /// floor established by the capability of the provider the child actually
     /// resolved, not by the parent's classification.
@@ -178,6 +180,7 @@ impl TaskConfig {
                     .and_then(|val| val.parse::<usize>().ok())
                     .unwrap_or(DEFAULT_SUBAGENT_MAX_TURNS),
             ),
+            effort: None,
             // Seeds, not decisions. `subagent_tool::apply_settings_overrides`
             // establishes both, and it runs before the child's row exists.
             // Deliberately NOT `floor(provider.tier())` here: `floor` is the one

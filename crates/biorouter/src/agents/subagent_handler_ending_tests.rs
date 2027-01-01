@@ -108,6 +108,19 @@ async fn run<F>(answer: F, max_turns: usize, response: Option<serde_json::Value>
 where
     F: Fn(usize) -> BoxFuture<'static, Message> + Send + Sync + 'static,
 {
+    run_until(answer, max_turns, response, None).await
+}
+
+/// [`run`], with the token a person's Stop cancels.
+async fn run_until<F>(
+    answer: F,
+    max_turns: usize,
+    response: Option<serde_json::Value>,
+    stop: Option<CancellationToken>,
+) -> Ended
+where
+    F: Fn(usize) -> BoxFuture<'static, Message> + Send + Sync + 'static,
+{
     use crate::session_events::SessionBusEvent;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -151,7 +164,7 @@ where
             task,
             true,
             child.id.clone(),
-            None,
+            stop,
         ),
     )
     .await
@@ -263,6 +276,51 @@ async fn a_silent_child_is_stopped_after_sixty_five_minutes() {
     );
     assert!(!ended.cancelled, "nobody stopped this child");
     assert_eq!(ended.reason, "error");
+}
+
+/// The quiet limit stops what the child started and not only the wait for it.
+#[tokio::test(start_paused = true)]
+async fn the_quiet_limit_cancels_the_childs_own_work() {
+    let clock = CancellationToken::new();
+    let mut silent = futures::stream::pending::<Result<AgentEvent>>();
+    let ended = next_event(&mut silent, Some(65 * MINUTE), &clock).await;
+    assert!(
+        matches!(&ended, Some(Err(("time_limit", _)))),
+        "a silent run ends at the limit"
+    );
+    assert!(clock.is_cancelled());
+}
+
+/// A person's Stop reaches the child: it finishes no further request.
+#[tokio::test]
+#[serial_test::parallel(workspace_services)]
+#[serial_test::serial(subagent_session_bus, agent_manager_pin)]
+async fn a_stop_reaches_the_child() {
+    let stop = CancellationToken::new();
+    let pressed = stop.clone();
+    let ended = run_until(
+        move |call| {
+            let pressed = pressed.clone();
+            Box::pin(async move {
+                if call == 1 {
+                    pressed.cancel();
+                }
+                match call {
+                    0..2 => works(&format!("Counted file {call}."), call),
+                    _ => says("There are 3 notes."),
+                }
+            })
+        },
+        25,
+        None,
+        Some(stop),
+    )
+    .await;
+
+    assert_eq!(ended.shown.len(), 2, "no request follows the stop");
+    assert!(ended.cancelled);
+    assert_eq!(ended.result.status, SubagentStatus::Incomplete);
+    assert_eq!(ended.reason, "cancelled");
 }
 
 /// Every sign of work starts the wait again, so a slow child may run far longer

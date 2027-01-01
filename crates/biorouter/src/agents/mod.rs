@@ -146,6 +146,7 @@ pub mod subagent_presets;
 pub mod subagent_result;
 pub mod subagent_roster;
 pub(crate) mod subagent_runtime_profile;
+mod subagent_stage;
 mod subagent_task_config;
 pub mod subagent_tool;
 pub(crate) mod todo_extension;

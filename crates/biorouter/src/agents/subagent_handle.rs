@@ -76,7 +76,7 @@ pub fn background_enabled() -> bool {
 ///
 /// Per session, not per process, on purpose: a global cap would let a busy chat
 /// evict a quiet chat's uncollected result.
-const MAX_RETAINED_FINISHED: usize = 32;
+const MAX_RETAINED_FINISHED: usize = 64;
 
 /// Belt-and-braces ceiling on collected finished handles across the registry.
 /// It is well above the per-session cap, so it only bites the pathological case
@@ -501,7 +501,7 @@ impl BackgroundSubagent {
         state.committed || state.reservations > 0
     }
 
-    fn has_unsettled_generation(&self) -> bool {
+    pub(super) fn has_unsettled_generation(&self) -> bool {
         self.is_running() || self.continuation_pending() || !self.latest_generation_collected()
     }
 

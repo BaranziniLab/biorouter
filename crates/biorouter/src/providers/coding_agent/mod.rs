@@ -205,12 +205,18 @@ pub fn native_tools_notice(bridge_url: Option<&str>) -> String {
         .map(|n| format!("`mcp__biorouter__{n}`"))
         .collect::<Vec<_>>()
         .join(", ");
+    let spawn = crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED;
+    let delegate = if names.iter().any(|name| name == spawn) {
+        format!(" To delegate, call `mcp__biorouter__{spawn}`.")
+    } else {
+        String::new()
+    };
     format!(
         "\n\n# Tools in this environment\n\n\
          Your own built-in tools are DISABLED here and calling one fails with an \
          internal error from your CLI, not from Biorouter. In particular you have \
          no native sub-agent, delegation or multi-agent tool: do not call \
-         `spawn_agent` or anything like it.\n\n\
+         `spawn_agent` or anything like it.{delegate}\n\n\
          The tools you actually have are provided over MCP by Biorouter, and they \
          are: {listed}. Use those, and if none of them fits, say so plainly \
          instead of reaching for a tool of your own. Tool names elsewhere in \

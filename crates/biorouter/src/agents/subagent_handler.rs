@@ -105,6 +105,31 @@ fn quiet_limit(extensions: &[crate::agents::extension::ExtensionConfig]) -> Opti
     )
 }
 
+/// The next event of a child's run, `None` at its end, or why the run ends
+/// without one. A child that is silent for `quiet` is stopped: cancelling
+/// `clock` also ends what it started.
+async fn next_event<T>(
+    stream: &mut (impl futures::Stream<Item = Result<T>> + Unpin),
+    quiet: Option<Duration>,
+    clock: &CancellationToken,
+) -> Option<std::result::Result<T, (&'static str, anyhow::Error)>> {
+    let next = match quiet {
+        Some(quiet) => tokio::time::timeout(quiet, stream.next()).await,
+        None => Ok(stream.next().await),
+    };
+    match next {
+        Ok(event) => event.map(|event| event.map_err(|error| ("stream_error", error))),
+        Err(_) => {
+            clock.cancel();
+            let minutes = quiet.unwrap_or_default().as_secs() / 60;
+            Some(Err((
+                "time_limit",
+                anyhow!("It gave no sign of work for {minutes} minutes, so Biorouter stopped it."),
+            )))
+        }
+    }
+}
+
 type AgentMessagesFuture = Pin<Box<dyn Future<Output = Result<ChildRun>> + Send>>;
 
 /// The decision-marker turns already present in `messages`: the turn ids of
@@ -1262,10 +1287,10 @@ fn get_agent_messages(
             max_tool_calls: None,
             budget: None,
             retry_config: workflow.retry,
-            // Subagents run at the model's default depth; a parent turn's effort
+            // Only the effort the spawn named; a parent turn's effort
             // is not inherited (its exploration caps are the parent's, not this
             // task's). BR-63.
-            reasoning_effort: None,
+            reasoning_effort: task_config.effort,
         };
 
         let mut aborted: Option<TurnAbort> = None;
@@ -1388,26 +1413,7 @@ fn get_agent_messages(
                     return Err(anyhow!("Failed to get reply from agent: {error}"));
                 }
             };
-        loop {
-            let next = match quiet {
-                Some(quiet) => tokio::time::timeout(quiet, stream.next()).await,
-                None => Ok(stream.next().await),
-            };
-            let message_result = match next {
-                Ok(None) => break,
-                Ok(Some(result)) => result.map_err(|e| ("stream_error", e)),
-                Err(_) => {
-                    clock.cancel();
-                    let minutes = quiet.unwrap_or_default().as_secs() / 60;
-                    Err((
-                        "time_limit",
-                        anyhow!(
-                            "It gave no sign of work for {minutes} minutes, so Biorouter \
-                             stopped it."
-                        ),
-                    ))
-                }
-            };
+        while let Some(message_result) = next_event(&mut stream, quiet, &clock).await {
             match message_result {
                 Ok(event) => {
                     // BR-71: glass-box — every child event is observable.
@@ -2216,6 +2222,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),
@@ -3016,6 +3023,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),
@@ -3224,6 +3232,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),

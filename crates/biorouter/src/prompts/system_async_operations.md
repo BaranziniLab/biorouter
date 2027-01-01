@@ -30,11 +30,13 @@
   a total budget of 270 seconds per script.
 {% endif %}
 {% if workspace_watch_call %}
-- Use {{ workspace_watch_call }} to wait for other conversations when you need their results.
+- Use {{ workspace_watch_call }} to wait for other conversations when you need their results. Subagents
+  you started need no watch: end your reply.
 {% else %}
 {% for capability in capabilities %}
 {% if capability.name|lower == 'workspace' and not capability.withheld_note and 'workspace_watch' in capability.directly_callable_tools %}
-- Use `workspace_watch` to wait for other conversations when you need their results.
+- Use `workspace_watch` to wait for other conversations when you need their results. Subagents
+  you started need no watch: end your reply.
 {% endif %}
 {% endfor %}
 {% endif %}

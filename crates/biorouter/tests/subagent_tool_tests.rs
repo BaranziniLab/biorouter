@@ -102,7 +102,8 @@ fn test_adhoc_tool_schema_properties() {
     let tool = create_subagent_tool(&[]);
 
     assert_eq!(tool.name, SUBAGENT_TOOL_NAME);
-    assert!(tool.description.as_ref().unwrap().contains("Ad-hoc"));
+    let description = tool.description.as_ref().unwrap();
+    assert!(description.contains("Pass instructions, subworkflow or both."));
     assert!(!tool
         .description
         .as_ref()
@@ -120,14 +121,15 @@ fn test_adhoc_tool_schema_properties() {
     assert!(props.contains_key("parameters"));
     assert!(props.contains_key("extensions"));
     assert!(props.contains_key("settings"));
-    assert!(props.contains_key("summary"));
+    assert!(!props.contains_key("summary"), "no longer offered");
 }
 
-/// BR-71 §4.5: the merged spawn tool carries the two visibility parameters
-/// Task 36 resolves. Asserted from an integration test (not just the unit one)
-/// because this is the schema an out-of-crate consumer sees.
+/// BR-71 §4.5: the merged spawn tool carries the one parameter that opens a tab.
+/// `visible` is still read from an old call but no longer offered. Asserted from
+/// an integration test (not just the unit one) because this is the schema an
+/// out-of-crate consumer sees.
 #[test]
-fn adhoc_tool_schema_carries_the_br71_visibility_params() {
+fn adhoc_tool_schema_offers_placement_and_not_visible() {
     let tool = create_subagent_tool(&[]);
 
     let props = tool
@@ -136,7 +138,7 @@ fn adhoc_tool_schema_carries_the_br71_visibility_params() {
         .unwrap()
         .as_object()
         .unwrap();
-    assert!(props.contains_key("visible"));
+    assert!(!props.contains_key("visible"));
     assert!(props.contains_key("placement"));
     assert_eq!(
         props["placement"]["enum"],

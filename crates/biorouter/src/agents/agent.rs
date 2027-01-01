@@ -54,6 +54,7 @@ use crate::agents::resource_refs::{extract_resource_refs, ResourceRefs};
 use crate::agents::retry::{RetryManager, RetryResult};
 use crate::agents::session_extensions::{tool_catalog_mutation, ToolCatalogMutation};
 use crate::agents::stall::{StallAction, StallCheckConfig, StallWatch};
+use crate::agents::subagent_stage::Stage;
 use crate::agents::subagent_task_config::TaskConfig;
 use crate::agents::subagent_tool::{handle_subagent_tool, SUBAGENT_TOOL_NAME};
 use crate::agents::types::SessionConfig;
@@ -142,21 +143,6 @@ const TRUNCATION_CONTINUATION_MESSAGE: &str = "Your previous response was cut of
 /// buy a second attempt. `MistakeTracker`'s provider-error budget cannot bound
 /// this: an empty reply is a completed request, which resets that budget.
 const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
-/// Reminders one run of the reply loop sends a model that ends its reply while
-/// subagents it started are still to collect ([`delegated_work_supervision_prompt`]).
-/// Past them the loop stops asking and collects every result into the chat
-/// itself, through the native supervision wait, then asks the model once more
-/// with the results in front of it ([`DELEGATED_RESULTS_NOTE`]). A tool call
-/// does not reset the count, so a model that answers each reminder with some
-/// other call cannot spin either; a steer the person types restarts it, as it
-/// restarts the action limit (D4a). Without the bound a model that kept
-/// answering "Done." was asked again for as long as the turn lasted (1,758
-/// requests in 180 seconds on a fake model).
-const MAX_SUPERVISION_REMINDERS: u32 = 2;
-/// Model-only note after the loop collected the delegated results itself
-/// ([`MAX_SUPERVISION_REMINDERS`]): the request ends with it rather than with
-/// the collected results, and the model is asked for the answer they were for.
-const DELEGATED_RESULTS_NOTE: &str = "The results of the subagents you started are above; Biorouter collected them for you. Use them to finish the task, then give your final answer.";
 /// Model-only note for the corrective attempt. Without it the request is the
 /// one that just came back empty.
 const EMPTY_REPLY_NOTE: &str = "Your previous reply was empty: it had no text and no tool call, so nothing reached the person. Continue the task now. Answer in text, or call the tool you need.";
@@ -2018,18 +2004,13 @@ fn prepare_coding_agent_bridge_tool(tool: &Tool) -> Tool {
         let description = bridged.description.as_deref().unwrap_or_default();
         // What the child starts with is said by the spawn tool's own schema, word for word as
         // on any other provider: the chat's capabilities and extensions, narrowed or added to
-        // per child, with a private one never given to a public child. Only the supervision
-        // contract below is the bridge's own.
+        // per child, with a private one never given to a public child.
         bridged.description = Some(
             format!(
-                "{description}\n\nCoding-agent bridge behavior: this starts a child in the \
-                 background and returns its session id. You MUST supervise it with \
-                 workspace_watch and workspace_read_conversation until it finishes; the parent \
-                 turn is not allowed to finish while the child runs. The user can open the child \
-                 from the chat's side panel and steer or stop it at any time. The child starts \
-                 with this chat's capabilities and extensions, as a subagent on any model does, \
-                 and calls them as tools whichever model it runs on; it never gets a \
-                 vendor-native shell, editor or sub-agent of its own."
+                "{description}\n\nCoding-agent bridge behavior: the user can open the child \
+                 from the chat's side panel and steer or stop it at any time. It calls this \
+                 chat's capabilities and extensions as tools whichever model it runs on; it \
+                 never gets a vendor-native shell, editor or sub-agent of its own."
             )
             .into(),
         );
@@ -2084,23 +2065,8 @@ fn outstanding_delegated_work(
         .collect()
 }
 
-/// Whether the loop may send one more supervision reminder, counting it in
-/// `sent`, or the reminders are spent ([`MAX_SUPERVISION_REMINDERS`]). A steer
-/// the person typed that is waiting (`person_steered`) restarts the count, as
-/// it restarts the action limit.
-fn take_supervision_reminder(sent: &mut u32, person_steered: bool) -> bool {
-    if *sent >= MAX_SUPERVISION_REMINDERS && person_steered {
-        *sent = 0;
-    }
-    if *sent >= MAX_SUPERVISION_REMINDERS {
-        return false;
-    }
-    *sent += 1;
-    true
-}
-
-/// What the person is told when the reminders are spent and the loop waits to
-/// collect its subagents' results itself (`titles`, oldest first).
+/// What the person is told when a reply ended and the loop waits for its
+/// subagents (`titles`, oldest first).
 fn supervision_handover_notice(titles: &[String]) -> String {
     let (results, them) = if titles.len() == 1 {
         ("Its result is", "it")
@@ -2112,29 +2078,6 @@ fn supervision_handover_notice(titles: &[String]) -> String {
         subagent_count(titles.len()),
         first_three_and_more(titles)
     )
-}
-
-fn delegated_work_supervision_prompt(parent_session_id: &str) -> Option<String> {
-    let running: Vec<_> = outstanding_delegated_work(parent_session_id)
-        .into_iter()
-        .map(|handle| handle.child_session_id.clone())
-        .collect();
-    if running.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "Your delegated subagent sessions still require supervision or result collection: {}. \
-         Continue supervising them now. \
-         Call workspace_watch for these session ids, inspect progress with \
-         workspace_read_conversation, use workspace_send_prompt with mode:\"steer\" if a running \
-         child needs correction, and use workspace_close if a child must stop. If watch reports \
-         that a completed result was shortened and remains uncollected, do not watch that \
-         completed result again: follow the exact workspace_read_conversation call in the reply \
-         so its bounded summary receipt records collection without repeating the completed watch. \
-         Do not give a final answer until every listed child has finished and you have collected \
-         its result.",
-        running.join(", ")
-    ))
 }
 
 struct NativeSupervisionClaim {
@@ -2230,8 +2173,13 @@ async fn next_native_supervision_claim(
     }
 }
 
-fn native_supervision_message(claim: &NativeSupervisionClaim) -> Result<Message> {
-    let serialized = serde_json::to_string_pretty(&claim.result)?;
+fn native_supervision_message(
+    claim: &NativeSupervisionClaim,
+    stage: &mut Stage,
+) -> Result<Message> {
+    let mut result = claim.result.clone();
+    stage.fit(&claim.handle, &mut result);
+    let serialized = serde_json::to_string_pretty(&result)?;
     let framed = crate::conversation::message::frame_workspace_injection(
         Some(&claim.handle.title),
         &serialized,
@@ -2251,7 +2199,7 @@ fn native_supervision_message(claim: &NativeSupervisionClaim) -> Result<Message>
 #[derive(Debug, PartialEq, Eq)]
 enum StructuredFinalOutputAction {
     Emit(String),
-    ContinueSupervising(String),
+    HeldForSubagents,
 }
 
 async fn take_structured_final_output_action(
@@ -2263,10 +2211,13 @@ async fn take_structured_final_output_action(
         tool.as_mut()?.final_output.take()?
     };
 
-    Some(match delegated_work_supervision_prompt(parent_session_id) {
-        Some(prompt) => StructuredFinalOutputAction::ContinueSupervising(prompt),
-        None => StructuredFinalOutputAction::Emit(final_output),
-    })
+    Some(
+        if outstanding_delegated_work(parent_session_id).is_empty() {
+            StructuredFinalOutputAction::Emit(final_output)
+        } else {
+            StructuredFinalOutputAction::HeldForSubagents
+        },
+    )
 }
 
 /// What a bridged coding agent, and the transcript card that shows its call, is
@@ -5747,10 +5698,9 @@ enum WrapUp {
     /// A per-chat or monthly usage limit is reached
     /// ([`crate::agents::usage_limit`]).
     UsageLimit,
-    /// The model ended its reply again after its supervision reminders were
-    /// spent, and its subagents' work is nothing the loop can wait for (a later
-    /// turn of their own), so the turn ends and its tail collects what still
-    /// arrives ([`MAX_SUPERVISION_REMINDERS`]).
+    /// The model ended its reply and its subagents' work is nothing the loop can
+    /// wait for (a later turn of their own), so the turn ends and its tail
+    /// collects what still arrives.
     Supervision,
 }
 
@@ -8686,7 +8636,13 @@ impl Agent {
         // Unbounded: the runner collects what the reply stream it dropped
         // left behind, whatever stopped it.
         match self
-            .next_supervision_step_until(session_id, cancel_token, false, None)
+            .next_supervision_step_until(
+                session_id,
+                cancel_token,
+                false,
+                None,
+                &mut Stage::new(session_id),
+            )
             .await?
         {
             SupervisionStep::Collected(message) | SupervisionStep::SettleTimedOut(message) => {
@@ -8716,10 +8672,17 @@ impl Agent {
         session_id: &str,
         cancel_token: Option<CancellationToken>,
         wake_for_user_steer: bool,
+        stage: &mut Stage,
     ) -> Result<SupervisionStep> {
         let deadline = self.decisions.monitors.settle_deadline(session_id);
-        self.next_supervision_step_until(session_id, cancel_token, wake_for_user_steer, deadline)
-            .await
+        self.next_supervision_step_until(
+            session_id,
+            cancel_token,
+            wake_for_user_steer,
+            deadline,
+            stage,
+        )
+        .await
     }
 
     /// [`Self::next_supervision_step`] with its bound given: `None` waits for
@@ -8730,6 +8693,7 @@ impl Agent {
         cancel_token: Option<CancellationToken>,
         wake_for_user_steer: bool,
         deadline: Option<tokio::time::Instant>,
+        stage: &mut Stage,
     ) -> Result<SupervisionStep> {
         loop {
             let steer_wake = wake_for_user_steer.then_some(self);
@@ -8742,7 +8706,7 @@ impl Agent {
             .await
             {
                 NativeSupervisionWake::Ready(claim) => {
-                    let mut message = native_supervision_message(&claim)?;
+                    let mut message = native_supervision_message(&claim, stage)?;
                     if !claim
                         .handle
                         .mark_terminal_generation_collected_if_generation(claim.generation)
@@ -16751,7 +16715,7 @@ impl Agent {
                 .await
                 .as_ref()
                 .is_some_and(|tool| tool.final_output.is_some());
-            output_waiting && delegated_work_supervision_prompt(session_id).is_none()
+            output_waiting && outstanding_delegated_work(session_id).is_empty()
         };
         let (previous_phase, _) = self.loop_phase.snapshot();
         self.loop_phase
@@ -18024,6 +17988,29 @@ impl Agent {
         })
     }
 
+    /// The bytes the answers of one stage may take together: two for each token
+    /// the window has left. English takes about four and a table about two.
+    async fn stage_room(
+        &self,
+        session_id: &str,
+        conversation: &Conversation,
+        system_prompt: &str,
+        tools: &[Tool],
+    ) -> Result<usize> {
+        let sessions = &self.config.session_manager;
+        let session = sessions.get_session(session_id, false).await?;
+        let provider = self.provider().await?;
+        let usage = crate::context_mgmt::context_usage(
+            provider.as_ref(),
+            conversation,
+            &session,
+            system_prompt,
+            tools,
+        )
+        .await?;
+        Ok(usage.limit.saturating_sub(usage.used) * 2)
+    }
+
     /// Run one mid-turn compaction: the same persisted, race-safe swap the
     /// overflow ladder uses ([`Self::swap_overflow_compaction`]), billed the
     /// same way, with the hooks and notices a turn-start compaction has. A
@@ -18266,10 +18253,10 @@ impl Agent {
             // reply (see `MAX_EMPTY_REPLY_RETRIES`).
             let mut empty_reply_retries = 0u32;
             let mut retried_duplicate_ids = false;
-            // Reminders to collect delegated work sent this reply, and whether
-            // they are spent and the next loop top hands that work to the turn's
-            // end (see `MAX_SUPERVISION_REMINDERS`).
-            let mut supervision_reminders = 0u32;
+            // What this reply has told the model about the chat's subagents.
+            let mut stage = Stage::begin(&session_config.id);
+            // The reply ended with subagents out, or with one gone wrong that no
+            // count has named: the next loop top waits for them and counts.
             let mut hand_over_supervision = false;
             // Everything this reply reads from config, resolved once — see
             // `ReplyLoopPolicy` for what each field is and why the resolution is
@@ -18376,44 +18363,16 @@ impl Agent {
                             yield AgentEvent::Message(assistant_text(final_output));
                             break;
                         }
-                        StructuredFinalOutputAction::ContinueSupervising(prompt) => {
-                            if take_supervision_reminder(
-                                &mut supervision_reminders,
-                                self.has_pending_user_direct_steer(),
-                            ) {
-                                info!("parent remains active to supervise delegated work");
-                                let (supervision, published) = persist_steering_message(
-                                    &session_manager,
-                                    &session_config.id,
-                                    prompt,
-                                )
-                                .await?;
-                                if let Some(published) = published {
-                                    yield published;
-                                }
-                                if signed_replay_context.take().is_some() {
-                                    conversation =
-                                        crate::conversation::without_bedrock_reasoning(&conversation);
-                                }
-                                conversation.push(supervision);
-                            } else {
-                                hand_over_supervision = true;
-                            }
+                        StructuredFinalOutputAction::HeldForSubagents => {
+                            hand_over_supervision = true;
                         }
                     }
                 }
 
-                // The model ended its reply again with work it delegated still to
-                // collect, and its reminders are spent. Rather than ask again (with
-                // no bound, a model that kept answering "Done." was asked for as long
-                // as the turn lasted), the loop collects that work itself: it waits
-                // for each subagent and adds its result to the chat when it is ready,
-                // then asks the model once more with the results in front of it, so
-                // the answer (and a structured final output, held back above because
-                // it was written without them) uses them. This needs no person, so a
-                // scheduled or command-line run still ends with its answer. A steer
-                // the person types ends the wait, is answered in this same turn and
-                // restarts the reminders; Stop ends the wait.
+                // The model ended its reply with subagents out. The loop waits, adds
+                // each result when it is ready, then a count, and asks the model to go
+                // on. No person is needed. A steer ends the wait and is answered in
+                // this same turn; Stop ends it too.
                 if std::mem::take(&mut hand_over_supervision) {
                     let titles: Vec<String> = outstanding_delegated_work(&session_config.id)
                         .into_iter()
@@ -18421,7 +18380,7 @@ impl Agent {
                         .collect();
                     info!(
                         subagents = titles.len(),
-                        "supervision reminders spent; the loop collects delegated work itself"
+                        "the reply ended; the loop waits for its subagents"
                     );
                     if !titles.is_empty() {
                         let text = supervision_handover_notice(&titles);
@@ -18434,11 +18393,20 @@ impl Agent {
                         .enter(crate::agents::loop_phase::LoopPhase::SupervisionWait);
                     let mut collected_any = false;
                     let mut steered = false;
+                    stage.room = boxed_off_frame(|| self.stage_room(
+                        &session_config.id,
+                        &conversation,
+                        &system_prompt,
+                        native_tools,
+                    ))
+                    .await
+                    .unwrap_or(0);
                     loop {
                         match boxed_off_frame(|| self.next_supervision_step(
                             &session_config.id,
                             cancel_token.clone(),
                             true,
+                            &mut stage,
                         ))
                         .await?
                         {
@@ -18462,24 +18430,25 @@ impl Agent {
                             SupervisionStep::Complete => break,
                         }
                     }
-                    if steered {
-                        // The steer is taken at the boundary below, before the next
-                        // request; as with the action limit, the person's typing
-                        // restarts the count.
-                        supervision_reminders = 0;
-                    } else if collected_any && !is_token_cancelled(&cancel_token) {
-                        let (note, published) = persist_steering_message(
-                            &session_manager,
-                            &session_config.id,
-                            DELEGATED_RESULTS_NOTE.to_string(),
-                        )
-                        .await?;
+                    // Before a steer is taken, so the person's words stay last.
+                    let news = collected_any || stage.has_gap();
+                    let stopped = is_token_cancelled(&cancel_token);
+                    if let Some(text) = (news && !stopped).then(|| stage.note()).flatten() {
+                        // The next request reads the answers before anything sums them up.
+                        skip_next_auto_compact = true;
+                        let (note, published) =
+                            persist_steering_message(&session_manager, &session_config.id, text)
+                                .await?;
                         if let Some(published) = published {
                             yield published;
                         }
+                        if signed_replay_context.take().is_some() {
+                            conversation =
+                                crate::conversation::without_bedrock_reasoning(&conversation);
+                        }
                         conversation.push(note);
                     }
-                    if collected_any || steered || is_token_cancelled(&cancel_token) {
+                    if news || steered || stopped {
                         continue;
                     }
                     // Nothing here the loop can wait for (a subagent in a later turn
@@ -20807,19 +20776,11 @@ impl Agent {
                         "turn ended with no tool call; finish_reason={:?}",
                         last_finish_reason
                     );
-                    let supervision_prompt =
-                        delegated_work_supervision_prompt(&session_config.id);
-                    if let Some(prompt) = supervision_prompt {
-                        if take_supervision_reminder(
-                            &mut supervision_reminders,
-                            self.has_pending_user_direct_steer(),
-                        ) {
-                            info!("parent remains active to supervise delegated work");
-                            messages_to_add.push(named(model_only_user_text(prompt)));
-                        } else {
-                            // Collected at the loop top, once this reply is stored.
-                            hand_over_supervision = true;
-                        }
+                    if !outstanding_delegated_work(&session_config.id).is_empty()
+                        || stage.has_gap()
+                    {
+                        // Collected at the loop top, once this reply is stored.
+                        hand_over_supervision = true;
                     } else {
                         let final_output_state =
                             boxed_off_frame(|| self.take_final_output(&messages_to_add)).await;
@@ -21499,11 +21460,13 @@ impl Agent {
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::SupervisionWait);
                 // `Complete` and `UserSteered` both end the wait, and so does
                 // the bound a monitor's stop set on it, once its notice is out.
+                stage.room = usize::MAX;
                 loop {
                     match boxed_off_frame(|| self.next_supervision_step(
                         &session_config.id,
                         cancel_token.clone(),
                         self.turn_exit_is_resumable(),
+                        &mut stage,
                     ))
                     .await?
                     {
@@ -29265,18 +29228,21 @@ mod tests {
         );
     }
 
+    /// A coding agent's own turn ends like any other, and the loop then waits.
+    /// So the bridge adds who can open the child and what it may call, and asks
+    /// for no watching.
     #[test]
-    fn coding_agent_bridge_requires_active_parent_supervision() {
+    fn the_bridged_spawn_asks_for_no_supervision_and_says_what_the_child_calls() {
         let spawn = bridge_test_tool("workspace__subagent");
         let attached = prepare_coding_agent_bridge_tool(&spawn);
         let description = attached.description.as_deref().unwrap_or_default();
-        assert!(description.contains("MUST supervise it"));
-        assert!(description.contains("parent turn is not allowed to finish"));
         assert!(description.contains("steer or stop it"));
-        // The child is told what it starts with, and nothing about a narrower bridged subset
+        // It says what the child calls, and nothing about a narrower bridged subset
         // it no longer has (it used to be told it could not inherit Developer).
-        assert!(description.contains("starts with this chat's capabilities and extensions"));
+        assert!(description.contains("calls this chat's capabilities and extensions as tools"));
         for retired in [
+            "supervise",
+            "workspace_watch",
             "audited",
             "cannot inherit",
             "Do not retry with one of those names",
@@ -29659,7 +29625,7 @@ mod tests {
             .as_str()
             .is_some_and(|help| help.contains("a private extension is never given")));
 
-        // The description keeps the ordinary one in front of the bridge's supervision contract,
+        // The description keeps the ordinary one in front of what the bridge adds,
         // with no preflight telling the model its child cannot run what the chat runs.
         let description = attached.description.as_deref().unwrap_or_default();
         assert!(description.starts_with(spawn.description.as_deref().unwrap_or_default()));
@@ -30237,6 +30203,14 @@ mod tests {
         }
     }
 
+    /// The chats of the subagents that still hold `parent`'s turn open.
+    fn outstanding_children(parent: &str) -> Vec<String> {
+        outstanding_delegated_work(parent)
+            .iter()
+            .map(|handle| handle.child_session_id.clone())
+            .collect()
+    }
+
     #[test]
     #[serial_test::serial(workspace_services)]
     fn a_replacement_turn_on_a_finished_child_still_blocks_parent_exit() {
@@ -30255,9 +30229,11 @@ mod tests {
         assert!(!handle.is_running(), "the original handle must be finished");
         let mark = crate::agents::subagent_handle::mark_continuation_pending(&child);
         assert!(!mark.is_empty());
-        let prompt = delegated_work_supervision_prompt(&parent)
-            .expect("the admitted continuation gap must keep the parent supervising");
-        assert!(prompt.contains(&child));
+        assert_eq!(
+            outstanding_children(&parent),
+            [child.as_str()],
+            "the admitted continuation gap must keep the parent waiting"
+        );
 
         let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
         crate::workspace_services::set_for_tests(Some(Arc::new(ReplacementTurnServices {
@@ -30268,17 +30244,21 @@ mod tests {
         crate::agents::subagent_handle::begin_child_turn(&child);
         assert!(!handle.continuation_pending());
 
-        let prompt = delegated_work_supervision_prompt(&parent)
-            .expect("the active replacement turn must keep the parent supervising");
-        assert!(prompt.contains(&child));
+        assert_eq!(
+            outstanding_children(&parent),
+            [child.as_str()],
+            "the active replacement turn must keep the parent waiting"
+        );
 
         active.store(false, std::sync::atomic::Ordering::SeqCst);
-        let prompt = delegated_work_supervision_prompt(&parent)
-            .expect("an idle replacement result remains uncollected");
-        assert!(prompt.contains(&child));
+        assert_eq!(
+            outstanding_children(&parent),
+            [child.as_str()],
+            "an idle replacement result remains uncollected"
+        );
         assert!(handle.mark_collected_if_generation(handle.child_turn_generation()));
         assert!(
-            delegated_work_supervision_prompt(&parent).is_none(),
+            outstanding_children(&parent).is_empty(),
             "collecting the latest idle generation releases the parent"
         );
     }
@@ -30302,18 +30282,12 @@ mod tests {
         mark.commit();
 
         let final_output = armed_structured_final_output(r#"{"result":"too early"}"#);
-        let action = take_structured_final_output_action(&final_output, &parent)
-            .await
-            .expect("structured output must be intercepted");
-        let StructuredFinalOutputAction::ContinueSupervising(prompt) = action else {
-            panic!("continuation-pending work must block structured final output");
-        };
-        assert!(prompt.contains(&child));
-        assert!(prompt.contains("workspace_watch"));
-        assert!(prompt.contains("workspace_read_conversation"));
-        assert!(prompt.contains("do not watch that completed result again"));
-        assert!(prompt.contains("bounded summary receipt"));
-        assert!(prompt.contains("workspace_close"));
+        assert_eq!(
+            take_structured_final_output_action(&final_output, &parent).await,
+            Some(StructuredFinalOutputAction::HeldForSubagents),
+            "continuation-pending work must block structured final output"
+        );
+        assert_eq!(outstanding_children(&parent), [child.as_str()]);
         assert!(handle.continuation_pending());
         assert!(
             final_output
@@ -30341,7 +30315,7 @@ mod tests {
             .final_output = Some(r#"{"result":"still too early"}"#.to_string());
         assert!(matches!(
             take_structured_final_output_action(&final_output, &parent).await,
-            Some(StructuredFinalOutputAction::ContinueSupervising(_))
+            Some(StructuredFinalOutputAction::HeldForSubagents)
         ));
 
         active.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -30353,7 +30327,7 @@ mod tests {
             .final_output = Some(r#"{"result":"finished but unread"}"#.to_string());
         assert!(matches!(
             take_structured_final_output_action(&final_output, &parent).await,
-            Some(StructuredFinalOutputAction::ContinueSupervising(_))
+            Some(StructuredFinalOutputAction::HeldForSubagents)
         ));
 
         assert!(handle.mark_collected_if_generation(handle.child_turn_generation()));
@@ -30506,7 +30480,7 @@ mod tests {
             crate::agents::subagent_result::SubagentResult::from_error("STEERED_CLAUDE"),
         );
         assert!(steered_generation > initial_generation);
-        assert!(delegated_work_supervision_prompt(&parent).is_some());
+        assert_eq!(outstanding_children(&parent), [child.as_str()]);
 
         crate::agents::subagent_handle::begin_parent_closing(&parent);
         let NativeSupervisionWake::Ready(claim) =
@@ -30518,7 +30492,7 @@ mod tests {
         assert!(claim.result.summary.contains("STEERED_CLAUDE"));
         assert!(handle.mark_terminal_generation_collected_if_generation(claim.generation));
 
-        assert!(delegated_work_supervision_prompt(&parent).is_none());
+        assert!(outstanding_children(&parent).is_empty());
         assert!(matches!(
             next_native_supervision_claim(&parent, &None, None, None).await,
             NativeSupervisionWake::Complete
@@ -30691,32 +30665,6 @@ mod tests {
         assert_eq!(one_line_name(&"x".repeat(90)).chars().count(), 80);
     }
 
-    /// The supervision reminders are bounded per reply, a tool call does not
-    /// buy more, and only a steer the person typed restarts the count.
-    #[test]
-    fn supervision_reminders_are_bounded_and_a_person_steer_restarts_them() {
-        let mut sent = 0;
-        for _ in 0..MAX_SUPERVISION_REMINDERS {
-            assert!(take_supervision_reminder(&mut sent, false));
-        }
-        assert!(!take_supervision_reminder(&mut sent, false), "spent");
-        assert!(
-            !take_supervision_reminder(&mut sent, false),
-            "and stays spent"
-        );
-        assert!(
-            take_supervision_reminder(&mut sent, true),
-            "a steer the person typed restarts the count"
-        );
-        assert_eq!(sent, 1);
-        let mut fresh = 0;
-        assert!(
-            take_supervision_reminder(&mut fresh, true),
-            "a steer before the bound changes nothing"
-        );
-        assert_eq!(fresh, 1);
-    }
-
     /// A monitor a turn has said it did not check is named once that turn,
     /// per chat; the next turn names it again, and with no decision turn to
     /// tell turns apart every one is named.
@@ -30765,20 +30713,22 @@ mod tests {
             CancellationToken::new(),
         );
 
-        let prompt = delegated_work_supervision_prompt(&parent)
-            .expect("a running child must block the parent's exit");
-        assert!(prompt.contains(&child));
-        assert!(prompt.contains("workspace_watch"));
-        assert!(prompt.contains("workspace_read_conversation"));
+        assert_eq!(
+            outstanding_children(&parent),
+            [child.as_str()],
+            "a running child must block the parent's exit"
+        );
 
         handle.complete(crate::agents::subagent_result::SubagentResult::from_error(
             "test complete",
         ));
-        let prompt = delegated_work_supervision_prompt(&parent)
-            .expect("a completed but uncollected child must still block the parent's exit");
-        assert!(prompt.contains(&child));
+        assert_eq!(
+            outstanding_children(&parent),
+            [child.as_str()],
+            "a completed but uncollected child must still block the parent's exit"
+        );
         assert!(handle.mark_collected_if_generation(handle.child_turn_generation()));
-        assert!(delegated_work_supervision_prompt(&parent).is_none());
+        assert!(outstanding_children(&parent).is_empty());
     }
 
     #[tokio::test]
@@ -30802,13 +30752,10 @@ mod tests {
         assert!(!handle.latest_generation_collected());
 
         let final_output = armed_structured_final_output(r#"{"result":"too early"}"#);
-        let action = take_structured_final_output_action(&final_output, &parent)
-            .await
-            .expect("structured output must be intercepted");
-        assert!(matches!(
-            action,
-            StructuredFinalOutputAction::ContinueSupervising(_)
-        ));
+        assert_eq!(
+            take_structured_final_output_action(&final_output, &parent).await,
+            Some(StructuredFinalOutputAction::HeldForSubagents)
+        );
 
         let completed_generation = handle.child_turn_generation();
         assert!(handle.mark_collected_if_generation(completed_generation));

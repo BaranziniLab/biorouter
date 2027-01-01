@@ -72,9 +72,8 @@ pub const DEFAULT_MAX_INFLIGHT_SUBAGENTS: usize = 64;
 // permit and are running, i.e. **56**. Nothing measured that depth, nothing
 // refused on it, and nothing reported it.
 //
-// That transitive bound is not one to rest on, for one specific reason: the
-// in-flight refusal's own text ends "…or raise BIOROUTER_SUBAGENT_MAX_INFLIGHT."
-// An operator (or a model reading its own tool error) who follows that advice
+// That transitive bound is not one to rest on, for one specific reason: an
+// operator who sets BIOROUTER_SUBAGENT_MAX_INFLIGHT
 // raises the *only* thing bounding the queue, and the pending side becomes
 // genuinely unbounded — `BIOROUTER_SUBAGENT_MAX_INFLIGHT=100000` buys a queue
 // of 99_992 parked spawns, each one an unreturned tool call with no session
@@ -391,8 +390,7 @@ impl ChildVisibility {
             ChildVisibility::Background => format!(
                 "Subagent {child_session_id} is running in the background. No tab was opened: \
                  it is listed in this chat's side panel, where the user can follow its progress \
-                 and open it as a tab if they want to. Supervise it with workspace_watch and \
-                 workspace_read_conversation. Never say a tab opened."
+                 and open it as a tab if they want to. Never say a tab opened."
             ),
             ChildVisibility::Visible | ChildVisibility::OptedOut => String::new(),
         }
@@ -872,12 +870,10 @@ async fn announce_open_frame(
 /// because a parent reads this summary as a report of finished work, so a
 /// question buried under four sections of completed steps reads as done.
 const SUMMARY_INSTRUCTIONS: &str = r#"
-Important: Your parent agent will only receive your final message as a summary of your work.
-Make sure your last message provides a comprehensive summary of:
-- What you were asked to do
-- What actions you took
-- The results or outcomes
-- Any important findings or recommendations
+Important: Your parent agent receives only your final message.
+Start that message with the answer, in the form the task asks for. Then say:
+- What it rests on: the files, sources or data you used, and the path of anything you wrote
+- What you did not check or did not finish
 - Anything you had to guess, and anything you could not resolve at all
 
 If the task was ambiguous and you stopped rather than guess, your opening line must begin with the word `BLOCKED:`
@@ -885,8 +881,6 @@ and then ask the one question your parent needs to answer; name the candidates y
 first word is what tells your parent the run is blocked rather than finished, so without it your question is filed as
 a report of completed work. If you had to guess to finish something you could not undo, say that in the opening line
 too. Do not leave either of those for the end.
-
-Be concise but complete.
 "#;
 
 /// Appended to EVERY spawned child's instructions — ad-hoc and subworkflow
@@ -1040,6 +1034,7 @@ pub struct SubagentSettings {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub temperature: Option<f32>,
+    pub effort: Option<crate::agents::effort::ReasoningEffort>,
 }
 
 /// How many of one provider's model names the `settings.provider` description
@@ -1201,7 +1196,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
         "properties": {
             "instructions": {
                 "type": "string",
-                "description": "Instructions for the subagent. Required for ad-hoc tasks. For predefined tasks, adds additional context. The subagent CANNOT see this conversation, so resolve every referent before you delegate: write out the absolute paths, names and values you mean instead of \"it\", \"the other one\", \"that file\" or \"the same as before\". You can resolve them in one cheap step because you have the history and the user; the subagent has neither. A subagent that cannot tell what the task points at is told to stop and ask rather than guess: it comes back with status `blocked`, having changed nothing, so an unresolved referent costs a whole round trip, and one that merely LOOKS resolvable may be resolved wrongly and written to disk."
+                "description": "The task, for a reader who CANNOT see this conversation. Required for ad-hoc tasks; adds context to a predefined one. Give the goal, the one piece it owns, the absolute paths, names and values, what to leave alone, and the form of the answer. Never write a loose referent such as \"it\" or \"that file\": the subagent must stop and ask. A long shared brief can go in a file that each call names."
             },
             "subworkflow": {
                 "type": "string",
@@ -1242,23 +1237,15 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
                 "properties": {
                     "provider": {"type": "string", "description": provider_description},
                     "model": {"type": "string", "description": model_description},
-                    "temperature": {"type": "number", "description": "Override temperature"}
+                    "temperature": {"type": "number", "description": "Override temperature"},
+                    "effort": {"type": "string", "enum": ["quick", "normal", "deep"], "description": "Thinking effort. quick also halves the subagent's action limit; deep doubles it."}
                 },
-                "description": "Override model/provider settings."
-            },
-            "summary": {
-                "type": "boolean",
-                "default": true,
-                "description": "If true (default), return only the subagent's final summary."
-            },
-            "visible": {
-                "type": "boolean",
-                "description": "OMIT this field. A subagent runs in the background by default and opens no tab: it is listed in this chat's side panel, where the user can follow its status and open it as a tab whenever they want. Pass true ONLY when the user asks to watch a subagent in its own tab. There is no reason to pass false: the background is already the default, and false only removes the badge that marks a tab the user opens later as this chat's subagent."
+                "description": "The model and thinking effort of this one subagent: for example a light model to read, a strong one for a hard piece, another maker's for a check."
             },
             "placement": {
                 "type": "string",
                 "enum": ["tab", "split", "window"],
-                "description": "OMIT this unless the user asked to watch the subagent in its own tab. Passing it opens a tab (it implies visible: true): \"tab\" (opens in the background, never steals focus), \"split\" or \"window\"."
+                "description": "OMIT this unless the user asks to watch the subagent in its own tab: \"tab\" (opens in the background), \"split\" or \"window\"."
             },
             "phase": {
                 "type": "string",
@@ -1267,7 +1254,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "role": {
                 "type": "string",
                 "maxLength": MAX_ROLE_CHARS,
-                "description": "A short label for what this subagent does, shown beside it in the side panel (for example \"reviewer\" or \"data loader\"). At most 40 characters; a longer label is cut."
+                "description": "The piece this subagent owns, in at most 40 characters (for example \"paper 07\" or \"check of table 2\"). It names the subagent in the side panel and in the results."
             },
             "preset": {
                 "type": "string",
@@ -1344,7 +1331,7 @@ mod delegation_restraint_tests {
             .find("WHEN THE USER ASKS FOR A SUBAGENT")
             .expect("an explicit request must be addressed, or restraint reads as refusal");
         let restraint = desc
-            .find("DELEGATE ONLY WHAT YOU CANNOT DO HERE")
+            .find("Do one small job yourself")
             .expect("the description must say when NOT to delegate");
         assert!(
             ask < restraint,
@@ -1367,35 +1354,29 @@ mod delegation_restraint_tests {
 
 pub(crate) fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     let mut desc = String::from(
-        "Delegate independent work to a subagent.\n\n\
-         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. This outranks the restraint below.\n\
-         OTHERWISE, DELEGATE ONLY WHAT YOU CANNOT DO HERE: work needing separate context or tools. \
-         Use your own tools for work you can finish here. If no tool or extension here can do \
-         the work, ask whether to delegate and do not re-delegate a task that already failed to dispatch.\n\n\
-         Ad-hoc: pass instructions. Predefined: pass subworkflow. Pass both to add context.\n\
-         A subagent starts with this chat's setup. Use add_extensions/remove_extensions \
-         or add_skills/remove_skills for overrides. Use extensions to restrict the list. \
-         Without settings.provider or settings.model, it uses the default worker or this chat's model.\n\n\
-         Subagents run in the BACKGROUND by default and appear in the side panel. Leave visible, placement \
-         and extensions unset for that setup. Use visible: true only on request. Confirm a tab only \
-         if the result says one opened. Give each child a short role and, if workspace_orchestrate \
-         set a plan, its phase. Use `monitors` for decision-model steering or stopping.\n\n\
-         A subagent has NO view of this conversation. Name the actual files, paths and values. \
-         An ambiguous task returns status `blocked`: the child stopped, changed nothing and asks \
-         for clarification. Blocked is not a failure and not a completed task. Resolve the question \
-         from context or tools, then call this tool again with the answer written out in full. \
-         Otherwise put the question to the user and wait. Do not pick a candidate, do not delegate \
-         again with a guess, and do not do the work yourself instead.\n\n\
-         For parallel work, make multiple subagent calls in the same message.",
+        "Start a subagent. It runs in the background, is listed in the side panel, \
+         starts with this chat's setup (the other fields change that) and has NO view of \
+         this conversation.\n\n\
+         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. This outranks the rest. Otherwise \
+         delegate when work splits into independent pieces, is more reading than this \
+         chat should hold, or needs a check by someone who did not do it. Do one small \
+         job yourself, and do not re-delegate a task that already failed to dispatch.\n\n\
+         Work in stages:\n\
+         1. Look first. Say in a line which stages you plan, and list every piece of the \
+         next one.\n\
+         2. Start one subagent per piece, all in one message, with the piece's name in \
+         role. Only one may change a given file. If all could fail for the same reason, \
+         run one first.\n\
+         3. End your reply. Biorouter waits, then adds every answer here with a count of \
+         what is missing.\n\
+         4. Start a missing piece again once. If it fails again, report it as not done.\n\
+         5. Have other subagents check what matters against the sources, then start the \
+         next stage.\n\n\
+         Pass instructions, subworkflow or both. Status `blocked` is a question: answer \
+         it in a new call that repeats the whole brief, or ask the user. Do not guess, \
+         and do not do the work yourself instead.",
     );
     desc.push_str(&concurrency_sentence());
-
-    desc.push_str(
-        "\n\nThe child starts in the background and this call returns its session id \
-         immediately. You MUST supervise it with `workspace_watch` and \
-         `workspace_read_conversation` until it finishes; use `workspace_close` to stop it. \
-         Do not give a final answer while a delegated child is still running.",
-    );
 
     if !sub_workflows.is_empty() {
         desc.push_str("\n\nAvailable subworkflows:");
@@ -1432,9 +1413,7 @@ fn concurrency_sentence() -> String {
     let running = max_concurrent_subagents();
     let total = max_inflight_subagents().min(running.saturating_add(max_pending_subagents()));
     format!(
-        " Up to {running} subagents run at once; the rest wait in a queue and start as slots \
-         free (at most {total} running and queued in all), so you can start that many in one \
-         message."
+        " Up to {running} subagents run at once; the rest wait in a queue ({total} at a time in all)."
     )
 }
 
@@ -2379,6 +2358,10 @@ async fn execute_subagent(
         &params,
     )
     .await?;
+    task_config.effort = params
+        .settings
+        .as_ref()
+        .and_then(|settings| settings.effort);
 
     // Fork-bomb guard: count this spawn, refuse if too many are already in
     // flight, then throttle concurrency — and, if every concurrency slot is
@@ -2398,10 +2381,11 @@ async fn execute_subagent(
         return Err(ErrorData {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!(
-                "Subagent limit reached: {inflight_count} already in flight (max {max_inflight}). \
-                 Wait for running subagents to finish, or raise BIOROUTER_SUBAGENT_MAX_INFLIGHT."
+                "Not started: {max_inflight} subagents are running or queued. End your reply, \
+                 then start this one."
             )),
-            data: None,
+            // So that the failure guard does not count it (`counts_for`).
+            data: Some(json!({"kind": "transient"})),
         });
     }
 
@@ -3061,7 +3045,7 @@ async fn spawn_background_subagent(
     child_privacy: &ChildPrivacy,
 ) -> CallToolResult {
     let summary = params.summary;
-    let title = background_title(&workflow);
+    let title = (params.role.clone()).unwrap_or_else(|| background_title(&workflow));
     let cancel = CancellationToken::new();
     let handle = BackgroundSubagent::register_initializing(
         task_config.parent_session_id.clone(),
@@ -3129,7 +3113,6 @@ async fn spawn_background_subagent(
     }));
 
     let mut text = background_started_message(
-        &handle.id,
         &handle.child_session_id,
         &visibility.parent_note(&handle.child_session_id),
     );
@@ -3270,18 +3253,10 @@ async fn recover_unsettled_initial_inputs(
 /// (which is where Task 36 otherwise appends the note) is not reachable here:
 /// without this argument, the model is never told WHY a fan-out's fifth child
 /// has no tab, which is precisely the case the cap exists for.
-fn background_started_message(
-    handle_id: &str,
-    child_session_id: &str,
-    visibility_note: &str,
-) -> String {
+fn background_started_message(child_session_id: &str, visibility_note: &str) -> String {
     let mut text = format!(
-        "Subagent started in the background (handle `{handle_id}`, session \
-         `{child_session_id}`). It keeps working while you do.\n\
-         - Wait for it: workspace_watch {{\"session_ids\": [\"{child_session_id}\"]}}\n\
-         - Check on it: workspace_read_conversation {{\"session_id\": \"{child_session_id}\", \
-         \"view\": \"summary\"}}\n\
-         - Stop it: workspace_close {{\"session_id\": \"{child_session_id}\", \"scope\": \"turn\"}}"
+        "Subagent started in the background (session `{child_session_id}`). Its answer is \
+         added here after you end your reply, unless it is stopped or Biorouter restarts."
     );
     if !visibility_note.is_empty() {
         text.push_str("\n\n");
@@ -5759,16 +5734,15 @@ mod tests {
     }
 
     /// The background default's note is what stops the parent telling the
-    /// user "I opened a tab for it": it says no tab opened, where the child is,
-    /// and how to supervise it.
+    /// user "I opened a tab for it": it says no tab opened and where the child
+    /// is. It names no tool to wait with, because the reply's end does that.
     #[test]
-    fn the_background_note_points_at_the_side_panel_and_the_supervision_tools() {
+    fn the_background_note_points_at_the_side_panel_and_at_no_tool() {
         let note = ChildVisibility::Background.parent_note("child-bg");
         assert!(note.contains("child-bg"), "got: {note}");
         assert!(note.contains("No tab was opened"), "got: {note}");
         assert!(note.contains("side panel"), "got: {note}");
-        assert!(note.contains("workspace_watch"), "got: {note}");
-        assert!(note.contains("workspace_read_conversation"), "got: {note}");
+        assert!(!note.contains("workspace_"), "got: {note}");
         assert!(note.contains("Never say a tab opened"), "got: {note}");
         assert!(!ChildVisibility::Background.is_visible());
     }
@@ -5830,7 +5804,7 @@ mod tests {
                 reason: "no GUI attached".to_string(),
             },
         ] {
-            let mut text = background_started_message("sub_1", child, &v.parent_note(child));
+            let mut text = background_started_message(child, &v.parent_note(child));
             for note in [
                 dropped_extension_note(&["spoke_agent".to_string()]),
                 cross_affiliation_drop_note(&[(
@@ -6462,52 +6436,38 @@ mod tests {
         crate::workspace_services::clear_test_override();
     }
 
-    /// What the `visible` and `placement` fields TELL the model, since a model
-    /// reads a JSON-Schema `description` as instructions.
+    /// What the `placement` field TELLS the model, since a model reads a
+    /// JSON-Schema `description` as instructions, and that it stands alone.
     ///
     /// History, so the next edit does not undo either half. D6 measured 4 of 4
     /// spawns sending `visible: false` when the wording offered "pass false to
     /// run it silently" as a tidiness option, while every child got a tab by
     /// default. The side panel moved the default to the background, so the
-    /// failure to guard against is now the opposite one: a model passing
-    /// `visible: true` (or a `placement`) on every spawn and filling the tab
-    /// strip. So the field says to omit it, that the background is the default
-    /// and where the child is instead, and that `true` is for one case only.
+    /// failure to guard against is now the opposite one: a model asking for a
+    /// tab on every spawn and filling the tab strip. So `visible` is no longer
+    /// offered (an old call that sends it still works), and `placement` says to
+    /// omit it and that a tab is for one case only.
     #[test]
-    fn the_visible_field_presents_the_background_as_the_norm_and_a_tab_as_an_ask() {
+    fn the_schema_presents_the_background_as_the_norm_and_a_tab_as_an_ask() {
         let tool = create_subagent_tool(&[]);
         let schema = &tool.input_schema;
-        let visible = schema["properties"]["visible"]["description"]
-            .as_str()
-            .expect("visible has a description")
-            .to_lowercase();
+        for gone in ["visible", "summary"] {
+            assert!(schema["properties"].get(gone).is_none(), "{gone} is back");
+        }
+        let old: SubagentParams =
+            serde_json::from_value(json!({"instructions": "x", "visible": true, "summary": false}))
+                .expect("a call in the old form still works");
+        assert_eq!((old.visible, old.summary), (Some(true), false));
 
-        // The instruction is to leave it alone…
-        assert!(
-            visible.contains("omit"),
-            "the field must tell the model to omit it: {visible}"
-        );
-        // …because the background, with the side panel, is the default…
-        assert!(visible.contains("background by default"), "got: {visible}");
-        assert!(visible.contains("side panel"), "got: {visible}");
-        // …and a tab is for one case: the user asked to watch it.
-        assert!(
-            visible.contains("only when the user asks"),
-            "got: {visible}"
-        );
-        // The wording that was measured producing 4-of-4 opt-outs.
-        assert!(
-            !visible.contains("pass false to run it silently"),
-            "the old invitation is back: {visible}"
-        );
-
-        // `placement` opens a tab, so it carries the same restraint.
         let placement = schema["properties"]["placement"]["description"]
             .as_str()
             .expect("placement has a description")
             .to_lowercase();
         assert!(placement.contains("omit"), "got: {placement}");
-        assert!(placement.contains("visible: true"), "got: {placement}");
+        assert!(
+            placement.contains("unless the user asks to watch"),
+            "got: {placement}"
+        );
 
         // Same defect, same spawn: `extensions: []` was volunteered too.
         let extensions = schema["properties"]["extensions"]["description"]
@@ -6524,7 +6484,7 @@ mod tests {
         // per-field one, says it as well, and no longer promises a tab.
         let desc = tool.description.as_ref().unwrap().to_lowercase();
         assert!(
-            desc.contains("run in the background by default"),
+            desc.contains("it runs in the background"),
             "the top-level description must state the norm: {desc}"
         );
         assert!(desc.contains("side panel"), "got: {desc}");
@@ -6586,18 +6546,27 @@ mod tests {
             instructions.contains("referent"),
             "the field must name what has to be resolved: {instructions}"
         );
-        for pronoun in ["\"it\"", "\"the other one\""] {
+        for pronoun in ["\"it\"", "\"that file\""] {
             assert!(
                 instructions.contains(pronoun),
-                "the field must show {pronoun}, the exact shape that caused the incident: \
+                "the field must show {pronoun}, the shape that caused the incident: \
                  {instructions}"
             );
         }
         // And the cost, which is what makes it worth a step rather than a nicety.
         assert!(
-            instructions.contains("stop and ask") || instructions.contains("round trip"),
+            instructions.contains("stop and ask"),
             "the field must state what an unresolved referent costs: {instructions}"
         );
+        // What to write instead, and what else the child cannot know.
+        for part in [
+            "the absolute paths, names and values",
+            "the one piece it owns",
+            "what to leave alone",
+            "the form of the answer",
+        ] {
+            assert!(instructions.contains(part), "{part}: {instructions}");
+        }
 
         // The top-level description, which models weight more heavily than a
         // per-field one, says it as well.
@@ -6605,10 +6574,6 @@ mod tests {
         assert!(
             desc.contains("no view of this conversation"),
             "the tool description must state the child's blindness: {desc}"
-        );
-        assert!(
-            desc.contains("name the actual files"),
-            "the tool description must say what to write instead: {desc}"
         );
     }
 
@@ -6700,52 +6665,28 @@ mod tests {
         let tool = create_subagent_tool(&[]);
         let desc = flatten_prose(tool.description.as_ref().expect("tool has a description"));
 
+        // The status the parent sees, and that it is a question: not a failure
+        // and not finished work, the two a model would file it under.
         assert!(
-            desc.contains("returns status `blocked`"),
-            "the description must name the status the parent will see: {desc}"
-        );
-        assert!(
-            desc.contains("changed nothing"),
-            "the parent must know no edit happened, or it cannot tell this from a no-op run: \
-             {desc}"
-        );
-        assert!(
-            desc.contains("blocked is not a failure and not a completed task"),
-            "left unsaid, a model files it under one of the two it already knows: {desc}"
+            desc.contains("status `blocked` is a question"),
+            "the description must name the status and what it is: {desc}"
         );
         // The two responses, cheap one first.
+        let answer = desc.find("answer it in a new call that repeats the whole brief");
+        let ask = desc.find("or ask the user");
         assert!(
-            desc.contains("call this tool again with the answer written out in full"),
-            "the parent can often settle the question itself; that path must be named: {desc}"
+            answer.is_some() && answer < ask,
+            "the parent can often settle the question itself, and the user is next: {desc}"
         );
+        // And what it actually did instead: it picked a candidate, and it made
+        // the edits itself.
         assert!(
-            desc.contains("put the question to the user and wait"),
-            "the question has to reach the user when the parent cannot settle it: {desc}"
-        );
-        // And the three things it actually did instead.
-        assert!(
-            desc.contains("do not pick a candidate"),
+            desc.contains("do not guess"),
             "the measured failure was picking: {desc}"
-        );
-        assert!(
-            desc.contains("do not delegate again with a guess"),
-            "re-delegating with a guess costs another round trip and still guesses: {desc}"
         );
         assert!(
             desc.contains("do not do the work yourself instead"),
             "the parent overriding the child IS the regression this guards: {desc}"
-        );
-
-        // The per-field description agrees, so a model that reads only the
-        // field it is filling in gets the same story.
-        let instructions = flatten_prose(
-            tool.input_schema["properties"]["instructions"]["description"]
-                .as_str()
-                .expect("instructions has a description"),
-        );
-        assert!(
-            instructions.contains("status `blocked`"),
-            "the instructions field must name the same status: {instructions}"
         );
     }
 
@@ -6783,7 +6724,7 @@ mod tests {
         let workflow = build_workflow(&params, &HashMap::new()).expect("ad-hoc workflow");
         let instructions = workflow.instructions.expect("instructions");
         assert!(
-            !instructions.contains("comprehensive summary"),
+            !instructions.contains("receives only your final message"),
             "the fixture must really have summary off, or it proves nothing: \
              {instructions}"
         );
@@ -6896,8 +6837,8 @@ mod tests {
         let tool = create_subagent_tool(&[]);
         assert_eq!(tool.name, "subagent");
         let description = tool.description.as_deref().unwrap();
-        assert!(description.len() <= 2_200, "{}", description.len());
-        assert!(description.contains("Ad-hoc"));
+        assert!(description.len() <= 1_750, "{}", description.len());
+        assert!(description.contains("Pass instructions, subworkflow or both."));
         assert!(!tool
             .description
             .as_ref()
@@ -7039,12 +6980,71 @@ mod tests {
         assert_eq!(params.role.as_deref(), Some("reader"));
     }
 
+    /// The receipt names the child by the id every workspace tool takes, and
+    /// says how the answer arrives: at the reply's end, with no call to make.
     #[test]
-    fn the_background_result_points_at_workspace_watch_not_subagent_status() {
-        let text = background_started_message("sub_1", "child-session-id", "");
-        assert!(text.contains("workspace_watch"));
-        assert!(text.contains("child-session-id"));
-        assert!(!text.contains("subagent_status"));
+    fn the_background_result_says_the_answer_comes_when_the_reply_ends() {
+        let text = background_started_message("child-session-id", "");
+        assert!(text.contains("session `child-session-id`"), "{text}");
+        assert!(
+            text.contains("added here after you end your reply"),
+            "{text}"
+        );
+        assert!(
+            text.contains("unless it is stopped or Biorouter restarts"),
+            "a promise the restart breaks must say so: {text}"
+        );
+        assert!(!text.contains("workspace_"), "{text}");
+    }
+
+    /// No text a model reads asks it to supervise: that is what made models
+    /// poll. The stages and the reply's end are what the description teaches.
+    #[test]
+    fn the_description_teaches_stages_and_no_supervision() {
+        let tool = create_subagent_tool(&[]);
+        let all = serde_json::to_string(&tool).expect("the tool as the model gets it");
+        assert!(!all.to_lowercase().contains("supervise"), "{all}");
+        assert!(!all.contains("workspace_watch"), "{all}");
+        let desc = flatten_prose(tool.description.as_ref().expect("tool has a description"));
+        for step in [
+            "1. look first. say in a line which stages you plan, and list every piece of the next one.",
+            "2. start one subagent per piece, all in one message, with the piece's name in role.",
+            "3. end your reply. biorouter waits, then adds every answer here with a count of what is missing.",
+            "4. start a missing piece again once. if it fails again, report it as not done.",
+            "5. have other subagents check what matters against the sources, then start the next stage.",
+        ] {
+            assert!(desc.contains(step), "{step}\n{desc}");
+        }
+    }
+
+    /// A spawn names the thinking effort of its child, in the words the effort
+    /// setting already has, and the schema offers no other.
+    #[test]
+    fn settings_effort_is_offered_and_read() {
+        use crate::agents::effort::ReasoningEffort;
+
+        let tool = create_subagent_tool(&[]);
+        let offered = &tool.input_schema["properties"]["settings"]["properties"]["effort"]["enum"];
+        let read: Vec<Option<ReasoningEffort>> = offered
+            .as_array()
+            .expect("the efforts offered")
+            .iter()
+            .map(|effort| {
+                let params: SubagentParams = serde_json::from_value(
+                    json!({"instructions": "x", "settings": {"effort": effort}}),
+                )
+                .expect("an offered effort is read");
+                params.settings.and_then(|settings| settings.effort)
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                Some(ReasoningEffort::Quick),
+                Some(ReasoningEffort::Normal),
+                Some(ReasoningEffort::Deep)
+            ]
+        );
     }
 
     /// Decision 26: when a child goes to the background because the 4-tab cap
@@ -7055,7 +7055,7 @@ mod tests {
     fn a_capped_background_start_tells_the_parent_why() {
         let note = "child-session-id is running in the background (you already have \
                     4 subagent tabs open, which is the limit). Find it in History.";
-        let text = background_started_message("sub_2", "child-session-id", note);
+        let text = background_started_message("child-session-id", note);
         assert!(text.contains("background"));
         assert!(text.contains("History"));
     }
@@ -7211,7 +7211,7 @@ mod tests {
 
         let task = with.find("implement the parser").unwrap();
         let handoff = with.find("Results from earlier phases").unwrap();
-        let summary = with.find("Your parent agent will only receive").unwrap();
+        let summary = with.find("Your parent agent receives only").unwrap();
         let steer = with
             .find(crate::agents::workspace_extension::SUPERVISOR_STEER_TAG)
             .unwrap();
@@ -7490,7 +7490,7 @@ mod tests {
             .find("Repair the tab handling")
             .expect("its own task");
         let contract = system
-            .find("Your parent agent will only receive your final message")
+            .find("Your parent agent receives only your final message")
             .expect("the summary contract");
         assert!(task < block && block < contract, "{system}");
     }
@@ -11207,8 +11207,11 @@ decision_settings:
         let rendered = monitors.to_string();
         assert!(!rendered.contains("$ref"), "{rendered}");
         assert!(!rendered.contains("$schema"), "{rendered}");
-        let description = tool.description.as_deref().unwrap_or_default();
-        assert!(description.contains("`monitors`"), "{description}");
+        let description = monitors["description"].as_str().unwrap_or_default();
+        assert!(
+            description.contains("decision-model monitors the subagent starts with"),
+            "{description}"
+        );
     }
 
     /// A Claude Code or Codex child is judged by the rules every child is judged

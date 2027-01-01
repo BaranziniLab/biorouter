@@ -5,6 +5,10 @@
 //! ones a user asks of a delegating agent: did the child run, did its result come
 //! back attached to *its own* call, does a failure surface honestly, and does
 //! cancelling the parent take the children with it.
+//!
+//! The queue of subagents (64 running or queued) is the process's, so the tests that
+//! need most of it run alone: they are `serial` and every other one `parallel` under
+//! `subagent_queue`.
 
 biorouter::sandbox_this_test_binary!();
 
@@ -303,16 +307,12 @@ fn spawn_receipts(messages: &[Message]) -> Vec<SpawnReceipt> {
                 "spawn {call_id} must return the background contract: {text}"
             );
             assert!(
-                text.contains(&handle),
-                "spawn omitted handle {handle}: {text}"
-            );
-            assert!(
                 text.contains(&child_session_id),
                 "spawn omitted child session {child_session_id}: {text}"
             );
             assert!(
-                text.contains("workspace_watch") && text.contains("workspace_read_conversation"),
-                "spawn must teach the parent how to collect the child: {text}"
+                text.contains("end your reply") && !text.contains("workspace_watch"),
+                "spawn must say how the answer comes, and that is no watch: {text}"
             );
 
             Some(SpawnReceipt {
@@ -464,6 +464,7 @@ async fn collect_delegations(
 /// SUB: a single delegation runs the child and returns its summary, attached to
 /// the call that asked for it.
 #[tokio::test]
+#[serial_test::parallel(subagent_queue)]
 async fn a_single_subagent_runs_and_returns_its_own_summary() {
     let h = harness(vec![call("only", Call::sub("solo", "ok:solo"))]).await;
     let messages = drain(&h.agent, &h.session_id)
@@ -497,6 +498,7 @@ async fn a_single_subagent_runs_and_returns_its_own_summary() {
 /// daemon restart, when the in-memory handle is gone), and nothing was written
 /// onto the PARENT's row.
 #[tokio::test]
+#[serial_test::parallel(subagent_queue)]
 async fn the_roster_reports_each_finished_child_from_its_own_records() {
     use biorouter::agents::subagent_roster::{
         read_outcome_record, read_spawn_record, session_subagents, SubagentRunStatus,
@@ -585,6 +587,7 @@ async fn the_roster_reports_each_finished_child_from_its_own_records() {
 /// SUB: several DIFFERENT subagents in one batch. The headline requirement —
 /// every result must stay welded to the call that asked for it.
 #[tokio::test]
+#[serial_test::parallel(subagent_queue)]
 async fn parallel_subagents_keep_their_results_separate() {
     let h = harness(vec![
         call("alpha", Call::sub("alpha", "ok:alpha")),
@@ -637,6 +640,7 @@ async fn parallel_subagents_keep_their_results_separate() {
 /// child as an ordinary tool error, and the child still returns a summary — the
 /// recursion stops without taking the run down with it.
 #[tokio::test]
+#[serial_test::parallel(subagent_queue)]
 async fn a_subagent_cannot_spawn_a_subagent_and_fails_cleanly() {
     let h = harness(vec![call("nester", Call::sub("nester", "nest:nester"))]).await;
     let messages = drain(&h.agent, &h.session_id)
@@ -671,6 +675,7 @@ async fn a_subagent_cannot_spawn_a_subagent_and_fails_cleanly() {
 /// SUB: three ways a child can go wrong, all in one batch — each surfaces
 /// honestly and none of them swallows the others.
 #[test]
+#[serial_test::parallel(subagent_queue)]
 fn failing_silent_and_slow_children_all_surface() {
     biorouter::execution::runtime::build_agent_runtime()
         .expect("agent runtime builds")
@@ -743,6 +748,7 @@ fn failing_silent_and_slow_children_all_surface() {
 /// SUB: many children at once. Nothing is lost, nothing crosses over, and the
 /// concurrency cap is respected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
 async fn a_wide_batch_of_subagents_loses_nothing() {
     const WIDTH: usize = 12;
     let batch: Vec<_> = (0..WIDTH)
@@ -799,6 +805,7 @@ async fn a_wide_batch_of_subagents_loses_nothing() {
 /// SUB: a batch that mixes delegation with ordinary parallel tool calls — the
 /// two dispatch paths coexist and each result still lands on its own call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
 async fn subagents_and_ordinary_tools_share_a_batch() {
     let h = harness(vec![
         call("sub_one", Call::sub("sub_one", "ok:sub_one")),
@@ -844,6 +851,7 @@ async fn subagents_and_ordinary_tools_share_a_batch() {
 /// makes "the children are in flight" and "the turn's steer window is still
 /// open" simultaneously true rather than merely likely.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
 async fn steering_mid_delegation_costs_no_subagent_results() {
     let (h, parked) = harness_with_parked_parent(vec![
         call("left", Call::sub("left", "slow:left:600")),
@@ -955,6 +963,7 @@ async fn steering_mid_delegation_costs_no_subagent_results() {
 /// subagent's turn. What IS enforced, and what this test asserts, is the half
 /// DR-26 states: a spawn manufactures no authority of its own.
 #[tokio::test]
+#[serial_test::parallel(subagent_queue)]
 async fn a_subagent_is_linked_to_its_parent_and_gains_no_grant_by_being_spawned() {
     let h = harness(vec![call("only", Call::sub("solo", "ok:solo"))]).await;
     let messages = drain(&h.agent, &h.session_id)
@@ -1005,45 +1014,45 @@ async fn a_subagent_is_linked_to_its_parent_and_gains_no_grant_by_being_spawned(
     }
 }
 
-/// How many parent requests an [`UnsupervisingParent`] answers before it gives up on the
-/// turn. Far above the bound the loop keeps, so reaching it means there is no bound.
+/// How many parent requests an [`EndingParent`] answers before it gives up on the turn.
+/// Far above what any test here makes, so reaching it means the turn has no end.
 const GIVE_UP_AFTER: usize = 40;
 
-/// A parent that never supervises. After its spawn batch it ends every reply without
-/// collecting its subagent: with the text "Done.", or, when `final_output` is set, with a
-/// call to the workflow's final-output tool. Past [`GIVE_UP_AFTER`] requests it trips
-/// `give_up`, so a build whose supervision reminders have no bound ends the test with a
+/// A parent that starts its subagents and then only ends its replies: with the text
+/// "Done.", or, when `final_output` is set, with a call to the workflow's final-output
+/// tool. It never watches or reads, so what it knows is what the loop adds. Past
+/// [`GIVE_UP_AFTER`] requests it trips `give_up`, so a turn without an end fails with a
 /// count rather than a hang.
-struct UnsupervisingParent {
+struct EndingParent {
     inner: Arc<ScriptedSubagentProvider>,
+    /// The calls each parent request makes (0 is the first). Any other request ends the
+    /// reply.
+    batches: HashMap<usize, Vec<(String, Call)>>,
     parent_calls: AtomicUsize,
     give_up: CancellationToken,
     final_output: bool,
     /// The words of every message each parent request was sent, one entry per request.
     seen: std::sync::Mutex<Vec<String>>,
-    /// When set, the subagent's first request waits for this before it answers, so the
-    /// subagent is still running for as long as a test needs.
-    hold_child: Option<Arc<tokio::sync::Notify>>,
-    child_held: std::sync::atomic::AtomicBool,
-    /// When set, parent request number `.0` (0 is the spawn) parks on `.1` before it
-    /// answers.
+    /// When set, parent request number `.0` parks on `.1` before it answers.
     park_at: Option<(usize, Arc<ParentRendezvous>)>,
+    context_limit: Option<usize>,
+    /// Stand in for a coding agent: make the calls over the tool bridge, inside the
+    /// request, and then end the reply.
+    bridged: bool,
 }
 
-impl UnsupervisingParent {
-    fn new(final_output: bool) -> Self {
+impl EndingParent {
+    fn new(batch: Vec<(String, Call)>) -> Self {
         Self {
-            inner: Arc::new(ScriptedSubagentProvider::new(vec![call(
-                "lone",
-                Call::sub("lone", "ok:lone"),
-            )])),
+            inner: Arc::new(ScriptedSubagentProvider::new(Vec::new())),
+            batches: HashMap::from([(0, batch)]),
             parent_calls: AtomicUsize::new(0),
             give_up: CancellationToken::new(),
-            final_output,
+            final_output: false,
             seen: std::sync::Mutex::new(Vec::new()),
-            hold_child: None,
-            child_held: std::sync::atomic::AtomicBool::new(false),
             park_at: None,
+            context_limit: None,
+            bridged: false,
         }
     }
 
@@ -1060,10 +1069,37 @@ impl UnsupervisingParent {
             .cloned()
             .unwrap_or_else(|| panic!("no parent request {index}"))
     }
+
+    /// Let `count` more children scripted `held` answer.
+    fn release(&self, count: usize) {
+        self.inner.ledger.gate.add_permits(count);
+    }
+
+    async fn call_over_the_bridge(&self, batch: &[(String, Call)]) {
+        use biorouter::providers::coding_agent::bridge;
+        let url = bridge::active_bridge_url().expect("the loop offers the bridge");
+        let nonce = url.rsplit('/').next().expect("the URL ends in its nonce");
+        let grant = bridge::lookup(nonce).expect("the grant is live");
+        for (id, call) in batch {
+            let Call::Spawn(arguments) = call else {
+                panic!("{id} is no spawn");
+            };
+            let started = grant
+                .call(rmcp::model::CallToolRequestParams {
+                    task: None,
+                    meta: None,
+                    name: "workspace__subagent".into(),
+                    arguments: arguments.as_object().cloned(),
+                })
+                .await
+                .unwrap_or_else(|error| panic!("{id} did not start: {error}"));
+            assert!(result_text(&started).contains("end your reply"));
+        }
+    }
 }
 
 #[async_trait]
-impl Provider for UnsupervisingParent {
+impl Provider for EndingParent {
     async fn complete(
         &self,
         system_prompt: &str,
@@ -1071,11 +1107,6 @@ impl Provider for UnsupervisingParent {
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
         if system_prompt.contains("You are a specialized subagent") {
-            if let Some(hold) = &self.hold_child {
-                if !self.child_held.swap(true, Ordering::SeqCst) {
-                    hold.notified().await;
-                }
-            }
             return self.inner.complete(system_prompt, messages, tools).await;
         }
         self.seen.lock().unwrap().push(
@@ -1092,15 +1123,17 @@ impl Provider for UnsupervisingParent {
                 rendezvous.release.notified().await;
             }
         }
-        if call == 0 {
-            return self.inner.complete(system_prompt, messages, tools).await;
-        }
         if call + 1 >= GIVE_UP_AFTER {
             self.give_up.cancel();
         }
-        let reply = if self.final_output {
+        let reply = match self.batches.get(&call) {
+            Some(batch) if self.bridged => {
+                self.call_over_the_bridge(batch).await;
+                Message::assistant().with_text("Started.")
+            }
+            Some(batch) => ScriptedSubagentProvider::calls(batch),
             // A different answer each time, so no repeat guard ends the turn first.
-            Message::assistant().with_tool_request(
+            None if self.final_output => Message::assistant().with_tool_request(
                 format!("final-{call}"),
                 Ok(rmcp::model::CallToolRequestParams {
                     task: None,
@@ -1108,17 +1141,10 @@ impl Provider for UnsupervisingParent {
                     name: "workflow__final_output".into(),
                     arguments: Some(rmcp::object!({ "answer": format!("done {call}") })),
                 }),
-            )
-        } else {
-            Message::assistant().with_text("Done.")
-        };
-        Ok((
-            reply,
-            ProviderUsage::new(
-                "mock-model".to_string(),
-                biorouter::providers::base::Usage::new(Some(10), Some(5), Some(15)),
             ),
-        ))
+            None => Message::assistant().with_text("Done."),
+        };
+        Ok((reply, ScriptedSubagentProvider::usage()))
     }
 
     async fn complete_with_model(
@@ -1132,7 +1158,9 @@ impl Provider for UnsupervisingParent {
     }
 
     fn get_model_config(&self) -> ModelConfig {
-        self.inner.get_model_config()
+        self.inner
+            .get_model_config()
+            .with_context_limit(self.context_limit)
     }
 
     fn metadata() -> ProviderMetadata {
@@ -1140,41 +1168,32 @@ impl Provider for UnsupervisingParent {
     }
 
     fn get_name(&self) -> &str {
-        "unsupervising-parent"
+        if self.bridged {
+            "claude_code"
+        } else {
+            "ending-parent"
+        }
+    }
+
+    fn uses_tool_bridge(&self) -> bool {
+        self.bridged
     }
 }
 
-/// Start one turn of `parent`, a parent that never supervises its one subagent, with the
-/// action limit far above the bound under test. The turn runs in its own task, which
-/// returns every message the turn yielded; `parent.give_up` is its Stop.
-async fn start_unsupervising_parent(
-    parent: Arc<UnsupervisingParent>,
-) -> (Harness, tokio::task::JoinHandle<Vec<Message>>) {
-    let h = harness(vec![call("lone", Call::sub("lone", "ok:lone"))]).await;
-    h.agent
-        .update_provider(parent.clone(), &h.session_id)
-        .await
-        .expect("the unsupervising parent binds");
-    if parent.final_output {
-        h.agent
-            .add_final_output_tool(biorouter::workflow::Response {
-                json_schema: Some(serde_json::json!({
-                    "type": "object",
-                    "properties": { "answer": { "type": "string" } },
-                    "required": ["answer"]
-                })),
-            })
-            .await;
-    }
-
+/// One turn of a chat, in its own task: every message it yields. `stop` is its Stop.
+fn start_turn(
+    h: &Harness,
+    ask: &str,
+    stop: CancellationToken,
+) -> tokio::task::JoinHandle<Vec<Message>> {
     let agent = h.agent.clone();
     let session_id = h.session_id.clone();
-    let give_up = parent.give_up.clone();
-    let turn = tokio::spawn(async move {
+    let ask = Message::user().with_text(ask);
+    tokio::spawn(async move {
         use futures::StreamExt;
         let stream = agent
             .reply(
-                Message::user().with_text("delegate the work"),
+                ask,
                 biorouter::agents::SessionConfig {
                     id: session_id,
                     schedule_id: None,
@@ -1184,7 +1203,7 @@ async fn start_unsupervising_parent(
                     retry_config: None,
                     reasoning_effort: None,
                 },
-                Some(give_up),
+                Some(stop),
             )
             .await
             .expect("the turn starts");
@@ -1198,11 +1217,34 @@ async fn start_unsupervising_parent(
             }
         }
         out
-    });
+    })
+}
+
+/// Start the first turn of `parent`.
+async fn start_parent(
+    parent: Arc<EndingParent>,
+) -> (Harness, tokio::task::JoinHandle<Vec<Message>>) {
+    let h = harness(Vec::new()).await;
+    h.agent
+        .update_provider(parent.clone(), &h.session_id)
+        .await
+        .expect("the parent binds");
+    if parent.final_output {
+        h.agent
+            .add_final_output_tool(biorouter::workflow::Response {
+                json_schema: Some(serde_json::json!({
+                    "type": "object",
+                    "properties": { "answer": { "type": "string" } },
+                    "required": ["answer"]
+                })),
+            })
+            .await;
+    }
+    let turn = start_turn(&h, "delegate the work", parent.give_up.clone());
     (h, turn)
 }
 
-/// Every message a turn [`start_unsupervising_parent`] started yielded, once it ends.
+/// Every message a started turn yielded, once it ends.
 async fn turn_messages(turn: tokio::task::JoinHandle<Vec<Message>>) -> Vec<Message> {
     tokio::time::timeout(Duration::from_secs(120), turn)
         .await
@@ -1210,25 +1252,28 @@ async fn turn_messages(turn: tokio::task::JoinHandle<Vec<Message>>) -> Vec<Messa
         .expect("the turn's task does not panic")
 }
 
-/// One whole turn of a parent that never supervises its one subagent. The parent's
-/// provider, and every message the turn yielded.
-async fn run_unsupervising_parent(
-    final_output: bool,
-) -> (Harness, Arc<UnsupervisingParent>, Vec<Message>) {
-    let parent = Arc::new(UnsupervisingParent::new(final_output));
-    let (h, turn) = start_unsupervising_parent(parent.clone()).await;
+/// One whole turn of `parent`.
+async fn run_parent(parent: EndingParent) -> (Harness, Arc<EndingParent>, Vec<Message>) {
+    let parent = Arc::new(parent);
+    let (h, turn) = start_parent(parent.clone()).await;
     let messages = turn_messages(turn).await;
+    assert!(
+        !parent.give_up.is_cancelled(),
+        "the turn has no end: {} requests",
+        parent.requests()
+    );
     (h, parent, messages)
 }
 
-/// Wait until the turn is waiting for its subagents itself with `requests` parent
-/// requests made. A liveness bound, never what orders the test: the loop enters the wait
-/// only after the reply that spent the reminders.
-async fn await_supervision_wait(h: &Harness, parent: &UnsupervisingParent, requests: usize) {
+/// Wait until the turn waits for its subagents with `requests` parent requests made and
+/// `added` answers in the chat. A liveness bound, never what orders the test.
+async fn await_supervision_wait(h: &Harness, parent: &EndingParent, requests: usize, added: usize) {
+    let in_the_chat = || async { answers_in(&stored_texts(h).await.join("\n")) };
     tokio::time::timeout(Duration::from_secs(60), async {
         while !(parent.requests() == requests
             && h.agent.loop_phase_snapshot().0
-                == biorouter::agents::loop_phase::LoopPhase::SupervisionWait)
+                == biorouter::agents::loop_phase::LoopPhase::SupervisionWait
+            && in_the_chat().await == added)
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -1236,11 +1281,17 @@ async fn await_supervision_wait(h: &Harness, parent: &UnsupervisingParent, reque
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "the turn waits for its subagent after {requests} requests (made {}, phase {:?})",
+            "the turn waits after {requests} requests with {added} answers added (made {}, \
+             phase {:?})",
             parent.requests(),
             h.agent.loop_phase_snapshot().0
         )
     });
+}
+
+/// How many answers of subagents the loop added to `words`.
+fn answers_in(words: &str) -> usize {
+    words.matches("reached a terminal result").count()
 }
 
 /// A message's words: its text, and the words of any notice it carries for the person.
@@ -1273,59 +1324,60 @@ async fn stored_texts(h: &Harness) -> Vec<String> {
         .collect()
 }
 
+/// The stored counts of subagents, in order.
+async fn stored_counts(h: &Harness) -> Vec<String> {
+    let counts = |text: &String| {
+        text.split_once(" subagent")
+            .is_some_and(|(total, rest)| total.parse::<usize>().is_ok() && rest.contains(": "))
+    };
+    stored_texts(h).await.into_iter().filter(counts).collect()
+}
+
+/// A word no other answer holds.
+fn a_word() -> String {
+    format!("w{}", uuid::Uuid::new_v4().simple())
+}
+
 /// The words the subagent's result carries once the parent's chat holds it.
 const LONE_RESULT: &str = "child lone done";
 /// What the person is told while the turn waits for its one subagent.
 const WAITING_NOTICE: &str = "Waiting for 1 subagent this chat started";
 
-/// The shared checks: two reminders and no more, the subagent's result collected into the
-/// parent's chat by the turn itself, the person told what the turn waited for, and the
-/// model asked once more with the result in front of it, so its answer can use it.
-async fn assert_supervision_was_bounded(
+fn one_lone_child() -> Vec<(String, Call)> {
+    vec![call("lone", Call::piece("lone", "ok:lone"))]
+}
+
+/// The shared checks of a parent that only ends its replies: three requests (the spawn,
+/// the reply that ends with the subagent out, and the one that reads its answer), the
+/// answer and its count in the chat, and the person told what the turn waited for.
+async fn assert_the_answer_came_to_the_parent(
     h: &Harness,
-    parent: &UnsupervisingParent,
+    parent: &EndingParent,
     messages: &[Message],
 ) {
-    let requests = parent.requests();
-    assert!(
-        !parent.give_up.is_cancelled(),
-        "the parent was reminded to supervise without a bound: {requests} requests in one turn"
-    );
-    // The spawn, the reply that ignored the subagent, one reply to each of the two
-    // reminders the loop sends before it stops asking, and the reply written once the loop
-    // collected the result.
-    assert_eq!(requests, 5, "parent requests in the turn");
-    for index in 0..4 {
+    assert_eq!(parent.requests(), 3, "parent requests in the turn");
+    for index in 0..2 {
         assert!(
             !parent.request_words(index).contains(LONE_RESULT),
             "request {index} is sent before the result is collected"
         );
     }
-    let last = parent.request_words(4);
-    assert!(
-        last.contains(LONE_RESULT),
-        "the last request carries the collected result, so the answer can use it: {last}"
+    let last = parent.request_words(2);
+    assert!(last.contains(LONE_RESULT), "{last}");
+    assert_eq!(
+        stored_counts(h).await,
+        [
+            "1 subagent: 1 completed (lone). Go on with the user's task: the next stage, or \
+             your final answer."
+        ]
     );
+    assert!(last.contains("1 subagent: 1 completed (lone)."), "{last}");
     assert!(
-        last.contains("Biorouter collected them for you"),
-        "and tells the model so: {last}"
-    );
-
-    let stored = stored_texts(h).await;
-    let reminders = stored
-        .iter()
-        .filter(|text| text.contains("still require supervision"))
-        .count();
-    assert_eq!(reminders, 2, "reminders stored: {stored:#?}");
-    assert!(
-        stored
+        stored_texts(h)
+            .await
             .iter()
-            .any(|text| text.contains("reached a terminal result") && text.contains(LONE_RESULT)),
-        "the subagent's result is collected into the parent's chat: {stored:#?}"
-    );
-    assert!(
-        stored.iter().any(|text| text.contains(WAITING_NOTICE)),
-        "the person is told what the turn waits for: {stored:#?}"
+            .any(|text| text.contains(WAITING_NOTICE)),
+        "the person is told what the turn waits for"
     );
     assert!(
         messages
@@ -1334,198 +1386,388 @@ async fn assert_supervision_was_bounded(
         "and sees it live"
     );
     for handle in biorouter::agents::subagent_handle::list_for_session(&h.session_id) {
-        assert!(
-            handle.latest_generation_collected(),
-            "{} is left uncollected",
-            handle.child_session_id
-        );
-    }
-}
-
-/// SUB: a parent that ends its reply without collecting its subagent is reminded, and the
-/// reminders are bounded. Before the bound a model that kept answering "Done." was
-/// re-prompted without end (1,758 requests in 180 seconds on a fake model). Now, after two
-/// reminders, the turn stops asking, collects the result into the chat itself, and asks
-/// the model once more with the result in front of it, with no person needed.
-#[tokio::test]
-async fn a_parent_that_never_supervises_gets_two_reminders_and_its_result_is_still_collected() {
-    let (h, parent, messages) = run_unsupervising_parent(false).await;
-    assert_supervision_was_bounded(&h, &parent, &messages).await;
-}
-
-/// SUB: the same bound when the parent offers a structured final output instead of text:
-/// the output is held back while a subagent is uncollected, and the reminders that sends
-/// count toward the same bound. Once the loop has collected the result, the output the
-/// model writes with it in front of it is the turn's answer, so a scheduled or
-/// command-line run still ends with its structured output.
-#[tokio::test]
-async fn a_structured_final_output_that_ignores_its_subagent_is_bounded_the_same_way() {
-    let (h, parent, messages) = run_unsupervising_parent(true).await;
-    assert_supervision_was_bounded(&h, &parent, &messages).await;
-    let answer = messages
-        .last()
-        .map(|message| message.as_concat_text())
-        .unwrap_or_default();
-    assert!(
-        answer.contains("done 4"),
-        "the turn ends with the structured output written after the result was collected \
-         (request 4), not with nothing: {:#?}",
-        messages.iter().map(words).collect::<Vec<_>>()
-    );
-    for held in ["done 1", "done 2", "done 3"] {
-        assert!(
-            !messages
-                .iter()
-                .any(|message| message.as_concat_text().contains(held)),
-            "an output written before the result was collected ({held}) is never shown"
-        );
-    }
-}
-
-/// The steer the tests below type while the turn is busy.
-const SUPERVISION_STEER: &str = "summarise what you have so far";
-
-/// SUB: a steer the person types while the turn waits for its subagent ends the wait and
-/// is answered in the same turn (the reply stream goes on; no runner continues it), and it
-/// restarts the reminders: the model, shown the steer, is reminded twice more before the
-/// loop waits again, and the result, once it arrives, is still collected and answered.
-#[tokio::test]
-async fn a_steer_during_the_wait_is_answered_in_the_same_turn_and_restarts_the_reminders() {
-    let hold = Arc::new(tokio::sync::Notify::new());
-    let parent = Arc::new(UnsupervisingParent {
-        hold_child: Some(hold.clone()),
-        ..UnsupervisingParent::new(false)
-    });
-    let (h, turn) = start_unsupervising_parent(parent.clone()).await;
-
-    // The spawn, the ignored reply and two reminders: the loop now waits for the subagent,
-    // which is still running.
-    await_supervision_wait(&h, &parent, 4).await;
-    h.agent
-        .try_queue_soft_interrupt(SUPERVISION_STEER.to_string(), None)
-        .expect("a steer while the turn waits for its subagent is accepted");
-
-    // The steer is answered, then two fresh reminders are answered, and the loop waits
-    // again: the subagent is still running.
-    await_supervision_wait(&h, &parent, 7).await;
-    assert!(
-        parent.request_words(4).contains(SUPERVISION_STEER),
-        "the request after the wait carries the steer: {}",
-        parent.request_words(4)
-    );
-    hold.notify_one();
-    let messages = turn_messages(turn).await;
-
-    assert_eq!(parent.requests(), 8, "parent requests in the turn");
-    assert!(
-        parent.request_words(7).contains(LONE_RESULT),
-        "the request after the second wait carries the collected result"
-    );
-    let stored = stored_texts(&h).await;
-    let reminders = stored
-        .iter()
-        .filter(|text| text.contains("still require supervision"))
-        .count();
-    assert_eq!(
-        reminders, 4,
-        "the steer restarts the reminders (two before it, two after): {stored:#?}"
-    );
-    assert!(
-        messages
-            .iter()
-            .any(|message| words(message).contains(LONE_RESULT)),
-        "the result reaches the person live in this same reply"
-    );
-    for handle in biorouter::agents::subagent_handle::list_for_session(&h.session_id) {
         assert!(handle.latest_generation_collected());
     }
 }
 
-/// A turn whose parent parks on the reply that spends its reminders (request 3), so the
-/// test can type a steer while that reply is being written. Its requests and messages.
-async fn run_with_a_steer_typed_while_the_reminders_run_out(
-    final_output: bool,
-) -> (Harness, Arc<UnsupervisingParent>, Vec<Message>) {
-    let rendezvous = ParentRendezvous::new();
-    let parent = Arc::new(UnsupervisingParent {
-        park_at: Some((3, rendezvous.clone())),
-        ..UnsupervisingParent::new(final_output)
-    });
-    let (h, turn) = start_unsupervising_parent(parent.clone()).await;
-    rendezvous.await_parked().await;
-    h.agent
-        .try_queue_soft_interrupt(SUPERVISION_STEER.to_string(), None)
-        .expect("a steer while the model writes its reply is accepted");
-    rendezvous.release();
-    let messages = turn_messages(turn).await;
-    (h, parent, messages)
-}
-
-/// The shared checks for a steer typed while the reminders run out: when the reply that
-/// would spend them ends, the waiting steer restarts the count, so the model is reminded
-/// (twice more) with the steer in front of it instead of the loop taking the work over.
-async fn assert_a_waiting_steer_restarted_the_reminders(h: &Harness, parent: &UnsupervisingParent) {
-    // Spawn, ignored reply, two reminders (requests 1 to 3); the steer restarts the
-    // count: two more (requests 4 and 5); then the loop collects the result and asks once
-    // more (request 6).
-    assert_eq!(parent.requests(), 7, "parent requests in the turn");
-    assert!(
-        parent.request_words(4).contains(SUPERVISION_STEER),
-        "the steer is answered in the same turn"
-    );
-    let stored = stored_texts(h).await;
-    let reminders = stored
-        .iter()
-        .filter(|text| text.contains("still require supervision"))
-        .count();
-    assert_eq!(reminders, 4, "reminders stored: {stored:#?}");
-    assert!(parent.request_words(6).contains(LONE_RESULT));
-}
-
-/// SUB: the restart where the loop decides after a text reply (the reply ends with no
-/// tool call).
+/// SUB: ending the reply is how a parent collects. The turn waits, adds the answer, and
+/// asks the model once more with the answer in front of it. No reminder is sent: a model
+/// that kept answering "Done." once cost 1,758 requests in 180 seconds, then five, now
+/// three.
 #[tokio::test]
-async fn a_steer_typed_while_the_last_reminder_is_answered_restarts_the_count() {
-    let (h, parent, _) = run_with_a_steer_typed_while_the_reminders_run_out(false).await;
-    assert_a_waiting_steer_restarted_the_reminders(&h, &parent).await;
+#[serial_test::parallel(subagent_queue)]
+async fn a_parent_that_only_ends_its_reply_gets_the_answer_in_three_requests() {
+    let (h, parent, messages) = run_parent(EndingParent::new(one_lone_child())).await;
+    assert_the_answer_came_to_the_parent(&h, &parent, &messages).await;
 }
 
-/// SUB: the same restart where the loop decides on a held structured final output.
+/// SUB: the same when the parent offers a structured final output instead of text: the
+/// output is held back while a subagent is out, and the one the model writes with the
+/// answer in front of it is the turn's answer, so a scheduled or command-line run still
+/// ends with its structured output.
 #[tokio::test]
-async fn a_steer_typed_while_a_held_final_output_is_written_restarts_the_count() {
-    let (h, parent, messages) = run_with_a_steer_typed_while_the_reminders_run_out(true).await;
-    assert_a_waiting_steer_restarted_the_reminders(&h, &parent).await;
+#[serial_test::parallel(subagent_queue)]
+async fn a_structured_final_output_waits_for_the_subagent_and_is_written_again() {
+    let (h, parent, messages) = run_parent(EndingParent {
+        final_output: true,
+        ..EndingParent::new(one_lone_child())
+    })
+    .await;
+    assert_the_answer_came_to_the_parent(&h, &parent, &messages).await;
+    let shown = |answer: &str| {
+        messages
+            .iter()
+            .any(|message| message.as_concat_text().contains(answer))
+    };
     assert!(
         messages
             .last()
-            .is_some_and(|message| message.as_concat_text().contains("done 6")),
-        "the turn ends with the output written after the result was collected"
+            .is_some_and(|message| message.as_concat_text().contains("done 2")),
+        "the turn ends with the output written after the answer came: {:#?}",
+        messages.iter().map(words).collect::<Vec<_>>()
+    );
+    assert!(!shown("done 1"), "the output written before it never shows");
+}
+
+/// SUB: a whole stage. Twelve subagents, of which one is stopped by its limit, one fails
+/// and one answers in 40,000 characters. Every answer is in the parent's next request, or
+/// in the reply to the call the shortened one prints, and the count names all twelve by
+/// the role the parent gave them. No word of an answer is in the count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
+async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
+    const LIMITED: usize = 7;
+    const FAILING: usize = 11;
+    const LONG: usize = 4;
+    let titles: Vec<String> = (1..=12).map(|n| format!("paper {n:02}")).collect();
+    let found: Vec<String> = titles.iter().map(|_| a_word()).collect();
+    let batch = (1..=12)
+        .map(|n| {
+            let script = match n {
+                LIMITED => format!("silent:p{n}"),
+                FAILING => format!("fail:p{n}"),
+                LONG => format!("tells:p{n}:40000:{}", found[n - 1]),
+                _ => format!("tells:p{n}:900:{}", found[n - 1]),
+            };
+            call(&format!("call-{n}"), Call::piece(&titles[n - 1], &script))
+        })
+        .collect();
+    let (h, parent, _) = run_parent(EndingParent::new(batch)).await;
+
+    assert_eq!(parent.requests(), 3);
+    let request = parent.request_words(2);
+    assert_eq!(answers_in(&request), 12);
+    for n in 1..=12 {
+        let whole = request.contains(&found[n - 1]);
+        assert_eq!(whole, ![LIMITED, FAILING, LONG].contains(&n), "paper {n}");
+    }
+
+    let counts = stored_counts(&h).await;
+    assert_eq!(counts.len(), 1, "{counts:#?}");
+    let count = &counts[0];
+    assert!(count.starts_with("12 subagents: 10 completed ("), "{count}");
+    assert!(
+        count.ends_with(
+            "), 1 incomplete (paper 07), 1 error (paper 11). Start one that did not finish \
+             once more, smaller if a limit stopped it, unless another has done its piece. \
+             For an answer marked Shortened, make the call in it. Go on with the user's \
+             task: the next stage, or your final answer."
+        ),
+        "{count}"
+    );
+    for title in &titles {
+        assert_eq!(count.matches(title.as_str()).count(), 1, "{title}: {count}");
+    }
+    assert!(!count.contains("child p") && found.iter().all(|word| !count.contains(word)));
+
+    // The shortened answer prints the call that returns it whole.
+    let printed = request
+        .split("workspace_read_conversation ")
+        .find_map(|rest| rest.split_once("}]"))
+        .map(|(arguments, _)| format!("{arguments}}}").replace("\\\"", "\""))
+        .expect("the shortened answer prints a call");
+    let workspace = WorkspaceClient::new(PlatformExtensionContext {
+        extension_manager: None,
+        session_manager: h.agent.config.session_manager.clone(),
+    })
+    .expect("workspace collector starts");
+    let arguments = serde_json::from_str(&printed).expect("its arguments are JSON");
+    let whole = workspace_call(
+        &workspace,
+        &h.session_id,
+        "workspace_read_conversation",
+        arguments,
+    )
+    .await;
+    assert!(result_text(&whole).contains(&found[LONG - 1]));
+}
+
+/// The steer the tests below type while the turn is busy.
+const STAGE_STEER: &str = "summarise what you have so far";
+
+/// SUB: a steer typed while five of twelve have answered ends the wait and is answered in
+/// the same turn, after a count of five and seven. The turn then waits for the seven.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
+async fn a_steer_during_the_wait_is_answered_and_the_rest_still_come() {
+    let batch = (1..=12)
+        .map(|n| {
+            let kind = if n <= 5 { "ok" } else { "held" };
+            let piece = Call::piece(&format!("part {n:02}"), &format!("{kind}:p{n}"));
+            call(&format!("call-{n}"), piece)
+        })
+        .collect();
+    let parent = Arc::new(EndingParent::new(batch));
+    let (h, turn) = start_parent(parent.clone()).await;
+    await_supervision_wait(&h, &parent, 2, 5).await;
+    h.agent
+        .try_queue_soft_interrupt(STAGE_STEER.to_string(), None)
+        .expect("a steer while the turn waits for its subagents is accepted");
+    await_supervision_wait(&h, &parent, 3, 5).await;
+
+    let request = parent.request_words(2);
+    let count = request
+        .find("12 subagents: 5 completed (")
+        .expect("a count");
+    let steer = request.find(STAGE_STEER).expect("the steer");
+    assert!(count < steer, "the person's words stay last: {request}");
+    assert!(request.contains("), 7 still running. The rest are added when you end your reply."));
+
+    parent.release(7);
+    turn_messages(turn).await;
+    assert_eq!(parent.requests(), 4);
+    assert_eq!(answers_in(&parent.request_words(3)), 12);
+    let counts = stored_counts(&h).await;
+    assert_eq!(counts.len(), 2, "{counts:#?}");
+    assert!(counts[1].starts_with("7 subagents: 7 completed ("));
+    assert!(
+        counts[1].ends_with("). Go on with the user's task: the next stage, or your final answer.")
     );
 }
 
-/// SUB: Stop while the turn waits for its subagent ends the wait at once: no further
-/// request is made and the reply ends, with the subagent still running (stopping it is
-/// the Stop route's part, `stop_delegated_children`).
+/// SUB: a steer typed while the model writes the reply that ends with its subagent out is
+/// answered in the same turn, and the subagent's answer still comes.
 #[tokio::test]
-async fn stop_during_the_wait_ends_the_turn_without_another_request() {
-    let hold = Arc::new(tokio::sync::Notify::new());
-    let parent = Arc::new(UnsupervisingParent {
-        hold_child: Some(hold.clone()),
-        ..UnsupervisingParent::new(false)
-    });
-    let (h, turn) = start_unsupervising_parent(parent.clone()).await;
-    await_supervision_wait(&h, &parent, 4).await;
+#[serial_test::parallel(subagent_queue)]
+async fn a_steer_typed_while_the_reply_is_written_is_answered_and_the_answer_still_comes() {
+    for final_output in [false, true] {
+        let rendezvous = ParentRendezvous::new();
+        let parent = Arc::new(EndingParent {
+            final_output,
+            park_at: Some((1, rendezvous.clone())),
+            ..EndingParent::new(one_lone_child())
+        });
+        let (h, turn) = start_parent(parent.clone()).await;
+        rendezvous.await_parked().await;
+        h.agent
+            .try_queue_soft_interrupt(STAGE_STEER.to_string(), None)
+            .expect("a steer while the model writes its reply is accepted");
+        rendezvous.release();
+        turn_messages(turn).await;
+
+        let last = parent.request_words(parent.requests() - 1);
+        assert!(last.contains(STAGE_STEER) && last.contains(LONE_RESULT));
+        assert!(parent.requests() <= 4, "{} requests", parent.requests());
+        assert_eq!(answers_in(&stored_texts(&h).await.join("\n")), 1);
+    }
+}
+
+/// SUB: Stop while the turn waits ends the wait at once, with no further request and no
+/// count, and the person's Stop ends the subagents. Once they have ended, the next
+/// question is answered without them: nothing they left is added or counted.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn stop_during_the_wait_ends_the_subagents_and_adds_nothing_later() {
+    let batch = (1..=3)
+        .map(|n| {
+            call(
+                &format!("call-{n}"),
+                Call::piece(&format!("part {n}"), &format!("held:p{n}")),
+            )
+        })
+        .collect();
+    let parent = Arc::new(EndingParent::new(batch));
+    let (h, turn) = start_parent(parent.clone()).await;
+    await_supervision_wait(&h, &parent, 2, 0).await;
     parent.give_up.cancel();
-    let messages = tokio::time::timeout(Duration::from_secs(10), turn)
+    let stopped = biorouter::agents::subagent_handle::stop_delegated_children(
+        &h.session_id,
+        biorouter::agents::subagent_handle::ChildStopCause::ParentStopped,
+    );
+    assert_eq!(stopped.len(), 3, "the Stop reaches every subagent");
+    tokio::time::timeout(Duration::from_secs(10), turn)
         .await
         .expect("Stop ends the wait at once")
         .expect("the turn's task does not panic");
-    assert_eq!(parent.requests(), 4, "no request after Stop");
-    assert!(
-        messages
-            .iter()
-            .any(|message| words(message).contains(WAITING_NOTICE)),
-        "the person saw what the turn waited for before Stop"
+    assert_eq!(parent.requests(), 2, "no request after Stop");
+
+    let children = biorouter::agents::subagent_handle::list_for_session(&h.session_id);
+    for child in &children {
+        child
+            .wait(Duration::from_secs(30))
+            .await
+            .expect("the stopped subagent ends");
+    }
+    let next = start_turn(&h, "what is the time?", CancellationToken::new());
+    turn_messages(next).await;
+    assert_eq!(
+        parent.requests(),
+        3,
+        "one request answers the next question"
     );
-    hold.notify_one();
+    assert_eq!(answers_in(&parent.request_words(2)), 0);
+    let stored = stored_texts(&h).await.join("\n");
+    assert_eq!(answers_in(&stored), 0, "{stored}");
+    assert_eq!(stored_counts(&h).await, [""; 0]);
+}
+
+/// SUB: a stage may start with one brief for every piece. Twenty-four calls that differ
+/// in one character of a role are no loop: none is warned about or stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(subagent_queue)]
+async fn one_brief_for_many_pieces_is_no_loop() {
+    let batch = (0..24)
+        .map(|n| {
+            let letter = char::from(b'a' + n);
+            let role = format!("reader of the long review no {letter}");
+            assert_eq!(role.chars().count(), 30);
+            call(&format!("call-{n}"), Call::piece(&role, "ok:same"))
+        })
+        .collect();
+    let (h, parent, messages) = run_parent(EndingParent::new(batch)).await;
+    for (id, text, is_error) in tool_responses(&messages) {
+        assert!(!is_error, "{id}: {text}");
+    }
+    assert_eq!(parent.requests(), 3);
+    for index in 0..3 {
+        assert!(!parent.request_words(index).contains("Possible loop"));
+    }
+    let counts = stored_counts(&h).await;
+    assert!(
+        counts[0].starts_with("24 subagents: 24 completed ("),
+        "{counts:#?}"
+    );
+}
+
+/// SUB: seventy pieces at once. Sixty-four start, six are refused because the queue is
+/// full, and after the wait the same six start: a full queue never blocks the tool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(subagent_queue)]
+async fn pieces_a_full_queue_refused_start_after_the_wait() {
+    let pieces = |range: std::ops::Range<usize>, when: &str| -> Vec<(String, Call)> {
+        let piece = |n| {
+            let piece = Call::piece(&format!("piece {n:02}"), &format!("held:p{n}"));
+            call(&format!("{when}-{n}"), piece)
+        };
+        range.map(piece).collect()
+    };
+    let mut parent = EndingParent::new(pieces(0..70, "first"));
+    parent.batches.insert(2, pieces(64..70, "again"));
+    parent.release(70);
+    let (h, parent, messages) = run_parent(parent).await;
+
+    let refused: Vec<_> = tool_responses(&messages)
+        .into_iter()
+        .filter(|(_, _, is_error)| *is_error)
+        .collect();
+    assert_eq!(refused.len(), 6, "{refused:#?}");
+    for (id, text, _) in &refused {
+        assert!(id.starts_with("first-") && text.contains("64"), "{text}");
+    }
+    assert_eq!(parent.requests(), 5);
+    let counts = stored_counts(&h).await;
+    assert_eq!(counts.len(), 2, "{counts:#?}");
+    assert!(counts[0].starts_with("64 subagents: 64 completed ("));
+    assert!(counts[1].starts_with("6 subagents: 6 completed ("));
+}
+
+/// SUB: a window that can hold half of a stage. The answers are shortened to fit
+/// together, so the next request reads all twelve, and nothing sums the chat up before it
+/// does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel(subagent_queue)]
+async fn a_stage_larger_than_the_window_is_shortened_and_read_before_any_compaction() {
+    let batch = (1..=12)
+        .map(|n| {
+            let script = format!("table:p{n}:14000:{}", a_word());
+            call(
+                &format!("call-{n}"),
+                Call::piece(&format!("table {n:02}"), &script),
+            )
+        })
+        .collect();
+    let (h, parent, _) = run_parent(EndingParent {
+        context_limit: Some(70_000),
+        ..EndingParent::new(batch)
+    })
+    .await;
+    assert_eq!(
+        parent.requests(),
+        3,
+        "a request to sum the chat up would be a fourth"
+    );
+    let request = parent.request_words(2);
+    assert_eq!(answers_in(&request), 12);
+    assert_eq!(request.matches("[Shortened. The whole answer").count(), 12);
+    let count = &stored_counts(&h).await[0];
+    assert!(count.contains("For an answer marked Shortened, make the call in it."));
+}
+
+/// SUB: the effort a spawn names is the child's, not the chat's: twice the steps.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn the_effort_a_spawn_names_is_the_childs() {
+    let deep = serde_json::json!({
+        "role": "deep",
+        "instructions": "Do your piece. TASK:silent:deep",
+        "settings": { "effort": "deep" },
+    });
+    let (h, _, _) = run_parent(EndingParent::new(vec![
+        call("plain", Call::piece("plain", "silent:plain")),
+        call("deep", Call::Spawn(deep)),
+    ]))
+    .await;
+    let steps_of = |title: &str| {
+        let children = biorouter::agents::subagent_handle::list_for_session(&h.session_id);
+        let child = children.iter().find(|child| child.title == title);
+        let result = child.and_then(|child| child.result()).expect("a result");
+        result.summary
+    };
+    assert!(
+        steps_of("plain").contains("after 3 actions"),
+        "{}",
+        steps_of("plain")
+    );
+    assert!(
+        steps_of("deep").contains("after 6 actions"),
+        "{}",
+        steps_of("deep")
+    );
+}
+
+/// SUB: a coding agent starts a stage over the tool bridge. Each call returns at once and
+/// its own turn ends while the subagents work, so the loop, not an open call, waits for
+/// them; the next request reads the answers.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn a_coding_agents_stage_leaves_no_call_open() {
+    use biorouter::providers::coding_agent::bridge;
+    bridge::publish_base_url("http://127.0.0.1:65535");
+    let batch = vec![
+        call("one", Call::piece("one", "held:one")),
+        call("two", Call::piece("two", "held:two")),
+    ];
+    let parent = Arc::new(EndingParent {
+        bridged: true,
+        ..EndingParent::new(batch)
+    });
+    let (h, turn) = start_parent(parent.clone()).await;
+    await_supervision_wait(&h, &parent, 1, 0).await;
+    assert_eq!(bridge::live_grants(), 0, "no call can be open");
+    parent.release(2);
+    turn_messages(turn).await;
+    assert_eq!(parent.requests(), 2);
+    let request = parent.request_words(1);
+    assert!(request.contains("child one done") && request.contains("child two done"));
+    assert!(stored_counts(&h).await[0].starts_with("2 subagents: 2 completed ("));
 }

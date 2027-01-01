@@ -1280,8 +1280,9 @@ impl CodexProvider {
             // Process-level feature disables remove Codex's local shell and other
             // host-reading built-ins before the credential is made available.
             params["developerInstructions"] = json!(
-                "Use the `biorouter` MCP tools for all tool work. Local shell, file, browser, \
-                 plugin, and nested-agent capabilities are disabled for this child."
+                "Use the `biorouter` MCP tools for all tool work, delegation included. Local \
+                 shell, file, browser and plugin capabilities and the CLI's own sub-agents are \
+                 disabled for this child."
             );
         }
         params["config"] = config;
@@ -3408,6 +3409,7 @@ for line in sys.stdin:
             "it must name the tools that work: {advice}"
         );
         assert!(advice.contains("disabled"), "got: {advice}");
+        assert!(advice.contains("delegation included"), "got: {advice}");
 
         let without = CodexProvider::thread_params("S", "/tmp", "gpt-5.5", None);
         assert!(

@@ -1,0 +1,188 @@
+//! One stage of delegated work: what the wait adds to the parent chat, so that
+//! no answer is lost and the parent is told what is missing.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use super::subagent_handle::{list_for_session, BackgroundSubagent, TerminalGeneration};
+use super::subagent_result::{SubagentResult, SubagentStatus};
+use crate::context_mgmt::truncate_middle_out;
+
+/// A result's JSON at most, so its frame (16 KiB) never cuts it, and at least.
+const RESULT_MAX_BYTES: usize = 15_000;
+const RESULT_MIN_BYTES: usize = 1_000;
+const FIELD_MAX_CHARS: usize = 1_000;
+const ARTIFACTS_MAX: usize = 20;
+
+const RETRY: &str = " Start one that did not finish once more, smaller if a limit stopped it, \
+                     unless another has done its piece.";
+/// How a run can end, in the order of the count, and what to do about it.
+#[rustfmt::skip]
+const ENDS: [(&str, &str); 6] = [
+    ("completed", ""),
+    ("incomplete", RETRY),
+    ("error", RETRY),
+    ("failed again", " Report what failed again as not done."),
+    ("blocked", " Answer a blocked one in a new call with the whole brief, or ask the user."),
+    ("stopped", " Leave a stopped one, unless the user asks for it."),
+];
+
+/// What one reply has told its model about the subagents of the chat.
+pub(super) struct Stage {
+    parent: String,
+    /// The runs a count has named, or that are no news to this reply.
+    counted: HashSet<String>,
+    /// The titles a count has named as not finished.
+    failed: HashSet<String>,
+    /// The bytes the answers still to come may take together.
+    pub(super) room: usize,
+    shortened: bool,
+}
+
+impl Stage {
+    pub(super) fn new(parent: &str) -> Self {
+        Self {
+            parent: parent.to_string(),
+            counted: HashSet::new(),
+            failed: HashSet::new(),
+            room: usize::MAX,
+            shortened: false,
+        }
+    }
+
+    /// At the start of a reply. What ended before it is no news, and neither is
+    /// a run that was stopped since the last one: it stays in its own chat.
+    pub(super) fn begin(parent: &str) -> Self {
+        let mut stage = Self::new(parent);
+        for child in list_for_session(parent) {
+            let stopped = |end: &TerminalGeneration| {
+                child.is_cancelled() && end.result.status != SubagentStatus::Completed
+            };
+            if let Some(end) = child.terminal_generation().filter(stopped) {
+                child.mark_terminal_generation_collected_if_generation(end.generation);
+            }
+            if !child.has_unsettled_generation() {
+                stage.counted.insert(run(&child));
+            }
+        }
+        stage
+    }
+
+    fn open(&self) -> Vec<Arc<BackgroundSubagent>> {
+        let mut children = list_for_session(&self.parent);
+        children.retain(|child| !self.counted.contains(&run(child)));
+        children
+    }
+
+    /// Whether a run ended without its answer and no count has said so.
+    pub(super) fn has_gap(&self) -> bool {
+        let gap = |child: &Arc<_>| how_it_ended(child).is_some_and(|end| end != "completed");
+        self.open().iter().any(gap)
+    }
+
+    /// Cut `result` to its share of the room. Call it on what is delivered.
+    pub(super) fn fit(&mut self, child: &BackgroundSubagent, result: &mut SubagentResult) {
+        let mut left = list_for_session(&self.parent);
+        left.retain(|child| child.has_unsettled_generation());
+        let most = (self.room / left.len().max(1)).clamp(RESULT_MIN_BYTES, RESULT_MAX_BYTES);
+        let fields = [&mut result.question, &mut result.error];
+        for text in fields.into_iter().flatten() {
+            *text = truncate_middle_out(text, FIELD_MAX_CHARS);
+        }
+        if result.artifacts.len() > ARTIFACTS_MAX {
+            let more = result.artifacts.split_off(ARTIFACTS_MAX).len();
+            result.artifacts.push(format!("and {more} more"));
+        }
+        let whole = std::mem::take(&mut result.summary);
+        let length = whole.chars().count();
+        let mut keep = length;
+        let bytes = loop {
+            result.summary = truncate_middle_out(&whole, keep);
+            if keep < length {
+                result.summary.push_str(&format!(
+                    "\n\n[Shortened. The whole answer, or a file that holds it: \
+                     workspace_read_conversation {{\"session_id\":\"{}\",\"view\":\"summary\",\
+                     \"max_chars\":200000}}]",
+                    child.child_session_id
+                ));
+            }
+            let bytes = serde_json::to_string_pretty(result).map_or(0, |json| json.len());
+            if bytes <= most || keep < 200 {
+                break bytes;
+            }
+            keep = (keep * most / bytes).min(keep - keep / 10);
+        };
+        self.room = self.room.saturating_sub(bytes);
+        self.shortened |= keep < length;
+    }
+
+    /// Count the runs no count has named, or `None` when there are none. Holds no
+    /// word of a subagent: this message is trusted, and their answers are not.
+    pub(super) fn note(&mut self) -> Option<String> {
+        let open = self.open();
+        let (mut ended, mut working) = (Vec::new(), 0);
+        for child in &open {
+            match how_it_ended(child) {
+                None => working += 1,
+                Some("incomplete" | "error") if self.failed.contains(&child.title) => {
+                    ended.push(("failed again", child));
+                }
+                Some(end) => ended.push((end, child)),
+            }
+        }
+        let (mut parts, mut advice) = (Vec::new(), String::new());
+        for (end, what_to_do) in ENDS {
+            let named = ended.iter().filter(|(known, _)| *known == end);
+            let titles: Vec<&str> = named.map(|(_, child)| child.title.as_str()).collect();
+            if titles.is_empty() {
+                continue;
+            }
+            parts.push(format!("{} {end} ({})", titles.len(), titles.join(", ")));
+            if what_to_do == RETRY {
+                self.failed
+                    .extend(titles.iter().map(|title| title.to_string()));
+            }
+            if !advice.contains(what_to_do) {
+                advice.push_str(what_to_do);
+            }
+        }
+        self.counted
+            .extend(ended.iter().map(|(_, child)| run(child)));
+        if std::mem::take(&mut self.shortened) {
+            advice.push_str(" For an answer marked Shortened, make the call in it.");
+        }
+        if working > 0 {
+            parts.push(format!("{working} still running"));
+            advice.push_str(" The rest are added when you end your reply.");
+        } else {
+            advice.push_str(" Go on with the user's task: the next stage, or your final answer.");
+        }
+        let (total, parts) = (open.len(), parts.join(", "));
+        let plural = if total == 1 { "" } else { "s" };
+        (total > 0).then(|| format!("{total} subagent{plural}: {parts}.{advice}"))
+    }
+}
+
+/// One run of one subagent.
+fn run(child: &Arc<BackgroundSubagent>) -> String {
+    format!(
+        "{}/{}",
+        child.child_session_id,
+        child.child_turn_generation()
+    )
+}
+
+/// `None` while it works or its answer is still to come.
+fn how_it_ended(child: &Arc<BackgroundSubagent>) -> Option<&'static str> {
+    let settled = |_: &TerminalGeneration| !child.has_unsettled_generation();
+    let result = child.terminal_generation().filter(settled)?.result;
+    Some(match result.status {
+        SubagentStatus::Completed => "completed",
+        _ if child.is_cancelled() || result.stopped_by_monitor.is_some() => "stopped",
+        status => status.as_str(),
+    })
+}
+
+#[cfg(test)]
+#[path = "subagent_stage_tests.rs"]
+mod tests;

@@ -18,6 +18,9 @@
 //! |---|---|
 //! | `ok:<name>` | answers `child <name> done` on its first turn |
 //! | `slow:<name>:<ms>` | sleeps `<ms>` inside the provider, then answers |
+//! | `held:<name>` | waits for a permit of [`ChildLedger::gate`], then answers |
+//! | `tells:<name>:<chars>:<word>` | answers in prose of about `<chars>`, `<word>` in its middle |
+//! | `table:<name>:<chars>:<word>` | the same as rows of figures, which hold more tokens |
 //! | `fail:<name>` | the provider returns an execution error |
 //! | `silent:<name>` | ends on a tool call, never emitting text |
 //! | `nest:<name>` | tries to spawn a subagent of its own, then reports back |
@@ -55,6 +58,8 @@ const CHILD_PROMPT_MARKER: &str = "You are a specialized subagent";
 pub enum Call {
     /// A `subagent` call carrying these instructions.
     Subagent(String),
+    /// A `subagent` call with these arguments.
+    Spawn(serde_json::Value),
     /// An ordinary `developer__shell` call, so a batch can mix the two.
     Shell(String),
 }
@@ -66,11 +71,18 @@ impl Call {
             "Handle the {name} workstream and report back. TASK:{script}"
         ))
     }
+
+    /// One piece of a stage: a subagent named by its `role`, whose child runs `script`.
+    pub fn piece(role: &str, script: &str) -> Self {
+        Call::Spawn(serde_json::json!({
+            "role": role,
+            "instructions": format!("Do your piece of the stage. TASK:{script}"),
+        }))
+    }
 }
 
 /// What a child did, recorded as it happens so a test can assert on the run
 /// itself rather than only on what came back.
-#[derive(Default)]
 pub struct ChildLedger {
     /// Every `TASK:` script the provider was asked to run, in arrival order.
     pub started: Mutex<Vec<String>>,
@@ -79,6 +91,20 @@ pub struct ChildLedger {
     in_flight: AtomicUsize,
     /// Per-script turn counter, so a child can answer differently on turn 2.
     turns: Mutex<HashMap<String, usize>>,
+    /// Each `held` child takes one permit before it answers. None are free at first.
+    pub gate: tokio::sync::Semaphore,
+}
+
+impl Default for ChildLedger {
+    fn default() -> Self {
+        Self {
+            started: Mutex::default(),
+            peak_concurrent: AtomicUsize::default(),
+            in_flight: AtomicUsize::default(),
+            turns: Mutex::default(),
+            gate: tokio::sync::Semaphore::new(0),
+        }
+    }
 }
 
 impl ChildLedger {
@@ -132,17 +158,24 @@ impl ScriptedSubagentProvider {
         }
     }
 
-    fn usage() -> ProviderUsage {
+    pub fn usage() -> ProviderUsage {
         ProviderUsage::new(
             "mock-model".to_string(),
             Usage::new(Some(10), Some(5), Some(15)),
         )
     }
 
-    fn parent_turn(&self) -> Message {
+    /// One assistant message that makes every call of `batch`.
+    pub fn calls(batch: &[(String, Call)]) -> Message {
         let mut message = Message::assistant();
-        for (id, call) in &self.batch {
+        for (id, call) in batch {
             let params = match call {
+                Call::Spawn(arguments) => CallToolRequestParams {
+                    task: None,
+                    meta: None,
+                    name: "subagent".into(),
+                    arguments: arguments.as_object().cloned(),
+                },
                 Call::Subagent(instructions) => CallToolRequestParams {
                     task: None,
                     meta: None,
@@ -177,6 +210,23 @@ impl ScriptedSubagentProvider {
                 let ms: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(500);
                 tokio::time::sleep(Duration::from_millis(ms)).await;
                 Ok(Message::assistant().with_text(format!("child {name} done")))
+            }
+            "held" => {
+                let permit = self.ledger.gate.acquire().await;
+                permit.expect("the gate is never closed").forget();
+                Ok(Message::assistant().with_text(format!("child {name} done")))
+            }
+            "tells" | "table" => {
+                let chars: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(200);
+                let word = parts.next().unwrap_or("nothing");
+                let line = match kind {
+                    "table" => "Room 12, mean 34, sd 5\n",
+                    _ => "The report gives one more reason for it, and a second one. ",
+                };
+                let half = line.repeat(chars / 2 / line.len() + 1);
+                Ok(Message::assistant().with_text(format!(
+                    "child {name} done. {half}The word is {word}. {half}"
+                )))
             }
             "fail" => Err(ProviderError::ExecutionError(format!(
                 "scripted provider failure for child {name}"
@@ -238,7 +288,7 @@ impl Provider for ScriptedSubagentProvider {
             return Ok((self.child_turn(&script).await?, Self::usage()));
         }
         if self.parent_calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Ok((self.parent_turn(), Self::usage()));
+            return Ok((Self::calls(&self.batch), Self::usage()));
         }
         Ok((
             Message::assistant().with_text("parent collected every subagent result"),
