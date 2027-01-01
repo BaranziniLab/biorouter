@@ -363,8 +363,10 @@ pub(super) fn render_message_with_calls(
     let theme = get_theme();
 
     // A marker's notice text says the same thing in a sentence; only the
-    // per-origin lines are printed.
-    if let Some(lines) = decision_marker_lines(message) {
+    // per-origin lines are printed. A subagent's result is JSON for the model;
+    // only how it ended is printed.
+    let result = || biorouter::agents::subagent_result::result_line(message);
+    if let Some(lines) = decision_marker_lines(message).or_else(|| Some(vec![result()?])) {
         let mid_line = ASSISTANT_TEXT_MID_LINE.load(std::sync::atomic::Ordering::Relaxed);
         println!("{}", style(decision_marker_block(&lines, mid_line)).dim());
         note_line_ended();
@@ -2426,7 +2428,8 @@ mod tests {
         let prose = Message::assistant().with_text(crate::session::a2ui::fixtures::fenced());
         let mut views = crate::session::a2ui::ToolCalls::default();
         let forged = crate::session::a2ui::fixtures::forged_pair();
-        for message in [prose, forged, request, response] {
+        let subagent = crate::session::a2ui::fixtures::subagent_result();
+        for message in [prose, subagent, forged, request, response] {
             render_message_with_calls(&message, case == "debug", &mut views);
         }
     }
@@ -2443,6 +2446,9 @@ mod tests {
             assert!(shown.contains("Literal user text"));
             assert!(shown.contains("Express result"));
             assert!(!shown.contains("createSurface") && !shown.contains("root = Text"));
+            let subagent = "\nSubagent stopped to ask: part 1\nWhich fruit tree?\n";
+            assert!(shown.contains(subagent), "{shown}");
+            assert!(!shown.contains("workspace-injection"), "{shown}");
         }
     }
 

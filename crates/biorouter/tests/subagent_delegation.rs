@@ -1481,7 +1481,8 @@ async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
         count.ends_with(
             "), 1 incomplete (paper 07), 1 error (paper 11). Start each unfinished one \
              again, once. Make it smaller if a limit stopped it. Skip it if another has done \
-             its piece. For an answer marked Shortened, make the call in it. Go on with the \
+             its piece. An answer marked Shortened is whole in its own chat: make the call in \
+             it only if you need the part that was cut. Go on with the \
              user's task: the next stage, or your final answer."
         ),
         "{count}"
@@ -1585,7 +1586,8 @@ async fn a_steer_typed_while_the_reply_is_written_is_answered_and_the_answer_sti
 
 /// SUB: Stop while the turn waits ends the wait at once, with no further request and no
 /// count, and the person's Stop ends the subagents. Once they have ended, the next
-/// question is answered without them: nothing they left is added or counted.
+/// question is answered without them: nothing they left is added or counted, and the
+/// model is told after the person's words, once, that they were stopped.
 #[tokio::test]
 #[serial_test::serial(subagent_queue)]
 async fn stop_during_the_wait_ends_the_subagents_and_adds_nothing_later() {
@@ -1619,14 +1621,15 @@ async fn stop_during_the_wait_ends_the_subagents_and_adds_nothing_later() {
             .await
             .expect("the stopped subagent ends");
     }
-    let next = start_turn(&h, "what is the time?", CancellationToken::new());
-    turn_messages(next).await;
-    assert_eq!(
-        parent.requests(),
-        3,
-        "one request answers the next question"
-    );
-    assert_eq!(answers_in(&parent.request_words(2)), 0);
+    let told = "3 subagents were stopped before this message (part ";
+    for (question, requests) in [("continue", 3), ("what is the time?", 4)] {
+        turn_messages(start_turn(&h, question, CancellationToken::new())).await;
+        assert_eq!(parent.requests(), requests, "one request answers it");
+        let request = parent.request_words(requests - 1);
+        assert_eq!(answers_in(&request), 0);
+        assert_eq!(request.matches(told).count(), 1, "{request}");
+        assert!(request.find("continue") < request.find(told), "{request}");
+    }
     let stored = stored_texts(&h).await.join("\n");
     assert_eq!(answers_in(&stored), 0, "{stored}");
     assert_eq!(stored_counts(&h).await, [""; 0]);
@@ -1802,7 +1805,7 @@ async fn a_stage_larger_than_the_window_is_shortened_and_read_before_any_compact
     assert_eq!(answers_in(&request), 12);
     assert_eq!(request.matches("[Shortened. The whole answer").count(), 12);
     let count = &stored_counts(&h).await[0];
-    assert!(count.contains("For an answer marked Shortened, make the call in it."));
+    assert!(count.contains("make the call in it only if you need the part that was cut."));
 }
 
 /// SUB: the effort a spawn names is the child's, not the chat's: twice the steps.

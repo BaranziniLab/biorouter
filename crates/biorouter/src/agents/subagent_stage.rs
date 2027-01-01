@@ -12,6 +12,8 @@ use crate::context_mgmt::truncate_middle_out;
 /// the least it always gets.
 const RESULT_MAX_BYTES: usize = 15_000;
 const RESULT_MIN_BYTES: usize = 1_000;
+/// The room of a stage whose chat nobody has measured.
+const UNMEASURED_ROOM: usize = 100_000;
 const FIELD_MAX_CHARS: usize = 1_000;
 const ARTIFACTS_MAX: usize = 20;
 
@@ -24,7 +26,8 @@ const ENDS: [(&str, &str); 6] = [
     ("incomplete", RETRY),
     ("error", RETRY),
     ("failed again", " Report what failed again as not done."),
-    ("blocked", " Answer a blocked one in a new call with the whole brief, or ask the user."),
+    ("blocked", " Answer a blocked one in a new call with the whole brief, or ask the user, \
+                 unless you have done so."),
     ("stopped", " Leave a stopped one, unless the user asks for it."),
 ];
 
@@ -46,25 +49,41 @@ impl Stage {
             parent: parent.to_string(),
             counted: HashSet::new(),
             failed: HashSet::new(),
-            room: usize::MAX,
+            room: UNMEASURED_ROOM,
             shortened: false,
         }
     }
 
-    /// At the start of a reply. What ended before it is no news, and neither is
-    /// a run that was stopped since the last one: it stays in its own chat.
-    pub(super) fn begin(parent: &str) -> Self {
+    /// At the start of a reply, with what to tell its model. What ended before it is no
+    /// news. A run that was stopped since the last one stays in its own chat, and the
+    /// model is told once: the chat it reads still says that the subagent works.
+    pub(super) fn begin(parent: &str) -> (Self, Option<String>) {
         let mut stage = Self::new(parent);
+        let mut stopped = Vec::new();
         for child in list_for_session(parent) {
-            let stopped = |end: &TerminalGeneration| end.result.cancelled;
-            if let Some(end) = child.terminal_generation().filter(stopped) {
-                child.mark_terminal_generation_collected_if_generation(end.generation);
+            let news = |end: &TerminalGeneration| {
+                end.result.cancelled && !child.latest_generation_collected()
+            };
+            if let Some(end) = child.terminal_generation().filter(news) {
+                if child.mark_terminal_generation_collected_if_generation(end.generation) {
+                    stopped.push(child.title.clone());
+                }
             }
             if !child.has_unsettled_generation() {
                 stage.counted.insert(run(&child));
             }
         }
-        stage
+        let (were, them) = match stopped.len() {
+            0 => return (stage, None),
+            1 => ("1 subagent was".to_string(), "it"),
+            total => (format!("{total} subagents were"), "them"),
+        };
+        let note = format!(
+            "{were} stopped before this message ({}). Start {them} again only if the user \
+             wants that work to go on.",
+            stopped.join(", ")
+        );
+        (stage, Some(note))
     }
 
     fn open(&self) -> Vec<Arc<BackgroundSubagent>> {
@@ -150,7 +169,10 @@ impl Stage {
         self.counted
             .extend(ended.iter().map(|(_, child)| run(child)));
         if std::mem::take(&mut self.shortened) {
-            advice.push_str(" For an answer marked Shortened, make the call in it.");
+            advice.push_str(
+                " An answer marked Shortened is whole in its own chat: make the call in it only \
+                 if you need the part that was cut.",
+            );
         }
         if working > 0 {
             parts.push(format!("{working} still running"));

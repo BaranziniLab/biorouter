@@ -1,6 +1,7 @@
 import type { Message } from '../../api';
 import { getTextContent } from '../../types/message';
 import { sanitizeUntrustedLabel, stripHiddenCharacters } from '../../utils/untrustedText';
+import { transcriptCopy } from './copy';
 
 /**
  * A delegated subagent's result as the parent chat's transcript shows it.
@@ -83,6 +84,9 @@ export function isSubagentResultMessage(message: Message): boolean {
   if (!message.content.every((content) => content.type === 'text')) return false;
   return getTextContent(message).trimStart().startsWith(PREFIX);
 }
+
+/** What `Stage::fit` in `agents/subagent_stage.rs` ends a cut answer with, for the model. */
+const SHORTENED = /\[Shortened\. [^\n]*\]$/;
 
 const textField = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
@@ -204,7 +208,9 @@ export function readSubagentResult(message: Message): SubagentResultView | null 
   return {
     title,
     outcome,
-    summary: textField(envelope.summary),
+    summary:
+      textField(envelope.summary)?.replace(SHORTENED, transcriptCopy.subagentResult.shortened) ??
+      null,
     error: textField(envelope.error),
     question: textField(envelope.question),
     files,

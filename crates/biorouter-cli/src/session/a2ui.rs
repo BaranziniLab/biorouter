@@ -311,6 +311,26 @@ pub(crate) mod fixtures {
         format!("Before\n```a2ui\n{DECISION}\n```\n<a2ui>\nroot = Text(\"Express result\")\n</a2ui>\nAfter")
     }
 
+    /// What the wait adds to a chat when a subagent of it stopped to ask.
+    pub fn subagent_result() -> Message {
+        use biorouter::conversation::message::{
+            frame_workspace_injection, MessageProvenance, ProvenanceKind,
+        };
+        let result =
+            json!({ "status": "blocked", "summary": "s", "question": "Which fruit tree?" });
+        let result = serde_json::to_string_pretty(&result).unwrap();
+        let frame = frame_workspace_injection(Some("part 1"), &result);
+        Message::assistant()
+            .with_text(format!(
+                "Delegated subagent part 1 (child, generation 1) reached a terminal result:\n{frame}"
+            ))
+            .with_provenance(MessageProvenance {
+                kind: ProvenanceKind::AgentInjection,
+                from_session_id: Some("child".into()),
+                from_session_name: Some("part 1".into()),
+            })
+    }
+
     pub fn resource(role: Role, source: &str) -> Content {
         Content::resource(ResourceContents::TextResourceContents {
             uri: format!("{PREFIX}2360e7bd-28f2-4d09-8b12-19f0f62dc8bc"),

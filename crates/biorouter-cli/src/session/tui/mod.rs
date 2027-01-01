@@ -6552,6 +6552,16 @@ mod tests {
     }
 
     #[test]
+    fn a_subagents_result_is_drawn_as_how_it_ended() {
+        let mut app = App::new(StatusInfo::default());
+        app.push_message(&crate::session::a2ui::fixtures::subagent_result(), false);
+        let all = buffer_lines(&mut app, 120, 20).join("\n");
+        assert!(all.contains("Subagent stopped to ask: part 1"), "{all}");
+        assert!(all.contains("Which fruit tree?"), "{all}");
+        assert!(!all.contains("workspace-injection"), "{all}");
+    }
+
+    #[test]
     fn an_inline_notice_without_decision_data_is_drawn_as_a_note() {
         let mut app = App::new(StatusInfo::default());
         app.push_message(

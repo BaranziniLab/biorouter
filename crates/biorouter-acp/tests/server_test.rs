@@ -680,6 +680,11 @@ fn test_acp_with_builtin_and_mcp() {
 /// history — the user's prompt and the assistant's reply — as session updates.
 #[test]
 fn test_acp_load_session_replays_history() {
+    use biorouter::conversation::message::{
+        frame_workspace_injection, Message, MessageProvenance, ProvenanceKind,
+    };
+    use biorouter::session::SessionManager;
+
     run_async_test(async {
         let data_dir = tempfile::tempdir().unwrap();
         let work_dir = tempfile::tempdir().unwrap();
@@ -737,6 +742,24 @@ fn test_acp_load_session_replays_history() {
             .clone()
             .expect("session id captured");
 
+        // A subagent's result is JSON for the model. The client is told how it ended.
+        let sm = SessionManager::new(data_dir.path().to_path_buf());
+        let frame = frame_workspace_injection(
+            Some("part 1"),
+            "{\n  \"status\": \"blocked\",\n  \"question\": \"Which one?\"\n}",
+        );
+        let result = Message::assistant()
+            .with_text(format!(
+                "Delegated subagent part 1 (child, generation 1) reached a terminal result:\n{frame}"
+            ))
+            .with_provenance(MessageProvenance {
+                kind: ProvenanceKind::AgentInjection,
+                from_session_id: Some("child".into()),
+                from_session_name: Some("part 1".into()),
+            });
+        sm.add_message(&session_id.0, &result).await.unwrap();
+        bounded("closing the store that wrote the result", sm.close()).await;
+
         // Second client, same data dir: the first connection is gone, so this
         // exercises rehydration from persisted state rather than in-memory state.
         run_acp_client(
@@ -769,6 +792,15 @@ fn test_acp_load_session_replays_history() {
                         &updates,
                         &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
                             TextContent::new("2"),
+                        ))),
+                    )
+                    .await;
+
+                    let told = "\n\nSubagent stopped to ask: part 1\nWhich one?\n\n";
+                    wait_for(
+                        &updates,
+                        &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                            TextContent::new(told),
                         ))),
                     )
                     .await;

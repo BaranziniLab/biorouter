@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::agents::subagent_handle::ChildStopCause;
 use crate::agents::turn_stop_record::{TurnStopReason, TurnStopRecord};
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::{Message, MessageContent, ProvenanceKind};
 use crate::conversation::Conversation;
 use crate::decision::settings::{
     clipped_question, MonitorOwner, MonitorStopReason, MonitorStopReport,
@@ -70,9 +70,12 @@ fn strip_ornament(s: &str) -> &str {
 }
 
 /// Whether what follows the marker says that there is no question: "none. This run
-/// finished". The word has to stand alone, because a real question may open with it
-/// ("No file has that name. Which one did you mean?").
+/// finished". The word has to stand alone and nothing may be asked after it, because a
+/// real question may open with it ("No file has that name. Which one did you mean?").
 fn says_none(question: &str) -> bool {
+    if question.contains('?') {
+        return false;
+    }
     let mut words = question.split_whitespace();
     let first = words.next().unwrap_or("");
     let word = first.trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -746,11 +749,43 @@ impl SubagentResult {
     }
 }
 
+/// What a surface that prints text shows the person for a message that adds a subagent's
+/// result to its parent's chat: how the subagent ended and its question or error, in the
+/// words of the desktop's row. The message itself is JSON in a frame, for the model.
+/// `None` for any other message.
+pub fn result_line(message: &Message) -> Option<String> {
+    let from = message.metadata.provenance.as_ref()?;
+    let text = message_text(message)?;
+    if from.kind != ProvenanceKind::AgentInjection || !text.starts_with("Delegated subagent ") {
+        return None;
+    }
+    // A cut frame holds no whole JSON. Then only that the subagent ended is known.
+    let (start, end) = (text.find("\n{"), text.rfind("\n}"));
+    let json = start
+        .zip(end)
+        .and_then(|(start, end)| text.get(start..end + 2));
+    let result: serde_json::Value = json
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let (ended, why) = match result["status"].as_str() {
+        Some("blocked") => ("stopped to ask", "question"),
+        Some("incomplete") => ("stopped early", "error"),
+        Some("error") => ("failed", "error"),
+        _ => ("finished", "error"),
+    };
+    let title = from.from_session_name.as_deref().unwrap_or_default();
+    let why = result[why].as_str().unwrap_or_default();
+    Some(
+        format!("Subagent {ended}: {title}\n{why}")
+            .trim_end()
+            .to_string(),
+    )
+}
+
 /// BR-71 §4.5: true when the child's conversation contains any message the
 /// human injected directly through the subagent tab. The parent weighs the
 /// summary accordingly.
 pub fn conversation_has_user_direct(conversation: &Conversation) -> bool {
-    use crate::conversation::message::ProvenanceKind;
     conversation.messages().iter().any(|m| {
         m.metadata
             .provenance
@@ -1276,6 +1311,8 @@ mod tests {
         for question in [
             "No file has that name. Which one did you mean?",
             "None of the two tables holds a date; which column does?",
+            "No, I cannot tell which file you meant. Which one?",
+            "No. The file is missing; which one did you mean?",
         ] {
             let c = conv(vec![
                 Message::assistant().with_text(format!("BLOCKED: {question}"))

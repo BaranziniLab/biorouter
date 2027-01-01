@@ -18245,7 +18245,17 @@ impl Agent {
             let mut empty_reply_retries = 0u32;
             let mut retried_duplicate_ids = false;
             // What this reply has told the model about the chat's subagents.
-            let mut stage = Stage::begin(&session_config.id);
+            let (mut stage, stopped_before) = Stage::begin(&session_config.id);
+            if let Some(text) = stopped_before {
+                let (note, published) = boxed_off_frame(|| {
+                    persist_steering_message(&session_manager, &session_config.id, text)
+                })
+                .await?;
+                if let Some(published) = published {
+                    yield published;
+                }
+                conversation.push(note);
+            }
             // The reply ended with subagents out, or with one gone wrong that no
             // count has named: the next loop top waits for them and counts.
             let mut hand_over_supervision = false;
@@ -21448,7 +21458,6 @@ impl Agent {
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::SupervisionWait);
                 // `Complete` and `UserSteered` both end the wait, and so does
                 // the bound a monitor's stop set on it, once its notice is out.
-                stage.room = usize::MAX;
                 loop {
                     match boxed_off_frame(|| self.next_supervision_step(
                         &session_config.id,

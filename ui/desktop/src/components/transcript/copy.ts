@@ -163,6 +163,7 @@ export const transcriptCopy = {
     ended: 'Subagent finished',
     label: (outcome: string, title: string | null) => (title ? `${outcome}: ${title}` : outcome),
     summary: 'Summary',
+    shortened: "Shortened here. The whole answer is in the subagent's chat.",
     error: 'Error',
     question: 'Question',
     files: 'Files changed',

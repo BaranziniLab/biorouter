@@ -124,10 +124,19 @@ fn many_files_and_a_long_error_are_cut_too() {
 /// and what a short one leaves goes to the others.
 #[test]
 fn the_answers_of_a_stage_share_its_room() {
-    for (count, room) in [(1, 9_000), (12, 64_000), (64, 64_000)] {
+    // The last one is the end of a turn that a limit stopped: nobody measures its room.
+    for (count, measured) in [
+        (1, Some(9_000)),
+        (12, Some(64_000)),
+        (64, Some(64_000)),
+        (64, None),
+    ] {
         let parent = a_parent();
         let mut stage = Stage::new(&parent);
-        stage.room = room;
+        let room = measured.unwrap_or(100_000);
+        if measured.is_some() {
+            stage.room = room;
+        }
         let children: Vec<_> = (0..count)
             .map(|n| start(&parent, &format!("part {n:02}")))
             .collect();
@@ -238,8 +247,9 @@ fn the_count_says_what_is_blocked_stopped_or_still_running() {
     assert_eq!(
         stage.note().unwrap(),
         "3 subagents: 1 blocked (asks), 1 stopped (stopped), 1 still running. Answer a \
-         blocked one in a new call with the whole brief, or ask the user. Leave a stopped \
-         one, unless the user asks for it. The rest are added when you end your reply."
+         blocked one in a new call with the whole brief, or ask the user, unless you have \
+         done so. Leave a stopped one, unless the user asks for it. The rest are added when \
+         you end your reply."
     );
 }
 
@@ -252,7 +262,8 @@ fn a_shortened_answer_is_said_to_be_one() {
         let times = if said { 2_000 } else { 1 };
         child.complete(done(&"One more sentence. ".repeat(times)));
         add(&mut stage, &child);
-        let shortened = " For an answer marked Shortened, make the call in it.";
+        let shortened = " An answer marked Shortened is whole in its own chat: make the call \
+                         in it only if you need the part that was cut.";
         let shortened = if said { shortened } else { "" };
         assert_eq!(
             stage.note().unwrap(),
@@ -287,8 +298,8 @@ fn a_gap_a_watch_collected_is_named_once() {
 }
 
 /// A reply counts what it waited for. What ended and was read before it is no
-/// news, a run the person stopped stays in its own chat, and an answer nobody
-/// has read yet is still added.
+/// news, a run the person stopped stays in its own chat and is named once, and an
+/// answer nobody has read yet is still added.
 #[test]
 fn a_reply_leaves_out_what_was_read_or_stopped_before_it() {
     let parent = a_parent();
@@ -302,7 +313,15 @@ fn a_reply_leaves_out_what_was_read_or_stopped_before_it() {
     finished.cancel();
     waiting.complete(done("waiting"));
 
-    let mut stage = Stage::begin(&parent);
+    let (mut stage, told) = Stage::begin(&parent);
+    assert_eq!(
+        told.as_deref(),
+        Some(
+            "1 subagent was stopped before this message (stopped). Start it again only if the \
+             user wants that work to go on."
+        )
+    );
+    assert_eq!(Stage::begin(&parent).1, None, "it is told once");
     assert!(stopped.latest_generation_collected(), "it is not added");
     assert!(!finished.latest_generation_collected());
     assert!(!waiting.latest_generation_collected());
@@ -330,12 +349,13 @@ fn a_stop_belongs_to_the_run_it_stopped() {
     let child = start(&parent, "asked twice");
     child.cancel();
     child.complete(stopped_run());
-    assert!(!Stage::begin(&parent).has_gap());
+    assert!(!Stage::begin(&parent).0.has_gap());
 
     begin_child_turn(&child.child_session_id);
     let asks = ended(SubagentStatus::Blocked, "Which of the two?");
     record_child_turn_terminal(&child.child_session_id, asks);
-    let mut stage = Stage::begin(&parent);
+    let (mut stage, told) = Stage::begin(&parent);
+    assert_eq!(told, None);
     assert!(!child.latest_generation_collected(), "its question is news");
     add(&mut stage, &child);
     let count = stage.note().unwrap();
