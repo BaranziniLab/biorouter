@@ -1,5 +1,5 @@
 /**
- * Slash commands the composer draws as a chip instead of as text (`/bug`).
+ * Slash commands the composer draws as a chip instead of as text (`/bug`, `/multiplex`).
  *
  * ## The wire format does not change
  *
@@ -40,6 +40,7 @@ export interface ChipCommandDef {
  */
 export const CHIP_COMMANDS = {
   bug: COMPOSER_COPY.chipCommands.bug,
+  multiplex: COMPOSER_COPY.chipCommands.multiplex,
 } as const satisfies Record<string, ChipCommandDef>;
 
 export type ChipCommand = keyof typeof CHIP_COMMANDS;

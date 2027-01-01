@@ -2946,7 +2946,13 @@ impl ServiceSlot {
 pub struct AgentDecisions {
     pub monitors: Arc<MonitorRegistry>,
     pub service: ServiceSlot,
+    /// Per chat, whether it may use a decision model, and when that was asked.
+    usable: Mutex<HashMap<String, (std::time::Instant, bool)>>,
 }
+
+/// How long a "no" is kept. A "yes" stays: the tool list sits in front of the conversation in
+/// every request, so a list that changed back and forth would cost the provider's cache each time.
+const NO_DECISION_MODEL_TTL: Duration = Duration::from_secs(60);
 
 impl AgentDecisions {
     /// How long a monitor point's decision calls may run on once a message
@@ -2958,6 +2964,38 @@ impl AgentDecisions {
 
     pub fn set_steer_grace(&self, grace: Duration) {
         self.monitors.set_steer_grace(grace);
+    }
+
+    /// Whether this chat has a decision model it may use, so that a monitor can run at all. For
+    /// the tool list only: a monitor is checked again when it is set and on every call.
+    pub async fn usable_in(
+        &self,
+        manager: Arc<crate::session::SessionManager>,
+        session_id: &str,
+    ) -> bool {
+        let known = |map: &HashMap<String, (std::time::Instant, bool)>| {
+            map.get(session_id)
+                .filter(|(at, yes)| *yes || at.elapsed() < NO_DECISION_MODEL_TTL)
+                .map(|(_, yes)| *yes)
+        };
+        if let Some(answer) = known(&self.usable.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return answer;
+        }
+        let custom = self.service.custom();
+        // A unit test must not ask the developer's own Ollama.
+        if cfg!(test) && custom.is_none() {
+            return false;
+        }
+        let service = custom.as_deref().unwrap_or_else(|| super::global());
+        let enforced = crate::privacy::privacy_tiers_enabled();
+        let yes = match super::DecisionSession::load(manager, session_id, enforced).await {
+            Ok(session) => (service.models_for(Some(&session)).await.iter())
+                .any(|(_, refusal)| refusal.is_none()),
+            Err(_) => false,
+        };
+        (self.usable.lock().unwrap_or_else(PoisonError::into_inner))
+            .insert(session_id.to_string(), (std::time::Instant::now(), yes));
+        yes
     }
 }
 
@@ -4319,6 +4357,82 @@ mod tests {
         ) -> DecisionResult<Arc<dyn crate::decision::DecisionModel>> {
             Ok(Arc::new(Joey))
         }
+    }
+
+    /// A source that lists one public model once it is told to, and counts how often it is asked.
+    #[derive(Default)]
+    struct Listing {
+        has_one: std::sync::atomic::AtomicBool,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::decision::DecisionModelSource for Listing {
+        async fn list(&self) -> Vec<crate::decision::DecisionModelEntry> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let entry = crate::decision::DecisionModelEntry {
+                provider: "baseten_decision".into(),
+                model: "joey-1".into(),
+                display_name: "joey-1".into(),
+                context_tokens: 16_000,
+                kinds: vec![super::super::types::DecisionKindTag::Binary],
+                tier: crate::privacy::ProviderTier::Public,
+                affiliation: None,
+                adapter: crate::decision::DecisionAdapter::SystemOne,
+                local: false,
+                load_refusal: None,
+            };
+            Vec::from_iter(self.has_one.load(Ordering::SeqCst).then_some(entry))
+        }
+        async fn open(
+            &self,
+            _: &DecisionModelRef,
+        ) -> DecisionResult<Arc<dyn crate::decision::DecisionModel>> {
+            panic!("the question is only which models there are")
+        }
+    }
+
+    /// Monitors are offered where one could run: with a model this chat may use. A private chat
+    /// may not use a public one. A "yes" stays and a "no" is kept for a minute, so the tool list
+    /// does not ask Ollama in front of every request.
+    #[tokio::test]
+    async fn a_chat_has_a_usable_decision_model_only_when_one_may_read_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(crate::session::SessionManager::new(dir.path().into()));
+        let chat = |name: &str| {
+            let (manager, name) = (manager.clone(), name.to_string());
+            async move {
+                let kind = crate::session::session_manager::SessionType::User;
+                let chat = manager.create_session(std::env::temp_dir(), name, kind);
+                chat.await.unwrap().id
+            }
+        };
+        let (public, private) = (chat("public").await, chat("private").await);
+        (manager.update(&private))
+            .raise_privacy(crate::privacy::SessionClassification::Private, "test")
+            .apply()
+            .await
+            .unwrap();
+        let source = Arc::new(Listing::default());
+        let agent = || {
+            let decisions = AgentDecisions::default();
+            let service = DecisionService::new(source.clone()).with_use_gate(Arc::new(Allow));
+            decisions.service.set(Arc::new(service));
+            decisions
+        };
+
+        let none = agent();
+        assert!(!none.usable_in(manager.clone(), &public).await);
+        source.has_one.store(true, Ordering::SeqCst);
+        assert!(!none.usable_in(manager.clone(), &public).await, "kept");
+        assert_eq!(source.asked.load(Ordering::SeqCst), 1);
+
+        let one = agent();
+        assert!(one.usable_in(manager.clone(), &public).await);
+        assert!(!one.usable_in(manager.clone(), &private).await);
+        source.has_one.store(false, Ordering::SeqCst);
+        assert!(one.usable_in(manager.clone(), &public).await, "stays");
+        assert_eq!(source.asked.load(Ordering::SeqCst), 3);
     }
 
     /// A workspace refusal that is not the privacy one.

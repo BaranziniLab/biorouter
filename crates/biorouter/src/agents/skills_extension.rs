@@ -155,7 +155,26 @@ pub static BUILTIN_SKILLS: &[(&str, &str)] = &[
         "develop-biorouter-skill",
         include_str!("builtin_skills/develop-biorouter-skill/SKILL.md"),
     ),
+    (
+        "multiplex",
+        include_str!("builtin_skills/multiplex/SKILL.md"),
+    ),
 ];
+
+/// The Context that only a person starts, with `/multiplex <task>`
+/// (`Agent::handle_multiplex_command`). No list shows it to the model and
+/// `loadSkill` refuses it, while the person's lists and switches show it like any other.
+pub(crate) const MULTIPLEX: &str = "multiplex";
+
+/// What the Multiplex Context says, as shipped.
+pub(crate) fn multiplex_steps() -> String {
+    BUILTIN_SKILLS
+        .iter()
+        .find(|(name, _)| *name == MULTIPLEX)
+        .and_then(|(_, skill)| SkillsClient::parse_frontmatter(skill).ok())
+        .map(|(_, body)| body)
+        .unwrap_or_default()
+}
 
 /// The bundle directory the knowledge skills are seeded into.
 ///
@@ -1004,7 +1023,11 @@ pub(crate) async fn session_skill_inventory_for_operations(
         .collect();
     let mut rows = Vec::new();
     let mut redirects = Vec::new();
-    for skill in view.skills.iter().filter(|skill| skill.state.effective) {
+    for skill in view
+        .skills
+        .iter()
+        .filter(|skill| skill.state.effective && skill.name != MULTIPLEX)
+    {
         if let Some(replacement) = skill.replacement.as_deref() {
             if can_load {
                 redirects.push((skill.name.as_str(), replacement));
@@ -2228,7 +2251,9 @@ impl SkillsClient {
         let composition = Self::list_composition(skills, over);
         let mut skill_list: Vec<_> = skills
             .iter()
-            .filter(|(name, skill)| Self::is_skill_enabled_for_session(name, skill, &composition))
+            .filter(|(name, skill)| {
+                *name != MULTIPLEX && Self::is_skill_enabled_for_session(name, skill, &composition)
+            })
             .collect();
         skill_list.sort_by_key(|(name, _)| *name);
         skill_list
@@ -3159,6 +3184,13 @@ impl SkillsClient {
             None => (skill_name.to_string(), None),
         };
         let skill_name = requested.as_str();
+        if skill_name == MULTIPLEX {
+            return Err(
+                "multiplex starts only when the user types /multiplex and a task. Do not load it \
+                 yourself."
+                    .to_string(),
+            );
+        }
         let lead = notice
             .as_deref()
             .map(|notice| format!("{notice} "))
@@ -4616,7 +4648,7 @@ impl McpClientTrait for SkillsClient {
         for skill in view
             .skills
             .into_iter()
-            .filter(|skill| skill.replacement.is_none())
+            .filter(|skill| skill.replacement.is_none() && skill.name != MULTIPLEX)
         {
             match skill.state.session {
                 skill_catalog::SessionState::Added if skill.state.effective => on.push(skill.name),
@@ -4722,7 +4754,7 @@ mod tests {
             assert_states_origin_credit_and_curator(name, content);
             seen += 1;
         }
-        assert_eq!(seen, 13, "twelve built-in skills and update-soul");
+        assert_eq!(seen, 14, "thirteen built-in skills and update-soul");
     }
 
     /// The check above fails a skill whose front matter lacks its credit line,
@@ -8226,7 +8258,7 @@ Working dir biorouter content
     #[test]
     fn the_knowledge_bundle_is_the_context_and_its_members_are_not() {
         let contexts: Vec<&str> = context_ids().collect();
-        assert_eq!(contexts.len(), 9, "the Contexts list moved: {contexts:?}");
+        assert_eq!(contexts.len(), 10, "the Contexts list moved: {contexts:?}");
         assert!(
             contexts.contains(&KNOWLEDGE_BUNDLE),
             "the knowledge bundle is not offered as a Context: {contexts:?}"
@@ -8559,6 +8591,30 @@ Working dir biorouter content
             );
         })
         .await;
+    }
+
+    /// Only a person starts Multiplex: the model finds it in no list and cannot load it, even
+    /// where this chat switched it on.
+    #[tokio::test]
+    async fn the_model_neither_finds_nor_loads_multiplex() {
+        let temp = TempDir::new().unwrap();
+        let session_manager = Arc::new(SessionManager::new(temp.path().to_path_buf()));
+        let mut client = client_with(&["alpha"], temp.path(), session_manager);
+        (client.skills.pinned_mut())
+            .insert(MULTIPLEX.to_string(), fixture_skill(MULTIPLEX, temp.path()));
+        for add in [vec![], vec![MULTIPLEX.to_string()]] {
+            let over = crate::agents::session_skills::SessionSkillOverride {
+                add,
+                ..Default::default()
+            };
+            assert_eq!(client.enabled_names(&over), ["alpha"]);
+            let arguments = serde_json::json!({ "name": MULTIPLEX });
+            let refused = client
+                .handle_load_skill(arguments.as_object().cloned(), &over)
+                .await
+                .expect_err("loadSkill refuses it");
+            assert!(refused.starts_with("multiplex starts only when the user types"));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -8914,6 +8970,7 @@ Working dir biorouter content
             .skills
             .iter()
             .filter(|row| row.state.effective && row.replacement.is_none())
+            .filter(|row| row.name != MULTIPLEX)
             .count();
         assert!(effective > 16);
 

@@ -104,6 +104,7 @@ describe('splitLeadingCommand / joinLeadingCommand', () => {
 describe('chipCommandOfInsert', () => {
   it('recognises exactly the insert a picked row makes', () => {
     expect(chipCommandOfInsert('/bug ')).toBe('bug');
+    expect(chipCommandOfInsert('/multiplex ')).toBe('multiplex');
     expect(chipCommandOfInsert('/bug')).toBeNull();
     expect(chipCommandOfInsert('/bug x')).toBeNull();
     expect(chipCommandOfInsert('/compact')).toBeNull();

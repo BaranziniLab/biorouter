@@ -133,6 +133,7 @@ export function ResourceRefChip({ refSpan, onRemove, className }: ResourceRefChi
 // the entity chips use theirs.
 const COMMAND_ICONS: Record<ChipCommand, typeof Bug> = {
   bug: Bug,
+  multiplex: ENTITY_ICONS.agent,
 };
 
 interface CommandChipProps {

@@ -1145,6 +1145,7 @@ pub const SHIPPED_SKILL_NAMES: &[&str] = &[
     "develop-biorouter",
     "develop-biorouter-extension",
     "develop-biorouter-skill",
+    "multiplex",
     "knowledge-choose-a-format",
     "knowledge-ingest-okf",
     "knowledge-ingest-biookf",

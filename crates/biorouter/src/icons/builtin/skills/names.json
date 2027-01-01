@@ -1,6 +1,7 @@
 {"about-biorouter":["Biorouter overview","What Biorouter is, what it can do and where things live","Read Biorouter overview"],
 "develop-biorouter":["Developing Biorouter","How the code is laid out, built and tested","Read Developing Biorouter"],
 "develop-biorouter-skill":["Building a skill","Writes, tests and packs a skill","Read Building a skill"],
+"multiplex":["Multiplex","Splits a large task among subagents that work in stages","Used Multiplex"],
 "knowledge-bases":["Knowledge","Reads, writes and checks your knowledge bases","Used Knowledge"],
 "knowledge-choose-a-format":["Choose a format","Picks OKF or BioOKF for a new base","Read Choose a format"],
 "knowledge-ingest-okf":["Add to an OKF base","Turns a source into linked pages","Read Add to an OKF base"],

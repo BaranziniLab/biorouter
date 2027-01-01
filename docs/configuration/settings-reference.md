@@ -17,7 +17,7 @@ A chat reads and changes these settings with the [Settings capability](../extens
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
 - [Capabilities](#capabilities) (19): what new chats start with
-- [Contexts](#contexts) (10): contexts, auto-compaction
+- [Contexts](#contexts) (11): contexts, auto-compaction
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
 - [Dictionary](#dictionary) (2): agent's terms, learning words
@@ -183,6 +183,7 @@ Area `contexts`: contexts, auto-compaction.
 | `contexts.develop_biorouter` | **Develop Biorouter**. Offer the Develop Biorouter context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter` in `config.yaml` | V | direct |
 | `contexts.develop_biorouter_extension` | **Develop Biorouter extension**. Offer the Develop Biorouter extension context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter_extension` in `config.yaml` | V | direct |
 | `contexts.develop_biorouter_skill` | **Develop Biorouter skill**. Offer the Develop Biorouter skill context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter_skill` in `config.yaml` | V | direct |
+| `contexts.multiplex` | **Multiplex**. Let /multiplex split a large task among subagents. Settings > Advanced > Contexts. | `true`, `false` | on | `context_multiplex` in `config.yaml` | V | direct |
 | `contexts.knowledge_bases` | **Knowledge**. Offer the Knowledge context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_knowledge_bases` in `config.yaml` | V | direct |
 | `contexts.auto_compaction` | **Default auto-compaction for all chats**. Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own. Settings > Advanced > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
 

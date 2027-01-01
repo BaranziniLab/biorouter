@@ -34,6 +34,7 @@ describe('contexts', () => {
       'develop-biorouter-extension',
       'develop-biorouter-skill',
       'knowledge-bases',
+      'multiplex',
       'office-excel',
       'office-pdf',
       'office-powerpoint',

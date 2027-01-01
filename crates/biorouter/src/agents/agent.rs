@@ -14541,6 +14541,13 @@ impl Agent {
                 if let Some(roster) = roster.as_deref() {
                     crate::agents::subagent_tool::describe_provider_choices(spawn, roster);
                 }
+                if matches!(audience, ToolAudience::Model)
+                    && !(self.decisions)
+                        .usable_in(self.config.session_manager.clone(), session_id)
+                        .await
+                {
+                    crate::agents::subagent_tool::omit_monitors(spawn);
+                }
             }
         }
 
@@ -15530,7 +15537,21 @@ impl Agent {
             }
         }
 
-        let command_result = self.execute_command(&message_text, &session_config).await;
+        // Only a person starts Multiplex: another chat's agent that sends the command here
+        // has sent a sentence.
+        let sent_by_an_agent = user_message
+            .metadata
+            .provenance
+            .as_ref()
+            .is_some_and(|stamp| {
+                stamp.kind == crate::conversation::message::ProvenanceKind::AgentInjection
+            });
+        let command_result =
+            if sent_by_an_agent && message_text.trim_start().starts_with("/multiplex") {
+                Ok(None)
+            } else {
+                self.execute_command(&message_text, &session_config).await
+            };
 
         // Only a message the model answers starts a turn, and only here is it certain to be
         // stored: nothing above refused it.
@@ -15613,6 +15634,12 @@ impl Agent {
                     .await?;
                 user_message.id = stored_user.id.clone();
                 let mut resolved = resolved_message.with_visibility(false, true);
+                // The model reads only this row, so it carries the pictures sent with the command.
+                resolved.content.extend(
+                    (user_message.content.iter())
+                        .filter(|part| matches!(part, MessageContent::Image(_)))
+                        .cloned(),
+                );
                 session_manager
                     .add_message_adopting_uid(&session_config.id, &mut resolved)
                     .await?;
@@ -31088,6 +31115,25 @@ mod tests {
         assert!(refused.ends_with("Nothing was started."), "{refused}");
         assert!(!refused.contains("-32602"), "{refused}");
         assert!(!refused.contains("failed:"), "{refused}");
+    }
+
+    /// A chat with no decision model is not offered a field it could only be refused for; the
+    /// permission editor still shows the whole tool.
+    #[tokio::test]
+    async fn monitors_are_offered_only_with_a_decision_model() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        for (audience, offered) in [
+            (ToolAudience::Model, false),
+            (ToolAudience::PermissionEditor, true),
+        ] {
+            let tools = agent.list_tools_for(&session_id, None, audience).await;
+            let spawn = (tools.iter())
+                .find(|tool| tool.name == "workspace__subagent")
+                .expect("the spawn tool is offered");
+            let fields = &spawn.input_schema["properties"];
+            assert_eq!(fields.get("monitors").is_some(), offered);
+            assert!(fields.get("instructions").is_some());
+        }
     }
 
     /// The text a bridged spawn's error becomes, for the refusal a public chat

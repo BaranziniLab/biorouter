@@ -1979,6 +1979,22 @@
       "ui": {"section": "contexts"}
     },
     {
+      "id": "contexts.multiplex",
+      "area": "contexts",
+      "label": "Multiplex",
+      "help": "Let /multiplex split a large task among subagents.",
+      "words": ["multiplex", "subagents", "stages", "parallel", "context", "contexts"],
+      "type": {"kind": "bool", "on": "On", "off": "Off"},
+      "default": true,
+      "store": {"kind": "config", "key": "context_multiplex"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"],
+      "ui": {"section": "contexts"}
+    },
+    {
       "id": "contexts.knowledge_bases",
       "area": "contexts",
       "label": "Knowledge",

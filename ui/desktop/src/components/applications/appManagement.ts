@@ -87,6 +87,7 @@ export const SHIPPED_SKILLS: readonly string[] = [
   'develop-biorouter',
   'develop-biorouter-extension',
   'develop-biorouter-skill',
+  'multiplex',
   'knowledge-choose-a-format',
   'knowledge-ingest-okf',
   'knowledge-ingest-biookf',

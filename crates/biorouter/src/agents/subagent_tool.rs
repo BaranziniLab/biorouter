@@ -1159,6 +1159,15 @@ pub(crate) fn describe_provider_choices(
     tool.input_schema = std::sync::Arc::new(schema);
 }
 
+/// Take the `monitors` field out, for a chat that has no decision model to run one on.
+pub(crate) fn omit_monitors(tool: &mut Tool) {
+    let mut schema = (*tool.input_schema).clone();
+    if let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        fields.remove("monitors");
+    }
+    tool.input_schema = std::sync::Arc::new(schema);
+}
+
 /// ⚠ Keep the fields small. Codex drops every field's description once a tool's fields take
 /// more than 5,000 bytes, and its models then see bare names
 /// (`the_fields_stay_small_enough_for_codex_to_show_their_descriptions`).
@@ -1322,7 +1331,7 @@ mod delegation_restraint_tests {
         let desc = build_tool_description(&[]);
 
         let ask = desc
-            .find("WHEN THE USER ASKS FOR A SUBAGENT OR TO MULTIPLEX, DELEGATE.")
+            .find("WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE.")
             .expect("an explicit request must be addressed, or restraint reads as refusal");
         let restraint = desc
             .find("Do one small job yourself")
@@ -1344,22 +1353,12 @@ fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     let mut desc = String::from(
         "Start a subagent. It runs in the background, starts with this chat's setup and \
          has NO view of this conversation.\n\n\
-         WHEN THE USER ASKS FOR A SUBAGENT OR TO MULTIPLEX, DELEGATE. This outranks the \
-         rest. Otherwise delegate when work splits into independent pieces, is more \
-         reading than this chat should hold, or needs a check by someone who did not do \
-         it. Do one small job yourself.\n\n\
-         Work in stages (Multiplex):\n\
-         1. Look first. Say in a line which stages you plan, and list every piece of the \
-         next one.\n\
-         2. Start one subagent per piece, all in one message. Give it a role (the piece's \
-         name) and instructions, nothing else unless needed. Only one may change a given \
-         file. If all could fail for the same reason, run one first, then the rest \
-         together.\n\
-         3. End your reply. Biorouter waits, then adds every answer here.\n\
-         4. Start a piece again once if its run failed or its answer says it is not done. \
-         If it fails again, report it as not done.\n\
-         5. Have other subagents check what matters against the sources, then start the \
-         next stage.\n\n\
+         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. This outranks the rest. Otherwise \
+         delegate when work splits into independent pieces, is more reading than this chat \
+         should hold, or needs a check by someone who did not do it. Do one small job \
+         yourself.\n\n\
+         Start one subagent per piece, all in one message. Only one may change a given \
+         file. Then end your reply: Biorouter waits and adds every answer here.\n\n\
          Status `blocked` is a question: answer it in a new call that repeats the whole \
          brief, or ask the user. Do not guess, and do not do the work yourself instead.",
     );
@@ -7063,23 +7062,47 @@ mod tests {
         assert!(!text.contains("workspace_"), "{text}");
     }
 
-    /// No text a model reads asks it to supervise: that is what made models
-    /// poll. The stages and the reply's end are what the description teaches.
+    /// No text a model reads asks it to supervise: that is what made models poll. It says
+    /// what every use needs; working in stages is the Multiplex Context's, which only a person
+    /// starts.
     #[test]
-    fn the_description_teaches_stages_and_no_supervision() {
+    fn the_description_says_to_end_the_reply_and_names_no_supervision_and_no_stages() {
         let tool = create_subagent_tool(&[]);
         let all = serde_json::to_string(&tool).expect("the tool as the model gets it");
-        assert!(!all.to_lowercase().contains("supervise"), "{all}");
-        assert!(!all.contains("workspace_watch"), "{all}");
+        for absent in ["supervise", "workspace_watch", "multiplex", "in stages"] {
+            assert!(!all.to_lowercase().contains(absent), "{absent}: {all}");
+        }
         let desc = flatten_prose(tool.description.as_ref().expect("tool has a description"));
-        for step in [
-            "1. look first. say in a line which stages you plan, and list every piece of the next one.",
-            "2. start one subagent per piece, all in one message. give it a role (the piece's name) and instructions, nothing else unless needed.",
-            "3. end your reply. biorouter waits, then adds every answer here.",
-            "4. start a piece again once if its run failed or its answer says it is not done. if it fails again, report it as not done.",
-            "5. have other subagents check what matters against the sources, then start the next stage.",
+        for sentence in [
+            "start one subagent per piece, all in one message. only one may change a given file.",
+            "then end your reply: biorouter waits and adds every answer here.",
         ] {
-            assert!(desc.contains(step), "{step}\n{desc}");
+            assert!(desc.contains(sentence), "{sentence}\n{desc}");
+        }
+    }
+
+    /// The steps `/multiplex` gives the model, in the order they are done.
+    #[test]
+    fn the_multiplex_context_teaches_the_stages() {
+        let steps = crate::agents::skills_extension::multiplex_steps();
+        assert!(
+            !steps.starts_with('/'),
+            "a coding agent would read a command"
+        );
+        let steps = flatten_prose(&steps);
+        let mut at = 0;
+        for step in [
+            "1. **look first.**",
+            "2. **start one subagent per piece, all in one message.**",
+            "3. **end your reply.** biorouter waits, then adds every answer here.",
+            "4. **close the gaps.**",
+            "5. **check.**",
+        ] {
+            let found = steps.get(at..).and_then(|rest| rest.find(step));
+            at += found.unwrap_or_else(|| panic!("{step}\n{steps}"));
+        }
+        for absent in ["supervise", "workspace_watch", "monitor", "poll"] {
+            assert!(!steps.contains(absent), "{absent}: {steps}");
         }
     }
 

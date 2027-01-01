@@ -125,6 +125,11 @@ export const COMPOSER_COPY = {
       title: '/bug: Biorouter investigates this chat and drafts an issue for you to approve',
       placeholder: 'Describe what went wrong (optional)',
     },
+    multiplex: {
+      label: 'Multiplex',
+      title: '/multiplex: Biorouter splits the task among subagents that work in stages',
+      placeholder: 'Describe the task',
+    },
   },
   /** A command chip's words for a screen reader, before its label. */
   chipCommandSpoken: (token: string) => `Command ${token}: `,
