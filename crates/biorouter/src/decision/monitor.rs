@@ -2947,12 +2947,16 @@ pub struct AgentDecisions {
     pub monitors: Arc<MonitorRegistry>,
     pub service: ServiceSlot,
     /// Per chat, whether it may use a decision model, and when that was asked.
-    usable: Mutex<HashMap<String, (std::time::Instant, bool)>>,
+    usable: Arc<Mutex<HashMap<String, (std::time::Instant, bool)>>>,
 }
 
 /// How long a "no" is kept. A "yes" stays: the tool list sits in front of the conversation in
 /// every request, so a list that changed back and forth would cost the provider's cache each time.
 const NO_DECISION_MODEL_TTL: Duration = Duration::from_secs(60);
+
+/// How long a chat's first message waits for the answer: an Ollama that does not reply would
+/// hold it for seconds. An answer that comes later counts from the next message on.
+const DECISION_MODEL_WAIT: Duration = Duration::from_secs(1);
 
 impl AgentDecisions {
     /// How long a monitor point's decision calls may run on once a message
@@ -2973,29 +2977,38 @@ impl AgentDecisions {
         manager: Arc<crate::session::SessionManager>,
         session_id: &str,
     ) -> bool {
-        let known = |map: &HashMap<String, (std::time::Instant, bool)>| {
-            map.get(session_id)
-                .filter(|(at, yes)| *yes || at.elapsed() < NO_DECISION_MODEL_TTL)
-                .map(|(_, yes)| *yes)
-        };
-        if let Some(answer) = known(&self.usable.lock().unwrap_or_else(PoisonError::into_inner)) {
-            return answer;
+        let kept = (self.usable.lock().unwrap_or_else(PoisonError::into_inner))
+            .get(session_id)
+            .copied();
+        match kept {
+            Some((_, true)) => return true,
+            Some((at, false)) if at.elapsed() < NO_DECISION_MODEL_TTL => return false,
+            _ => {}
         }
         let custom = self.service.custom();
         // A unit test must not ask the developer's own Ollama.
         if cfg!(test) && custom.is_none() {
             return false;
         }
-        let service = custom.as_deref().unwrap_or_else(|| super::global());
-        let enforced = crate::privacy::privacy_tiers_enabled();
-        let yes = match super::DecisionSession::load(manager, session_id, enforced).await {
-            Ok(session) => (service.models_for(Some(&session)).await.iter())
-                .any(|(_, refusal)| refusal.is_none()),
-            Err(_) => false,
-        };
-        (self.usable.lock().unwrap_or_else(PoisonError::into_inner))
-            .insert(session_id.to_string(), (std::time::Instant::now(), yes));
-        yes
+        let (usable, session_id) = (Arc::clone(&self.usable), session_id.to_string());
+        let asked = tokio::spawn(async move {
+            let service = custom.as_deref().unwrap_or_else(|| super::global());
+            let enforced = crate::privacy::privacy_tiers_enabled();
+            let yes = match super::DecisionSession::load(manager, &session_id, enforced).await {
+                Ok(session) => (service.models_for(Some(&session)).await.iter())
+                    .any(|(_, refusal)| refusal.is_none()),
+                Err(_) => false,
+            };
+            (usable.lock().unwrap_or_else(PoisonError::into_inner))
+                .insert(session_id, (std::time::Instant::now(), yes));
+            yes
+        });
+        // An old "no" holds for this message too, and the answer is there for the next one.
+        kept.is_none()
+            && matches!(
+                tokio::time::timeout(DECISION_MODEL_WAIT, asked).await,
+                Ok(Ok(true))
+            )
     }
 }
 

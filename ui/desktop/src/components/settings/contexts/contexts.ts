@@ -108,8 +108,7 @@ export const CONTEXTS: readonly ContextMeta[] = [
   {
     id: 'multiplex',
     label: 'Multiplex',
-    description:
-      'Type /multiplex and a task to split it among subagents that work in stages.',
+    description: 'Work on a large task in stages, with many subagents. Or type /multiplex.',
   },
   {
     id: 'knowledge-bases',

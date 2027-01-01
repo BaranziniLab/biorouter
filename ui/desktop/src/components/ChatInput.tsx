@@ -2810,7 +2810,8 @@ export default function ChatInput({
 
   /** Cmd/Ctrl+Enter while a turn runs: steer with whatever is in the composer. */
   const handleSteerFromComposer = useCallback((): boolean => {
-    if (!canSteer) return false;
+    // A steer reaches the model as plain words, so a command waits for its own turn.
+    if (!canSteer || composerCommand) return false;
     const text = displayValue.trim();
     if (!text || pastedImages.length > 0 || allDroppedFiles.length > 0) {
       return false;
@@ -2824,6 +2825,7 @@ export default function ChatInput({
     return true;
   }, [
     canSteer,
+    composerCommand,
     displayValue,
     pastedImages.length,
     allDroppedFiles.length,
@@ -3933,9 +3935,12 @@ export default function ChatInput({
         {/* The steer chord, named only while a turn is running and plain Enter
             would queue this message instead. The tooltip's own ink: muted ink
             on the inverse ground is too faint to read. */}
-        {canSteer && !waitingAsk && !isAnyImageLoading && !isAnyDroppedFileLoading && steerKey && (
-          <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>
-        )}
+        {canSteer &&
+          !composerCommand &&
+          !waitingAsk &&
+          !isAnyImageLoading &&
+          !isAnyDroppedFileLoading &&
+          steerKey && <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>}
       </TooltipContent>
     </Tooltip>
   );

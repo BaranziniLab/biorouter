@@ -27,7 +27,7 @@ Two kinds of document live here, and the difference matters more than any other 
 | Understand a cross-institution warning you just saw | [Institutional affiliation](security/institutional-affiliation.md) |
 | Resume, export or prune your past work | [Managing sessions](getting-started/managing-sessions.md) |
 | Run several conversations at once, or delegate to a subagent you can watch | [Workspace control](agent-loop/workspace-control.md) |
-| Have many subagents work through a large task in stages | [The Multiplex playbook](agent-loop/multiplex-playbook.md) for how to split the work, and [Multiplex](agent-loop/multiplex.md) for what happens in a staged run |
+| Have many subagents work through a large task in stages | [Multiplex](agent-loop/multiplex.md): type `/multiplex` and the task, or ask for Multiplex. [The Multiplex playbook](agent-loop/multiplex-playbook.md) says how to split the work |
 | Work with your lab in Crew: chat, files and agents on a shared server | [Crew user manual](crew/README.md) |
 | Use Biorouter in a web browser, on your own machine or a shared host | [Reaching Biorouter from a browser](deployment/browser-access.md) — then [Headless Linux deployment](deployment/headless-linux.md) if it should run as a server |
 | Read or follow a **private** chat from a script, a dashboard or CI | [Reaching a private chat from a script](deployment/programmatic-session-access.md) — the `X-Caller-Provider` header, and which routes honour it |

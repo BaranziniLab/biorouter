@@ -60,12 +60,6 @@ static COMMANDS: &[CommandDef] = &[
     },
 ];
 
-/// What `/multiplex` answers where this chat cannot start a subagent.
-const MULTIPLEX_NEEDS_SUBAGENTS: &str =
-    "This chat cannot start subagents, so /multiplex did not run. It needs the Autonomous \
-     approval mode and at least one extension switched on, and it does not work in an application, \
-     a Crew chat or a chat with a decision model.";
-
 /// What `/multiplex` answers while its Context is switched off.
 const MULTIPLEX_IS_OFF: &str =
     "Multiplex is switched off. Turn it on under Contexts in Settings, or for this chat under \
@@ -447,11 +441,11 @@ impl Agent {
         ))
     }
 
-    /// `/multiplex <task>`: the one door to the Multiplex Context.
+    /// `/multiplex <task>`: the Multiplex Context and the task, in one message.
     ///
     /// Like `/bug` it returns a USER message that `Agent::reply` stores for the model only,
     /// beside the typed line. It is pinned, so a compaction in a long run keeps the steps and the
-    /// task. A subagent's `/multiplex` stays plain text: it has no subagents of its own.
+    /// task. The model may also load the Context itself; typed, it always runs.
     async fn handle_multiplex_command(
         &self,
         params_str: &str,
@@ -459,17 +453,13 @@ impl Agent {
     ) -> Result<Option<Message>> {
         use crate::agents::skills_extension::{multiplex_steps, MULTIPLEX};
 
-        let manager = &self.config.session_manager;
-        let session = manager.get_session(session_id, false).await?;
-        if session.session_type == crate::session::SessionType::SubAgent {
-            return Ok(None);
-        }
         let answer = |text: &str| {
             Ok(Some(Message::assistant().with_system_notification(
                 SystemNotificationType::InlineMessage,
                 text,
             )))
         };
+        let manager = &self.config.session_manager;
         let over = crate::agents::session_skills::for_session(manager, session_id).await?;
         let switched_off = crate::agents::skill_catalog::current()
             .view(&over)
@@ -479,21 +469,10 @@ impl Agent {
         if switched_off {
             return answer(MULTIPLEX_IS_OFF);
         }
-        let in_crew = match crate::crew::manager() {
-            Ok(crew) => crew
-                .authorize_session_tool(
-                    session_id,
-                    crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED,
-                )
-                .await
-                .is_err(),
-            Err(_) => true,
-        };
-        if in_crew
-            || self.bound_decision_chat_provider().await.is_some()
-            || !self.subagents_enabled(session_id).await
-        {
-            return answer(MULTIPLEX_NEEDS_SUBAGENTS);
+        if let Some(why) = self.why_no_subagents(session_id).await? {
+            return answer(&format!(
+                "/multiplex did not run: this chat cannot start subagents, because {why}."
+            ));
         }
         let ComposerText { prose, quotes } = split_composer_text(params_str);
         let task = prose.trim();
@@ -508,6 +487,43 @@ impl Agent {
             ));
         }
         Ok(Some(Message::user().with_text(text).pinned()))
+    }
+
+    /// Why this chat cannot start a subagent, as the end of a sentence; `None` where it can.
+    async fn why_no_subagents(&self, session_id: &str) -> Result<Option<&'static str>> {
+        let in_crew = match crate::crew::manager() {
+            Ok(crew) => crew
+                .authorize_session_tool(
+                    session_id,
+                    crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED,
+                )
+                .await
+                .is_err(),
+            Err(_) => true,
+        };
+        if in_crew {
+            return Ok(Some("it is connected to Crew"));
+        }
+        if self.bound_decision_chat_provider().await.is_some() {
+            return Ok(Some("its model is a decision model"));
+        }
+        if self.subagents_enabled(session_id).await {
+            return Ok(None);
+        }
+        let session = (self.config.session_manager)
+            .get_session(session_id, false)
+            .await?;
+        Ok(Some(
+            if session.session_type == crate::session::SessionType::SubAgent {
+                "it is a subagent's own chat"
+            } else if self.config.biorouter_mode.get() != crate::config::BioRouterMode::Auto {
+                "it is not in the Autonomous approval mode"
+            } else if !self.extension_manager.has_non_injected_extensions().await {
+                "no extension is switched on"
+            } else {
+                "the app it runs in leaves them out"
+            },
+        ))
     }
 
     async fn handle_clear_command(&self, session_id: &str) -> Result<Option<Message>> {

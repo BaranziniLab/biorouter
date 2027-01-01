@@ -20,7 +20,7 @@ To use subagents, ask biorouter to delegate tasks using natural language. biorou
 4. **Delegate complex work**: "Research quantum computing developments and summarize findings"
 5. **Control extension access**: "Create a subagent with only the developer extension to refactor the code"
 
-You can run multiple subagents sequentially or in parallel. For a large task the agent works in stages: it starts one subagent per piece, waits for all of them, and then starts the next stage or checks the results. [Multiplex](multiplex.md) describes how a stage runs, and [the playbook](multiplex-playbook.md) how to cut a task into good pieces.
+You can run multiple subagents sequentially or in parallel, and no command is needed. For a large task, type `/multiplex` and the task, or ask for Multiplex: the agent then works in stages, with one subagent per piece and a check of the results. [Multiplex](multiplex.md) describes it, and [the playbook](multiplex-playbook.md) how to cut a task into good pieces.
 
 | Type | Description | Example phrasing | Example request |
 |------|-------------|------------------|---------|
@@ -97,7 +97,7 @@ The flag tracks **messages you sent**, so it is Steer that sets it, not Stop. Pr
 A subagent can be watched by decision-model monitors like any chat, and they can come from the chat that started it as well as from its own tab:
 
 - **Yours, on the parent.** Tick "Also watch the subagents this chat starts" on a monitor of the parent chat (`--subagents` with `biorouter session monitors`), and every subagent it starts gets a copy. Saving the parent's monitors again updates the copies on the subagents still running.
-- **The agent's.** The parent agent can give a subagent monitors when it spawns it (the `subagent` tool's `monitors` field), through a phase of its plan, or later with `workspace_monitor` (which also reaches the parent's own chat when `session_id` is left out). They are yes/no questions that stop or steer the subagent, at most 4 per subagent within the chat's 8. The agent may change or remove only the monitors it set, never yours.
+- **The agent's.** The parent agent can give a subagent monitors when it spawns it (the `subagent` tool's `monitors` field, offered only in a chat that has a decision model it may use), through a phase of its plan, or later with `workspace_monitor` (which also reaches the parent's own chat when `session_id` is left out). They are yes/no questions that stop or steer the subagent, at most 4 per subagent within the chat's 8. The agent may change or remove only the monitors it set, never yours.
 - **Yours, on the subagent.** Open its tab and use its Monitors dialog, or `biorouter session monitors <subagent id>`. You may change or remove any of its monitors, the agent's included; in the app, editing one of the agent's makes it yours.
 - **A sub-workflow's.** A subagent spawned from a sub-workflow that declares `decision_settings` starts with its monitors, as yours.
 
@@ -464,7 +464,7 @@ A `read_only` subagent's result also carries a working folder check. Just before
 
 ### Skills and Contexts
 
-A subagent also starts with its chat's own skill and Context choices: the skills and Contexts (Word, PowerPoint, Excel, PDF, Biorouter overview, the Develop Biorouter guides, Knowledge) you switched on or off for that chat from the composer's `+` popover. They are copied onto the subagent's own chat when it is created, so its Skills list shows them, and changing them later in either chat does not change the other.
+A subagent also starts with its chat's own skill and Context choices: the skills and Contexts you switched on or off for that chat from the composer's `+` popover. They are copied onto the subagent's own chat when it is created, so its Skills list shows them, and changing them later in either chat does not change the other.
 
 The agent can change them for one subagent with `add_skills` and `remove_skills`, naming a skill or a bundle (`office-pdf`, `knowledge-bases`). An unknown name refuses the spawn and lists the names it can use. If the chat's own choices cannot be read, the spawn is refused rather than started on the Settings defaults, which could hand the subagent a Context the chat had switched off.
 
@@ -579,7 +579,7 @@ re-enabling the feature never revisits an existing row.
 
 ## Related documentation
 
-- [Multiplex](multiplex.md): how a stage of subagents runs, how runs can end, the limits and the code.
+- [Multiplex](multiplex.md): how to start it, how a stage of subagents runs, how runs can end, the limits and the code.
 - [The Multiplex playbook](multiplex-playbook.md): how to split a large task, write a brief, check the results and stop.
 - [Workspace Control capability](../extensions/built-in/workspace.md) — the extension that advertises the spawn tool, plus the cross-session tools this page's migration table points at.
 - [Orchestration phases](orchestration-phases.md): declaring a phase plan, spawning into phases, and handing results forward.

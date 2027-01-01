@@ -161,9 +161,8 @@ pub static BUILTIN_SKILLS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The Context that only a person starts, with `/multiplex <task>`
-/// (`Agent::handle_multiplex_command`). No list shows it to the model and
-/// `loadSkill` refuses it, while the person's lists and switches show it like any other.
+/// The Context that teaches many subagents in stages. The model loads it like any other, and
+/// `/multiplex <task>` always does (`Agent::handle_multiplex_command`).
 pub(crate) const MULTIPLEX: &str = "multiplex";
 
 /// What the Multiplex Context says, as shipped.
@@ -886,6 +885,12 @@ pub async fn workflow_skill_instructions(
     Ok(rendered)
 }
 
+/// When the model loads Multiplex. A line of its own, because a long list loses rows.
+const MULTIPLEX_LINE: &str =
+    "Before any other step, load multiplex when the task is large (dozens \
+     of items to read, check or change, or several stages), or when the user asks for Multiplex. \
+     Do not load it for a small task.\n";
+
 const SKILL_INDEX_ROWS: usize = 16;
 const SKILL_INDEX_TOKENS: usize = 800;
 
@@ -912,6 +917,9 @@ fn render_skill_index(
     if can_load {
         if rows.iter().any(|row| row.name == "about-biorouter") {
             text.push_str("For Biorouter questions, load about-biorouter directly.\n");
+        }
+        if rows.iter().any(|row| row.name == MULTIPLEX) {
+            text.push_str(MULTIPLEX_LINE);
         }
         let office_routes: Vec<_> = [
             ("office-word", "Word documents, DOCX, .docx"),
@@ -1002,11 +1010,13 @@ pub(crate) fn render_grouped_skill_inventory(
     render_skill_index(rows, Vec::new(), true, true, str::len)
 }
 
-/// The live skill inventory for one conversation's callable Skills operations.
+/// The live skill inventory for one conversation's callable Skills operations. Multiplex is
+/// listed only where the chat `delegates`, that is, holds the spawn tool.
 pub(crate) async fn session_skill_inventory_for_operations(
     session_manager: &crate::session::SessionManager,
     session_id: &str,
     callable: &[String],
+    delegates: bool,
 ) -> Result<String> {
     let can_search = callable.iter().any(|name| name == "searchSkills");
     let can_load = callable.iter().any(|name| name == "loadSkill");
@@ -1026,7 +1036,7 @@ pub(crate) async fn session_skill_inventory_for_operations(
     for skill in view
         .skills
         .iter()
-        .filter(|skill| skill.state.effective && skill.name != MULTIPLEX)
+        .filter(|skill| skill.state.effective && (delegates || skill.name != MULTIPLEX))
     {
         if let Some(replacement) = skill.replacement.as_deref() {
             if can_load {
@@ -1073,6 +1083,7 @@ async fn session_skill_inventory_instructions(
         session_manager,
         session_id,
         &["searchSkills".to_owned(), "loadSkill".to_owned()],
+        true,
     )
     .await
 }
@@ -2251,9 +2262,7 @@ impl SkillsClient {
         let composition = Self::list_composition(skills, over);
         let mut skill_list: Vec<_> = skills
             .iter()
-            .filter(|(name, skill)| {
-                *name != MULTIPLEX && Self::is_skill_enabled_for_session(name, skill, &composition)
-            })
+            .filter(|(name, skill)| Self::is_skill_enabled_for_session(name, skill, &composition))
             .collect();
         skill_list.sort_by_key(|(name, _)| *name);
         skill_list
@@ -3184,13 +3193,6 @@ impl SkillsClient {
             None => (skill_name.to_string(), None),
         };
         let skill_name = requested.as_str();
-        if skill_name == MULTIPLEX {
-            return Err(
-                "multiplex starts only when the user types /multiplex and a task. Do not load it \
-                 yourself."
-                    .to_string(),
-            );
-        }
         let lead = notice
             .as_deref()
             .map(|notice| format!("{notice} "))
@@ -4648,7 +4650,7 @@ impl McpClientTrait for SkillsClient {
         for skill in view
             .skills
             .into_iter()
-            .filter(|skill| skill.replacement.is_none() && skill.name != MULTIPLEX)
+            .filter(|skill| skill.replacement.is_none())
         {
             match skill.state.session {
                 skill_catalog::SessionState::Added if skill.state.effective => on.push(skill.name),
@@ -8593,30 +8595,6 @@ Working dir biorouter content
         .await;
     }
 
-    /// Only a person starts Multiplex: the model finds it in no list and cannot load it, even
-    /// where this chat switched it on.
-    #[tokio::test]
-    async fn the_model_neither_finds_nor_loads_multiplex() {
-        let temp = TempDir::new().unwrap();
-        let session_manager = Arc::new(SessionManager::new(temp.path().to_path_buf()));
-        let mut client = client_with(&["alpha"], temp.path(), session_manager);
-        (client.skills.pinned_mut())
-            .insert(MULTIPLEX.to_string(), fixture_skill(MULTIPLEX, temp.path()));
-        for add in [vec![], vec![MULTIPLEX.to_string()]] {
-            let over = crate::agents::session_skills::SessionSkillOverride {
-                add,
-                ..Default::default()
-            };
-            assert_eq!(client.enabled_names(&over), ["alpha"]);
-            let arguments = serde_json::json!({ "name": MULTIPLEX });
-            let refused = client
-                .handle_load_skill(arguments.as_object().cloned(), &over)
-                .await
-                .expect_err("loadSkill refuses it");
-            assert!(refused.starts_with("multiplex starts only when the user types"));
-        }
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn workflow_skills_resolve_the_live_body_and_fail_when_session_disabled() {
         if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -8970,7 +8948,6 @@ Working dir biorouter content
             .skills
             .iter()
             .filter(|row| row.state.effective && row.replacement.is_none())
-            .filter(|row| row.name != MULTIPLEX)
             .count();
         assert!(effective > 16);
 
@@ -9034,6 +9011,7 @@ Working dir biorouter content
             &manager,
             &session.id,
             &["searchSkills".to_owned()],
+            true,
         )
         .await
         .unwrap();
@@ -9043,6 +9021,7 @@ Working dir biorouter content
             &manager,
             &session.id,
             &["loadSkill".to_owned()],
+            true,
         )
         .await
         .unwrap();

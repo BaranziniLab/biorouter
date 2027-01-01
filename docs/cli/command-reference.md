@@ -2286,7 +2286,7 @@ The desktop composer, terminal UI (TUI), and classic CLI share these agent comma
 | `/loop <interval> <prompt>` | Run a prompt repeatedly; use `/loop` for status and stop syntax. |
 | `/schedule <schedule> <prompt>` | Schedule a recurring prompt; use `/schedule list` to inspect jobs. |
 | `/bug [description]` | Report a Biorouter bug. The agent investigates the chat, the documentation and the source, then drafts an issue you approve before anything is filed. See [Diagnostics and bug reports](../troubleshooting/diagnostics-and-bug-reports.md#asking-biorouter-to-report-the-bug). |
-| `/multiplex <task>` | Split a large task among subagents that work in stages. Only you can start it. See [Multiplex](../agent-loop/multiplex.md). |
+| `/multiplex <task>` | Split a large task among subagents that work in stages. See [Multiplex](../agent-loop/multiplex.md). |
 | `/<workflow-command> [arguments]` | Run a configured workflow shortcut. A missing or invalid workflow reports an error. |
 
 Type `/` to browse commands in the desktop or TUI; the classic CLI uses Tab completion.
@@ -2317,7 +2317,7 @@ to continue an existing conversation in a new chat. The message action is also l
 
 In the desktop composer, `/bug` followed by a space becomes a **Report a bug** chip at the
 start of the message, and `/multiplex` a **Multiplex** chip. The chip is only how the composer
-draws it: the message is still sent as `/bug <text>`.
+draws it: the message is still sent with the command as its first word.
 
 The TUI and classic CLI additionally support `/help` (alias `/?`), `/exit` (alias `/quit`),
 `/rename <name>`, `/diverge [name]`, `/model`, `/dictate` (record into the prompt, same as Ctrl+T; also

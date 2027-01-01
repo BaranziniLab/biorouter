@@ -1,17 +1,34 @@
 # Multiplex: many subagents in stages
 
-> **What this is.** The design of Multiplex, Biorouter's small harness for running many subagents in stages: what one stage does, what the model is told, how a run can end, the limits, and where the code is.
+> **What this is.** The design of Multiplex, Biorouter's small harness for running many subagents in stages: how to start it, how a stage runs, how a run can end, the limits, and where the code is.
 > **Status:** Current.
-> **Audience:** people who want to know what happens in a staged run, and developers who change it.
+> **Audience:** people who use Multiplex, and developers who change it.
 
-Multiplex lets a chat cut a large task into pieces that can be done apart, give each piece to its own subagent, and wait for all of them inside one turn. Biorouter then adds every answer and one count of how each run ended, and the model starts the next stage or finishes. It uses the subagents that were there before, and adds no tool, setting or card. How to cut a task well is in [the playbook](multiplex-playbook.md).
+Multiplex lets a chat cut a large task into pieces that can be done apart, give each piece to its own subagent, and wait for all of them inside one turn. Biorouter adds every answer and one count of how each run ended, and the model starts the next stage or finishes. It is one short text for the model and one command that is sure to give it. How to cut a task well is in [the playbook](multiplex-playbook.md).
 
-Ask for it by name, for example "Multiplex a check of every page in docs/". The model may also decide by itself to split a task. [Subagents](subagents.md#how-to-use-subagents) run only in Completely Autonomous mode, and not in a chat on a Gemini model.
+## How to start it
+
+There are three ways in:
+
+- **Type the command and the task**, wherever Biorouter takes [slash commands](../cli/command-reference.md#slash-commands). This always starts it:
+
+  ```text
+  /multiplex Check every page in docs/ against the code, and list what is wrong.
+  ```
+
+- **Ask for it in words**, such as "use Multiplex for this". The model then loads the steps.
+- **Leave it to the model.** One line in its prompt says to load the steps first when a task is large: dozens of items to read, check or change, or several stages. The smallest models may not follow it, so with them use the command or ask.
+
+With the command, the steps and your task go to the model in one message, with any quoted text, and a [compaction](compaction-preservation-marker.md) keeps that message. Pictures go beside it, and a compaction may summarize them. Steps that the model loaded itself are an ordinary tool result, which a compaction may summarize.
+
+- **Ordinary [subagents](subagents.md#how-to-use-subagents) need no command.** Ask for them in words, or let the model decide.
+- **It can be switched off.** Multiplex is a built-in Context, with a switch in Settings → Advanced → Contexts, and one per chat under Built-in contexts in the composer's Skills list.
+- **When the command cannot run, it says why and asks no model.** It needs a task, the Autonomous approval mode and at least one extension switched on. It does not work in an application with its own worker agents, a Crew chat, a subagent's own chat, or a chat whose model is a decision model. In such a chat the model is not told of Multiplex either.
 
 ## How one stage runs
 
-1. The model looks first, says in a line which stages it plans, and lists every piece of the next one.
-2. It starts one subagent per piece, all in one message, with the piece's name in `role` and the brief in `instructions`. The other fields stay out unless the piece needs them.
+1. The model looks first. It settles what counts as done, says in a line which stages it plans, and lists every piece of the next one.
+2. It starts one subagent per piece, all in one message, with the piece's name in `role` and the brief in `instructions`. Only one of them may change a given file.
 3. It ends its reply. The chat shows "Waiting for 12 subagents this chat started (…)" and the turn stays open. Waiting costs no model call.
 4. Biorouter adds each answer when it is ready, and one count after the last:
 
@@ -23,14 +40,11 @@ Ask for it by name, for example "Multiplex a check of every page in docs/". The 
    ends your work.
    ```
 
-5. The model goes on in the same turn: it starts a piece again that failed or came back undone, has the results checked, starts the next stage, or answers.
+5. The model goes on in the same turn. It compares the answers with its list, starts a piece again once that failed or came back undone, and has other subagents check the result. Then it starts the next stage, or answers.
 
-- **Nobody has to be at the keyboard.** A scheduled run works the same way.
-- **A message sent during the wait** is answered in the same turn, and the remaining answers still come. The terminal chat keeps the message until the turn ends.
-- **Stop** ends the wait and the subagents.
-- **When a limit of the chat itself ends the turn**, the answers are still added, but nothing uses them until you send a message.
-- **A restart of Biorouter** ends the wait, and the answers that had not come are not added.
-- **A long answer** is shortened, and it ends with the tool call that reads it whole. Each answer may take about 15,000 bytes, and less (never under about 1,000) when the answers of a stage would not fit together in the model's window.
+Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist.
+
+What a message, Stop or a limit does during the wait, and how a long answer is shortened, is in [How the answers come back](subagents.md#how-the-answers-come-back). A restart of Biorouter ends the wait, and the answers that had not come are not added.
 
 ## How a run can end
 
@@ -45,19 +59,11 @@ Ask for it by name, for example "Multiplex a check of every page in docs/". The 
 
 The count is Biorouter's own message, so it holds the titles the chat gave and no word of a subagent. A run stopped between two of your messages is not in it: the model is told of that run once, when your next message arrives. To see why a run ended, open the subagent from the chat summary. A piece that no count names and that is not still running may never have started, so look for a refused call.
 
-## Models, effort, checks and phases
+## Models, checks and phases
 
-Every part below is optional.
+Each piece can have its own [model](subagents.md#model-control), [effort](multiplex-playbook.md#choosing-models-and-effort) and [preset](subagents.md#presets-a-reviewer-an-allowlist-a-verifier), and needs none of them. The [privacy rules for a subagent's model](subagents.md#a-child-cannot-change-the-privacy-tier) hold for every piece.
 
-| Part | How to use it | Without it |
-|---|---|---|
-| Model | `settings.provider` and `settings.model`, per piece | The [default worker model](subagents.md#model-control), or the chat's own |
-| Effort | `settings.effort`: `quick` halves the action limit. `deep` doubles it and takes several times as long | Normal effort |
-| Preset | Only to hold a subagent back: `read_only` opens plain text (no PDF or Office file), and cannot write or run a command. `no_tools` has only the text it is given | The subagent has what the chat has |
-| [Decision models](decision-models.md) | A yes or no question that watches a subagent (a monitor) or decides whether a phase is done (a gate) | Another subagent does the checking |
-| Phases | Each stage is a phase of an [orchestration plan](orchestration-phases.md) | The stages are only said in the chat |
-
-The [privacy rules for a subagent's model](subagents.md#a-child-cannot-change-the-privacy-tier) hold for every piece.
+Multiplex needs no [decision model](decision-models.md): other subagents do the checking. In a chat that has a decision model it may use, the `subagent` tool also offers `monitors`, yes or no questions that watch a subagent. It needs no [orchestration plan](orchestration-phases.md) either. In a chat with a plan, each stage can be one of its phases.
 
 ## Limits
 
@@ -68,41 +74,45 @@ The [privacy rules for a subagent's model](subagents.md#a-child-cannot-change-th
 | Running and queued together | 64 | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` |
 | Actions per subagent: replies of its model, each with any number of tool calls | 25 | `BIOROUTER_SUBAGENT_MAX_TURNS` |
 | Silence before a run is stopped | 65 minutes | Follows `BIOROUTER_CONFIRMATION_TIMEOUT_SECS` |
-| One answer in the chat | About 15,000 bytes | None |
+| One answer in the chat | About 15,000 bytes, and less (never under about 1,000) when the answers of a stage would not fit together | None |
 
 - A whole run has no time limit. The limit on silence is longer when an extension or a coding agent allows longer calls. There is none when approval cards wait for ever (`BIOROUTER_CONFIRMATION_TIMEOUT_SECS=0`), or for a model on this computer, which may serve one chat at a time.
 - A call past 64 is refused before anything starts, and the refusal says what to do. To allow more, raise both `BIOROUTER_SUBAGENT_MAX_INFLIGHT` and `BIOROUTER_SUBAGENT_MAX_PENDING`: a subagent that finds the queue full ends as an error.
-- A subagent cannot start subagents of its own.
 
 ## What was left out on purpose
 
-- **A list of tasks in one call.** One call per piece, all in one message, already starts them together.
-- **A declared stage, or a check field.** A stage is whatever is out when the reply ends. A check is one more stage.
+- **A list of tasks in one call, a declared stage, a check field.** One message starts all pieces. A stage is whatever is out when the reply ends, and a check is one more stage.
 - **Automatic retries, votes and resuming.** The model sees the gap and decides.
-- **Nested subagents, worktrees and a script language.** Stages and one owner per file are used instead.
-- **A fixed answer form.** The brief asks for the form that fits the piece. A [subworkflow](../workflows/subworkflows.md) can enforce a schema.
+- **Subagents of subagents, worktrees, a script language.** Stages and one owner per file do that work.
+- **A fixed answer form.** The brief asks for it. A [subworkflow](../workflows/subworkflows.md) can enforce a schema.
 
 ## Code and tests
 
 | Path, under `crates/biorouter/` | What it holds |
 |---|---|
-| `src/agents/subagent_tool.rs` | What the model is told about delegating and about the stages (`build_tool_description`), and the fields of a call (`create_subagent_tool`) |
-| `src/agents/subagent_stage.rs` | How much room the answers get, the shortening, the count and its advice (`ENDS`, `Stage::note`) |
+| `src/agents/builtin_skills/multiplex/SKILL.md` | The steps |
+| `src/agents/execute_commands.rs` | The command, and what it says when it cannot run (`handle_multiplex_command`, `why_no_subagents`) |
+| `src/agents/skills_extension.rs` | The Context (`MULTIPLEX`), and the line that says when to load it (`MULTIPLEX_LINE`) |
+| `src/agents/subagent_tool.rs` | What every chat that can delegate is told about it (`build_tool_description`), and the fields of a call (`create_subagent_tool`) |
+| `src/decision/monitor.rs` | Whether a chat has a decision model it may use, and so is offered `monitors` (`usable_in`) |
+| `src/agents/subagent_stage.rs` | How much room the answers get, the shortening, the count and its advice (`ENDS`, `Stage::note`). Its tests are in `subagent_stage_tests.rs` |
 | `src/prompts/subagent_system.md` | What a subagent is told about its own work |
 | `src/agents/agent.rs` | The wait (`hand_over_supervision`), and when a chat may delegate at all (`subagents_enabled`) |
-| `src/agents/subagent_handler.rs` | One run, the limit on silence, how a run ends |
-| `src/agents/subagent_stage_tests.rs`, `subagent_handler_ending_tests.rs` | What is added and counted, and how each run ends |
+| `src/agents/subagent_handler.rs` | One run, the limit on silence, how a run ends. Its tests are in `subagent_handler_ending_tests.rs` |
+| `tests/multiplex_command.rs` | The command on a scripted model: what the model gets, when it does not run, and which chats are told of Multiplex |
 | `tests/subagent_delegation.rs` | Whole turns on a scripted model: a stage of twelve, a message and Stop during the wait, a full queue |
 
 ```bash
-cargo test -p biorouter --lib -- subagent
+cargo test -p biorouter --lib -- subagent multiplex
+cargo test -p biorouter --test multiplex_command
 cargo test -p biorouter --test subagent_delegation
 ```
 
 ## Changing it without making it big
 
-- The spawn tool's text is sent with every request of a chat that can delegate. Take a sentence out before you put one in, and check the [first request budget](../testing/first-request-budget.md).
-- Advice that is not true for every kind of work belongs in the playbook.
+- To change the steps, edit `SKILL.md`: the command sends its text as it stands, and `loadSkill` returns the same. A test holds their order (`the_multiplex_context_teaches_the_stages`).
+- A text for the model is short and names no kind of task. Take a sentence out before you put one in. Advice that is not true for every kind of work belongs in the playbook.
+- The spawn tool's text goes with every request of a chat that can delegate, so it says nothing about stages. After a change, check the [first request budget](../testing/first-request-budget.md).
 - Keep a subagent's words out of the count, because the model trusts the count.
 - A new way for a run to end starts at `SubagentStatus` in `subagent_result.rs`, or at `how_it_ended`. Give it a row in `ENDS` with its advice, and in the table above: a word without a row is in the total and never named. The desktop has its own list in `transcript/subagentResult.ts`.
 - A new wait in the reply loop goes in a boxed future, as its neighbours do, or it grows the stack of every turn.

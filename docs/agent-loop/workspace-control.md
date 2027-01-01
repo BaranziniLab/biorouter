@@ -128,11 +128,11 @@ Tabs are not the only cap on a fan-out, though, and the other two are what actua
 
 ### Long jobs
 
-Every spawn the agent makes runs in the background. The `subagent` call returns the child's session id at once and the parent keeps working; `BIOROUTER_SUBAGENT_BACKGROUND` no longer decides this for a spawn from the agent loop, which forces it. The parent collects the results by ending its reply. The turn stays open, Biorouter waits for the children without a model call, adds each answer and a count of how each run ended, and the parent goes on ([Multiplex](multiplex.md)). To wait for another conversation it uses `workspace_watch`, which parks until one (or all) of up to 32 named conversations finishes, up to a 270-second bound. A timeout there is not an error; the conversations keep running and it can wait again.
+Every spawn the agent makes runs in the background. The `subagent` call returns the child's session id at once and the parent keeps working; `BIOROUTER_SUBAGENT_BACKGROUND` no longer decides this for a spawn from the agent loop, which forces it. The parent collects the results by ending its reply. The turn stays open, Biorouter waits for the children without a model call, adds each answer and a count of how each run ended, and the parent goes on. To wait for another conversation it uses `workspace_watch`, which parks until one (or all) of up to 32 named conversations finishes, up to a 270-second bound. A timeout there is not an error; the conversations keep running and it can wait again.
 
 ### Staged work in phases
 
-When you ask for work in stages ("research it, then implement, then verify"), the agent can declare a phase plan with `workspace_orchestrate`, spawn each subagent into a phase with a role, close each phase once its subagents are done, and pass each phase's results to the subagents of the phases after it. The side panel then groups the chat's subagents by phase, with each phase's progress. A simple delegation needs no plan. The whole mechanism is in [Orchestration phases](orchestration-phases.md).
+When you ask for work in stages ("research it, then implement, then verify"), the agent can declare a phase plan with `workspace_orchestrate`, spawn each subagent into a phase with a role, close each phase once its subagents are done, and pass each phase's results to the subagents of the phases after it. The side panel then groups the chat's subagents by phase, with each phase's progress. A simple delegation needs no plan, and neither does a large task you start with `/multiplex` ([Multiplex](multiplex.md)). The whole mechanism is in [Orchestration phases](orchestration-phases.md).
 
 ## Checking on what is running
 

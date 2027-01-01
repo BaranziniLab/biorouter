@@ -752,25 +752,31 @@ fn recent_prompt_for_replay(
     // marker, so the duplicate would then be summarized away next time).
     //
     // A previous replay can carry the latest prompt through another compaction.
-    // Other model-only rows are instructions from the harness, not prompts, except a pinned
-    // one without a stamp: that is what a typed `/multiplex` became. It stays in place, and
-    // replaying an older request after it would put that one back to work.
+    // Other model-only rows are instructions from the harness, not prompts, except what a typed
+    // command became: the row without a stamp after a line that only the person reads. An
+    // honoured pin keeps that row in place, and replaying an older request after it would put
+    // that one back to work.
     let typed_command = |idx: usize, msg: &Message| {
-        pins.is_honoured(idx)
-            && matches!(msg.role, rmcp::model::Role::User)
+        let before = messages[..idx].iter().rev().find(|msg| has_text_only(msg));
+        matches!(msg.role, rmcp::model::Role::User)
             && !msg.is_user_visible()
             && msg.metadata.provenance.is_none()
+            && before.is_some_and(|line| {
+                matches!(line.role, rmcp::model::Role::User)
+                    && line.is_user_visible()
+                    && !line.is_agent_visible()
+            })
     };
     if !manual_compact {
         let newest_first = messages.iter().enumerate().rev();
         let found_msg = newest_first
-            .take_while(|(idx, msg)| !typed_command(*idx, msg))
+            .take_while(|(idx, msg)| !(pins.is_honoured(*idx) && typed_command(*idx, msg)))
             .find(|(idx, msg)| {
                 msg.is_agent_visible()
                     && match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
                         Some(ProvenanceKind::HarnessReplay) => true,
                         Some(kind) if kind.is_harness() => false,
-                        _ => msg.is_user_visible(),
+                        _ => msg.is_user_visible() || typed_command(*idx, msg),
                     }
                     && matches!(msg.role, rmcp::model::Role::User)
                     && has_text_only(msg)
@@ -4374,23 +4380,26 @@ mod pin_tests {
         assert!(!find(&compacted, "q8").is_agent_visible(), "control");
     }
 
-    /// A typed `/multiplex` is stored as a line for the person and a pinned row for the model.
-    /// The row stays, and the request before it is not put back to work after it.
+    /// A typed command is stored as a line for the person and a row for the model. Pinned
+    /// (`/multiplex`) the row stays, unpinned (`/bug`) it is put back to work, and either way the
+    /// request before it is not.
     #[tokio::test]
-    async fn a_pinned_command_keeps_an_older_request_from_coming_back() {
-        let asked = |command: bool| {
+    async fn a_typed_command_keeps_an_older_request_from_coming_back() {
+        let asked = |command: Option<bool>| {
             let mut rows = vec![
                 Message::user().with_text("the older request"),
                 Message::assistant().with_text("done"),
             ];
-            if command {
-                rows.push(Message::user().with_text("/multiplex the task").user_only());
-                rows.push(Message::user().with_text(NOTE).pinned().agent_only());
+            if let Some(pinned) = command {
+                rows.push(Message::user().with_text("/command").user_only());
+                rows.push(Message::user().with_image("YWJj", "image/png").agent_only());
+                let row = Message::user().with_text(NOTE).agent_only();
+                rows.push(if pinned { row.pinned() } else { row });
             }
             rows.push(Message::assistant().with_text("the plan"));
             Conversation::new_unvalidated(rows)
         };
-        for command in [false, true] {
+        for command in [None, Some(true), Some(false)] {
             let (compacted, _usage) = compact_messages_with_recovery(
                 &provider(100_000),
                 &asked(command),
@@ -4399,10 +4408,11 @@ mod pin_tests {
             .await
             .unwrap();
             let read = agent_texts(&compacted);
-            assert_eq!(read.contains(&NOTE.to_string()), command, "{read:#?}");
+            let holds = |what: &str| read.iter().filter(|text| text.contains(what)).count();
+            assert_eq!(holds(NOTE), usize::from(command.is_some()), "{read:#?}");
             assert_eq!(
-                read.iter().any(|text| text.contains("the older request")),
-                !command,
+                holds("the older request"),
+                usize::from(command.is_none()),
                 "{read:#?}"
             );
         }

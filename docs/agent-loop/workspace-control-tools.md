@@ -671,7 +671,7 @@ Decision-model monitors on this chat (leave out `session_id`, or pass this chat'
 
 ### When to reach for it
 
-When a subagent's work, or this chat's own, needs a decision model watching it: a stop on a risk, or a steer back to the task. The parent can set the same monitors at spawn with the `subagent` tool's `monitors` field.
+When a subagent's work, or this chat's own, needs a decision model watching it: a stop on a risk, or a steer back to the task. The parent can set the same monitors at spawn with the `subagent` tool's `monitors` field, where that field is offered.
 
 ---
 
@@ -701,7 +701,7 @@ This is also why `subagent` works in a terminal `biorouter session` with no `wor
 | `phase` | string | — | A phase id from the chat's `workspace_orchestrate` plan. Checked before a child session exists; an unknown or closed phase is refused. In a chat with no plan it is not used, and the receipt says so. Checked again when the child is recorded into the phase, before it runs: a phase closed or dropped in between, or a plan that has meanwhile reached its 64 subagents, refuses the spawn and deletes the new child session. The child receives the hand-offs that phase depends on. See [Orchestration phases](orchestration-phases.md). |
 | `role` | string | — | The piece the child owns ("paper 07", "check of table 2"). It names the child on every surface and in the count the parent gets when the stage has ended. Control characters are dropped and it is cut at 40 characters. |
 | `preset` | string | — | `no_tools`, `only_extensions` or `read_only`: fixes what the child can use for its whole run, and nothing can be added to it later (`subagent_presets.rs`). `no_tools` holds no tool at all (only the structured-output tool, when a sub-workflow declares a response); `only_extensions` holds exactly the extensions `extensions` names from this chat's live roster, and of Biorouter's `platform__*` tools only the one that reads back its own oversized results; `read_only` holds only tools graded read-only, Developer's `text_editor` for `view` alone, and loses Biorouter Copilot, the Biorouter Browser, Code Execution, app control, Crew and Workspace Control whole. Applied after the privacy filter, so it only takes away and never changes the tier. A contradiction is refused before anything is created and ends "Nothing was started.": `no_tools` with an `extensions` list that names anything, `add_extensions`, `add_skills` or the whole path of an existing file in `instructions`; `only_extensions` without `extensions`, with `add_extensions`, naming one this chat does not hold, naming Workspace Control or Crew, or with `add_skills` unless Skills is named in `extensions`. See [Presets](subagents.md#presets-a-reviewer-an-allowlist-a-verifier). |
-| `monitors` | object[] | — | At most 4 decision-model monitors the child starts with, as `workspace_monitor` takes them, stored as monitors this chat's agent set. Checked against this chat's tier before anything is created; a refusal names the monitor and ends "Nothing was started." The child also starts with copies of this chat's "also watch subagents" monitors, a sub-workflow's monitors and its phase's. A sub-workflow that declares an `orchestration_plan` cannot be spawned. |
+| `monitors` | object[] | — | Offered only in a chat that has a decision model it may use (`AgentDecisions::usable_in`). At most 4 decision-model monitors the child starts with, as `workspace_monitor` takes them, stored as monitors this chat's agent set. Checked against this chat's tier before anything is created; a refusal names the monitor and ends "Nothing was started." The child also starts with copies of this chat's "also watch subagents" monitors, a sub-workflow's monitors and its phase's. A sub-workflow that declares an `orchestration_plan` cannot be spawned. |
 | `background` | bool | — | Kept for persisted workflows. A spawn from the agent loop is always background, whatever is passed. |
 
 A field that is not in this table is refused, and nothing is started, because what stands in it would never reach the child. The one exception is `summary`, which older calls carry and which changes nothing.
@@ -767,7 +767,7 @@ Two names are retired and pinned as such by `RETIRED_TOOL_NAMES`: `subagent_stat
 
 ## Related documentation
 
-- [Multiplex](multiplex.md): how a stage of subagents runs, what the model is told, and how a run can end.
+- [Multiplex](multiplex.md): how to start it, how a stage of subagents runs, and how a run can end.
 - [Session metadata contract](session-metadata-contract.md) — the ID, kind, parent and subagent-run identity every one of these tools resolves against.
 - [Orchestration phases](orchestration-phases.md): the plan `workspace_orchestrate` edits, the barrier, the hand-offs, and how each interface shows a plan.
 - [Workspace control](workspace-control.md) — the task-oriented guide: laying work out across tabs, panes and windows, and the caps you meet in practice.

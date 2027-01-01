@@ -1358,7 +1358,8 @@ fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
          should hold, or needs a check by someone who did not do it. Do one small job \
          yourself.\n\n\
          Start one subagent per piece, all in one message. Only one may change a given \
-         file. Then end your reply: Biorouter waits and adds every answer here.\n\n\
+         file. Then end your reply: Biorouter waits and adds every answer here. A check the \
+         user asks for is work for other subagents, not for the maker or for you.\n\n\
          Status `blocked` is a question: answer it in a new call that repeats the whole \
          brief, or ask the user. Do not guess, and do not do the work yourself instead.",
     );

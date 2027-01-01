@@ -2,7 +2,7 @@
 //!
 //! The whole reply runs; only the model is scripted. What matters to a person: the command
 //! gives the model the steps and the task, a chat that cannot run it says so and spends nothing,
-//! and the model is never told that the command exists.
+//! and the model is told when to load the Context itself only where it can start subagents.
 
 biorouter::sandbox_this_test_binary!();
 
@@ -14,9 +14,7 @@ use biorouter::agents::extension::ExtensionConfig;
 use biorouter::agents::{session_skills, Agent, AgentConfig, AgentEvent, SessionConfig};
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::{with_config_overrides, BioRouterMode};
-use biorouter::conversation::message::{
-    Message, MessageContent, MessageProvenance, ProvenanceKind,
-};
+use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::model::ModelConfig;
 use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
 use biorouter::providers::errors::ProviderError;
@@ -191,6 +189,12 @@ fn words(message: &Message) -> String {
         .join("\n")
 }
 
+fn is_picture(row: &Message) -> bool {
+    row.is_agent_visible()
+        && !row.is_user_visible()
+        && (row.content.iter()).any(|part| matches!(part, MessageContent::Image(_)))
+}
+
 /// The steps and the task reach the model, with a picture sent beside them. The person's row
 /// keeps what was typed.
 #[tokio::test]
@@ -221,16 +225,17 @@ async fn the_command_gives_the_model_the_steps_and_the_task() {
     let typed = &rows.messages()[0];
     assert_eq!(words(typed), format!("/multiplex {TASK}"));
     assert!(typed.is_user_visible() && !typed.is_agent_visible());
-    let steps = &rows.messages()[1];
+    let steps = &rows.messages()[2];
+    assert!(
+        !is_picture(steps),
+        "its size would cost the steps their pin"
+    );
     assert!(!steps.is_user_visible() && steps.is_agent_visible());
     assert!(
         steps.metadata.pinned,
         "a long run compacts, and must keep them"
     );
-    assert!(
-        (steps.content.iter()).any(|part| matches!(part, MessageContent::Image(_))),
-        "the picture is for the model"
-    );
+    assert!(is_picture(&rows.messages()[1]), "a row before the steps");
 }
 
 /// Each use carries the whole text: the first one may be far back or summarised by then.
@@ -245,31 +250,25 @@ async fn a_second_use_carries_the_steps_again() {
     assert!(messages.contains("The task:\nNow the other two"));
 }
 
-/// Only the person starts it, so no request of an ordinary chat names it: not the system text,
-/// not the tools, not a switch this chat has set.
+/// The model is told when to load it, and only where it can start a subagent and the Context is on.
 #[tokio::test]
-async fn an_ordinary_request_never_names_it() {
+async fn the_prompt_says_when_to_load_it() {
+    let told = |chat: &Chat| {
+        let (fixed, _) = chat.requests().pop().unwrap();
+        fixed.contains("load multiplex when the task is large")
+    };
     let chat = Chat::autonomous().await;
-    let switch = ["multiplex".to_string()];
     chat.type_in("hello").await;
-    session_skills::apply(&chat.sessions, &chat.id, &switch, &[])
+    assert!(told(&chat));
+    session_skills::apply(&chat.sessions, &chat.id, &[], &["multiplex".to_string()])
         .await
         .unwrap();
     chat.type_in("hello again").await;
-    session_skills::apply(&chat.sessions, &chat.id, &[], &switch)
-        .await
-        .unwrap();
-    chat.type_in("and again").await;
-    let requests = chat.requests();
-    assert_eq!(requests.len(), 3);
-    for (fixed, messages) in requests {
-        assert!(fixed.contains("workspace__subagent"), "the control");
-        // The line on this repository's own branch may hold any word.
-        let named = (fixed.lines().filter(|line| !line.starts_with("- git:")))
-            .find(|line| line.to_lowercase().contains("multiplex"));
-        assert_eq!(named, None);
-        assert!(!messages.to_lowercase().contains("multiplex"), "{messages}");
-    }
+    assert!(!told(&chat), "off for this chat");
+
+    let asking = Chat::new(BioRouterMode::Approve, SessionType::User).await;
+    asking.type_in("hello").await;
+    assert!(!told(&asking), "no subagents here");
 }
 
 /// A chat that cannot run it says why in one sentence, and no model is asked.
@@ -282,16 +281,26 @@ async fn a_chat_that_cannot_run_it_says_so_and_asks_no_model() {
     );
     assert!(chat.requests().is_empty());
 
-    let asking = Chat::new(BioRouterMode::Approve, SessionType::User).await;
-    let shown = asking.type_in(&format!("/multiplex {TASK}")).await;
-    assert!(
-        shown
-            .last()
-            .unwrap()
-            .starts_with("This chat cannot start subagents"),
-        "{shown:?}"
-    );
-    assert!(asking.requests().is_empty());
+    for (mode, kind, why) in [
+        (
+            BioRouterMode::Approve,
+            SessionType::User,
+            "it is not in the Autonomous approval mode",
+        ),
+        (
+            BioRouterMode::Auto,
+            SessionType::SubAgent,
+            "it is a subagent's own chat",
+        ),
+    ] {
+        let chat = Chat::new(mode, kind).await;
+        let shown = chat.type_in(&format!("/multiplex {TASK}")).await;
+        assert_eq!(
+            *shown.last().unwrap(),
+            format!("/multiplex did not run: this chat cannot start subagents, because {why}.")
+        );
+        assert!(chat.requests().is_empty());
+    }
 }
 
 /// The Context's own switches hold, the chat's over the one in Settings.
@@ -323,27 +332,4 @@ async fn the_contexts_switches_hold() {
         .unwrap();
     chat.type_in(&line).await;
     assert_eq!(chat.requests().len(), 1, "off for this chat");
-}
-
-/// Another chat's agent, and a subagent, send a sentence and not the command.
-#[tokio::test]
-async fn an_agent_cannot_start_it() {
-    let chat = Chat::autonomous().await;
-    let line = format!("/multiplex {TASK}");
-    let sent = Message::user()
-        .with_text(&line)
-        .with_provenance(MessageProvenance {
-            kind: ProvenanceKind::AgentInjection,
-            from_session_id: None,
-            from_session_name: None,
-        });
-    chat.send(sent).await;
-    let child = Chat::new(BioRouterMode::Auto, SessionType::SubAgent).await;
-    child.type_in(&line).await;
-    for chat in [chat, child] {
-        let requests = chat.requests();
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].1.contains(&line));
-        assert!(!requests[0].1.contains(A_STEP));
-    }
 }
