@@ -1011,11 +1011,20 @@ fn read_conversation_summary(
     session: &crate::session::session_manager::Session,
     messages: &[crate::conversation::message::Message],
 ) -> ConversationProjection {
-    let mut summary = compact_summary_section(
-        project_summary(session, messages),
-        "conversation projection",
-    );
-    let Some(handle) = background_subagent_for(caller_session_id, target_session_id) else {
+    let projection = project_summary(session, messages);
+    let handle = background_subagent_for(caller_session_id, target_session_id);
+    // A restart loses the handle and the result it held, so the last messages of
+    // the subagent's chat are then its answer and stay whole.
+    if handle.is_none()
+        && session.session_type == crate::session::session_manager::SessionType::SubAgent
+    {
+        return ConversationProjection {
+            body: projection,
+            collection: None,
+        };
+    }
+    let mut summary = compact_summary_section(projection, "conversation projection");
+    let Some(handle) = handle else {
         return ConversationProjection {
             body: summary,
             collection: None,
@@ -1023,10 +1032,9 @@ fn read_conversation_summary(
     };
     if let Some((result, collection)) = current_background_result(&handle) {
         summary.push_str("\n\n--- Background result ---\n");
-        summary.push_str(&compact_summary_section(
-            result.to_agent_text(),
-            "background completion receipt",
-        ));
+        // Never cut here. `max_chars` bounds the whole reply and says so when it
+        // cuts, and a cut reply collects nothing.
+        summary.push_str(&result.to_agent_text());
         return ConversationProjection {
             body: summary,
             collection: Some(collection),
@@ -1100,10 +1108,9 @@ impl WatchedCompletion {
         let mut reason = background_watch_reason(result);
         if !reason.complete {
             reason.text.push_str(&format!(
-                "\nDo not watch this completed result again. Collect its final answer with \
+                "\nDo not watch this completed result again. Read all of it with \
                  workspace_read_conversation {{\"session_id\":\"{id}\",\"view\":\"summary\",\
-                 \"max_chars\":20000}}. This returns a bounded completion receipt for every \
-                 terminal status and records collection only if that receipt is delivered."
+                 \"max_chars\":200000}}. It counts as collected once it was returned whole."
             ));
         }
         Self {
@@ -15154,7 +15161,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_shortened_summary_false_result_collects_from_a_bounded_summary_receipt() {
+    async fn a_result_too_long_for_a_watch_is_read_and_collected_whole() {
         use crate::agents::subagent_handle::BackgroundSubagent;
         use crate::agents::subagent_result::SubagentResult;
         use crate::conversation::message::{Message, MessageProvenance, ProvenanceKind};
@@ -15220,7 +15227,7 @@ pub(crate) mod tests {
         assert!(shortened.contains("remains uncollected"), "{shortened}");
         assert!(
             shortened.contains(&format!(
-                "workspace_read_conversation {{\"session_id\":\"{child}\",\"view\":\"summary\",\"max_chars\":20000}}"
+                "workspace_read_conversation {{\"session_id\":\"{child}\",\"view\":\"summary\",\"max_chars\":200000}}"
             )),
             "the shortened result must provide one exact recovery call: {shortened}"
         );
@@ -15233,7 +15240,7 @@ pub(crate) mod tests {
                     serde_json::from_value(serde_json::json!({
                         "session_id": child.as_str(),
                         "view": "summary",
-                        "max_chars": 20_000
+                        "max_chars": 200_000
                     }))
                     .expect("summary arguments"),
                 ),
@@ -15241,15 +15248,16 @@ pub(crate) mod tests {
                 CancellationToken::new(),
             )
             .await
-            .expect("read the bounded summary receipt");
+            .expect("read the whole result");
+        let summary_receipt = text_of(&summary_receipt);
         assert!(
-            text_of(&summary_receipt).contains("FINAL CHILD ANSWER"),
-            "the receipt must retain the completed result's useful tail"
+            summary_receipt.contains(&"x".repeat(WATCH_RESULT_MAX_CHARS + 10_000)),
+            "the middle of the result is not cut out"
         );
-        assert!(!text_of(&summary_receipt).contains("clipped at 20000 chars"));
+        assert!(summary_receipt.contains("FINAL CHILD ANSWER"));
         assert!(
             handle.latest_generation_collected(),
-            "a fully returned bounded summary receipt must release supervision"
+            "a result returned whole must release supervision"
         );
 
         let settled = c
@@ -15267,7 +15275,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn bounded_summary_receipts_collect_every_shortened_terminal_status() {
+    async fn a_long_result_is_collected_whole_or_not_at_all_whatever_its_status() {
         use crate::agents::subagent_handle::BackgroundSubagent;
         use crate::agents::subagent_result::{SubagentResult, SubagentStatus};
 
@@ -15279,6 +15287,8 @@ pub(crate) mod tests {
         ] {
             let c = client();
             let child = seeded_target(&c, &format!("large-terminal-{status:?}")).await;
+            // Past the 20,000 characters a read returns when none are asked for.
+            let summary = format!("head\n{}\ntail", "counted ".repeat(3_000));
             let handle = BackgroundSubagent::register(
                 "caller",
                 &child,
@@ -15287,7 +15297,7 @@ pub(crate) mod tests {
             );
             handle.complete(SubagentResult {
                 status,
-                summary: format!("{status:?} head\n{}\n{status:?} tail", "z".repeat(30_000)),
+                summary: summary.clone(),
                 error: (status == SubagentStatus::Error).then(|| "synthetic failure".into()),
                 question: (status == SubagentStatus::Blocked)
                     .then(|| "Which source should I use?".into()),
@@ -15318,34 +15328,78 @@ pub(crate) mod tests {
             assert!(text_of(&watched).contains("remains uncollected"));
             assert!(!handle.latest_generation_collected());
 
-            let receipt = c
+            let read = async |max_chars: usize| {
+                let read = c
+                    .call_tool(
+                        "workspace_read_conversation",
+                        Some(
+                            serde_json::from_value(serde_json::json!({
+                                "session_id": child.as_str(),
+                                "view": "summary",
+                                "max_chars": max_chars
+                            }))
+                            .expect("summary arguments"),
+                        ),
+                        test_meta(),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .expect("read the terminal result");
+                text_of(&read)
+            };
+            let cut = read(20_000).await;
+            assert!(cut.contains("clipped at 20000 chars"), "{cut}");
+            assert!(
+                !handle.latest_generation_collected(),
+                "{status:?}: a cut result is not collected"
+            );
+
+            let whole = read(200_000).await;
+            assert!(whole.contains(&summary), "{status:?}: {whole}");
+            assert!(handle.latest_generation_collected(), "{status:?}");
+        }
+    }
+
+    /// A restart loses the result a handle held. What the subagent's chat kept
+    /// is then its answer, so it is not cut. Any other chat keeps its digest.
+    #[tokio::test]
+    async fn the_summary_of_a_subagent_whose_result_is_lost_is_not_shortened() {
+        use crate::conversation::message::Message;
+        use crate::session::session_manager::SessionType;
+
+        let c = client();
+        let sessions = &c.context.session_manager;
+        let answer = format!("FIRST WORD {} LAST WORD", "counted ".repeat(800));
+        for (kind, whole) in [(SessionType::SubAgent, true), (SessionType::User, false)] {
+            let chat = sessions
+                .create_session(std::env::temp_dir(), format!("{kind:?}-digest"), kind)
+                .await
+                .unwrap()
+                .id;
+            on_a_public_model(sessions, &chat).await;
+            sessions
+                .add_message_adopting_uid(&chat, &mut Message::assistant().with_text(&answer))
+                .await
+                .expect("persist the answer");
+
+            let read = c
                 .call_tool(
                     "workspace_read_conversation",
                     Some(
                         serde_json::from_value(serde_json::json!({
-                            "session_id": child.as_str(),
-                            "view": "summary",
-                            "max_chars": 20_000
+                            "session_id": chat,
+                            "view": "summary"
                         }))
-                        .expect("summary arguments"),
+                        .unwrap(),
                     ),
                     test_meta(),
                     CancellationToken::new(),
                 )
                 .await
-                .expect("read the terminal receipt");
-            let receipt = text_of(&receipt);
-            assert!(receipt.contains(&format!("{status:?} head")), "{receipt}");
-            assert!(receipt.contains(&format!("{status:?} tail")), "{receipt}");
-            assert!(
-                receipt.contains("completion receipt shortened"),
-                "{receipt}"
-            );
-            assert!(!receipt.contains("clipped at 20000 chars"), "{receipt}");
-            assert!(
-                handle.latest_generation_collected(),
-                "{status:?} must be collectable without replaying its full envelope"
-            );
+                .unwrap();
+            let read = text_of(&read);
+            assert_eq!(read.contains(&answer), whole, "{kind:?}: {read}");
+            assert!(read.contains("LAST WORD"), "{kind:?}: {read}");
         }
     }
 
@@ -15432,7 +15486,7 @@ pub(crate) mod tests {
         assert!(report.text.contains("result shortened in this watch"));
         assert!(report.text.contains("remains uncollected"));
         assert!(report.text.contains("view\":\"summary"));
-        assert!(report.text.contains("max_chars\":20000"));
+        assert!(report.text.contains("max_chars\":200000"));
         report.commit_collections();
         assert!(
             !handle.latest_generation_collected(),

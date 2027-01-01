@@ -410,18 +410,16 @@ async fn collect_delegations(
         let result = handle
             .result()
             .unwrap_or_else(|| panic!("{} has no terminal result", receipt.child_session_id));
-        let collected_before_watch = parent_turn_text.contains(&result.summary);
+        // The parent's turn adds a result as JSON, so a summary of several lines
+        // stands there with its line breaks escaped.
+        let in_json = serde_json::to_string(&result.summary).unwrap();
+        let collected_before_watch = parent_turn_text.contains(&in_json);
         assert!(
             watch_text.contains(&receipt.child_session_id),
             "workspace_watch omitted {}: {watch_text}",
             receipt.child_session_id
         );
         if collected_before_watch {
-            assert!(
-                parent_turn_text.contains(&result.summary),
-                "native parent supervision collected {} without injecting its exact result",
-                receipt.child_session_id
-            );
             assert!(
                 watch_text.contains(&result.summary) || watch_text.contains("already idle"),
                 "a previously collected child was neither repeated nor identified as idle: {watch_text}"
@@ -717,26 +715,15 @@ fn failing_silent_and_slow_children_all_surface() {
                 );
 
                 // A child that only ever calls tools and never writes a summary. It runs out
-                // of turns, and the loop's own stop notice is what comes back.
-                //
-                // SUB-03 (documented, unfixed): that notice is an ordinary assistant text
-                // message, so the envelope grades this run `completed`. The prose is honest
-                // — it says outright that it stopped for the cap, "not because the task is
-                // necessarily complete" — and this test pins that the parent receives it
-                // verbatim, which is what lets the model react. The *status* is the part
-                // that overstates, and correcting it needs a structural signal the agent
-                // loop does not yet emit for a turn-limit stop. Pinned as-is so the day the
-                // loop grows that signal, this assertion is the thing that fails and points
-                // at the envelope.
+                // of turns. The loop's own stop notice is an ordinary assistant text message,
+                // and it must not be read as the child's finished answer.
                 let mute = &collected["mute"];
+                assert_eq!(mute.status, "incomplete", "SUB-03: {}", mute.summary);
                 assert!(
-                    mute.summary.contains("action limit for this turn"),
-                    "the turn-cap stop notice must reach the parent verbatim: {}",
+                    mute.summary.starts_with("Stopped by a limit (turn_limit)")
+                        && !mute.summary.contains("action limit for this turn"),
+                    "SUB-03: the parent learns which limit stopped it: {}",
                     mute.summary
-                );
-                assert_eq!(
-                    mute.status, "completed",
-                    "SUB-03: a turn-capped child still grades `completed`; see the comment above"
                 );
                 assert!(
                     !mute.summary.contains("No text content in last message"),

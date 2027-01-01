@@ -11,6 +11,7 @@ use rmcp::model::{CallToolResult, Content, Role};
 use serde::Serialize;
 
 use crate::agents::subagent_handle::ChildStopCause;
+use crate::agents::turn_stop_record::{TurnStopReason, TurnStopRecord};
 use crate::conversation::message::{Message, MessageContent};
 use crate::conversation::Conversation;
 use crate::decision::settings::{
@@ -460,6 +461,42 @@ impl SubagentResult {
         }
     }
 
+    /// [`Self::from_conversation`] for a run that ended as `stop` records.
+    ///
+    /// A run that a limit stopped is `incomplete`, whatever its last words were.
+    /// The loop closes such a run with a sentence of its own, written as an
+    /// assistant message. That sentence is not the child's answer, so it is left
+    /// out and the child's own last words are the summary. A usage limit says
+    /// its piece in a notice only the person sees, which is not in the
+    /// transcript, so nothing is left out for it.
+    pub fn from_run(
+        conversation: &Conversation,
+        final_output: Option<String>,
+        return_last_only: bool,
+        stop: Option<TurnStopRecord>,
+    ) -> Self {
+        let Some(stop) = stop.filter(|stop| stop.reason.is_limit_stop()) else {
+            return Self::from_conversation(conversation, final_output, return_last_only);
+        };
+        let mut rows = conversation.messages().to_vec();
+        if stop.reason != TurnStopReason::UsageLimitStop {
+            if let Some(at) = rows.iter().rposition(|row| row.role == Role::Assistant) {
+                rows.remove(at);
+            }
+        }
+        let rows = Conversation::new_unvalidated(rows);
+        let mut result = Self::from_conversation(&rows, final_output, return_last_only);
+        result.status = SubagentStatus::Incomplete;
+        result.question = None;
+        result.summary = format!(
+            "Stopped by a limit ({}) after {} actions, before it finished.\n\n{}",
+            stop.reason.as_str(),
+            stop.actions,
+            result.summary
+        );
+        result
+    }
+
     /// Build an envelope from a completed subagent conversation.
     ///
     /// * `final_output` — the response-schema value when the workflow defined
@@ -900,6 +937,81 @@ mod tests {
         let r = SubagentResult::from_conversation(&c, None, true);
         assert_eq!(r.status, SubagentStatus::Completed);
         assert_eq!(r.summary, "Here is the summary of my work.");
+    }
+
+    fn stopped(reason: TurnStopReason) -> Option<TurnStopRecord> {
+        Some(TurnStopRecord {
+            reason,
+            actions: 25,
+            tool_calls: 24,
+            limit: None,
+        })
+    }
+
+    /// Each limit's sentence is an ordinary assistant message, which the
+    /// transcript alone reads as the child's finished answer.
+    #[test]
+    fn a_run_a_limit_stopped_is_incomplete_without_the_limits_own_sentence() {
+        let c = conv(vec![
+            Message::user().with_text("do it"),
+            Message::assistant().with_text("Found 3 of the 5 files."),
+            Message::assistant().with_text("I've reached my limit. Shall I continue?"),
+            Message::user().with_text("a steer that came too late"),
+        ]);
+        for reason in [
+            TurnStopReason::TurnLimit,
+            TurnStopReason::ToolCallLimit,
+            TurnStopReason::StallStop,
+            TurnStopReason::BudgetStop,
+        ] {
+            let r = SubagentResult::from_run(&c, None, true, stopped(reason));
+            let code = reason.as_str();
+            assert_eq!(r.status, SubagentStatus::Incomplete, "{code}");
+            assert!(
+                r.summary
+                    .starts_with(&format!("Stopped by a limit ({code}) after 25 actions")),
+                "{}",
+                r.summary
+            );
+            assert!(r.summary.contains("Found 3 of the 5 files."), "{code}");
+            assert!(!r.summary.contains("Shall I continue?"), "{code}");
+        }
+    }
+
+    /// A usage limit speaks in a notice only the person sees, so the last
+    /// assistant message is the child's own and stays.
+    #[test]
+    fn a_usage_limit_keeps_the_childs_last_words() {
+        let c = conv(vec![
+            Message::user().with_text("do it"),
+            Message::assistant().with_text("Found 3 of the 5 files."),
+        ]);
+        let r = SubagentResult::from_run(&c, None, true, stopped(TurnStopReason::UsageLimitStop));
+        assert_eq!(r.status, SubagentStatus::Incomplete);
+        assert!(r.summary.contains("(usage_limit_stop)"), "{}", r.summary);
+        assert!(
+            r.summary.contains("Found 3 of the 5 files."),
+            "{}",
+            r.summary
+        );
+    }
+
+    #[test]
+    fn a_run_no_limit_stopped_reads_as_its_transcript() {
+        let c = conv(vec![
+            Message::user().with_text("do it"),
+            Message::assistant().with_text("All 5 files are checked."),
+        ]);
+        for stop in [
+            None,
+            stopped(TurnStopReason::EndTurn),
+            stopped(TurnStopReason::MonitorStop),
+            stopped(TurnStopReason::Cancelled),
+        ] {
+            let r = SubagentResult::from_run(&c, None, true, stop);
+            assert_eq!(r.status, SubagentStatus::Completed, "{stop:?}");
+            assert_eq!(r.summary, "All 5 files are checked.", "{stop:?}");
+        }
     }
 
     #[test]

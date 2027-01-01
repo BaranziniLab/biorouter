@@ -17404,6 +17404,15 @@ impl Agent {
         Ok(messages)
     }
 
+    /// The structured output this turn ends on: `None` when none is asked for,
+    /// `Some(None)` when `reply` does not give it yet.
+    async fn take_final_output(&self, reply: &Conversation) -> Option<Option<String>> {
+        match self.final_output_tool.lock().await.as_mut() {
+            Some(tool) => Some(tool.take_or_accept(reply.messages()).await),
+            None => None,
+        }
+    }
+
     /// Item 7 — write the prose a STOPPED turn had streamed but not yet stored.
     ///
     /// The detached runner calls this before it drops a cancelled reply stream,
@@ -20812,12 +20821,8 @@ impl Agent {
                             hand_over_supervision = true;
                         }
                     } else {
-                        let final_output_state = self
-                            .final_output_tool
-                            .lock()
-                            .await
-                            .as_mut()
-                            .map(|tool| tool.final_output.take());
+                        let final_output_state =
+                            boxed_off_frame(|| self.take_final_output(&messages_to_add)).await;
                         if let Some(final_output) = final_output_state {
                         match final_output {
                             None => {

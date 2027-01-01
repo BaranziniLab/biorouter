@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info};
 
@@ -79,6 +80,29 @@ struct ChildRun {
     /// transcript alone cannot show it: a stopped run often ends on ordinary
     /// text, which would read as `completed`.
     monitor_stop: Option<MonitorStopReport>,
+    /// How the reply loop ended. A limit's stop also ends on ordinary text, so
+    /// the transcript alone would read as `completed`.
+    stop: Option<crate::agents::turn_stop_record::TurnStopRecord>,
+}
+
+/// How long a child may give no sign of work before its run is stopped, or
+/// `None` when approval cards wait for ever: a child that waits for its card is
+/// as silent as one that is stuck.
+///
+/// Two silences are healthy, and the longer one counts. A card that waits for
+/// the person is followed by the call it let run, which ends at its
+/// extension's own limit. And a coding agent may sit in one call of its own.
+fn quiet_limit(extensions: &[crate::agents::extension::ExtensionConfig]) -> Option<Duration> {
+    let card = super::tool_execution::confirmation_timeout()?;
+    let call = extensions
+        .iter()
+        .filter_map(|extension| extension.timeout())
+        .fold(crate::config::DEFAULT_EXTENSION_TIMEOUT, u64::max);
+    let of_a_coding_agent = crate::providers::coding_agent::bridge::child_tool_call_timeout();
+    Some(
+        card.saturating_add(Duration::from_secs(call))
+            .max(of_a_coding_agent.saturating_add(Duration::from_secs(5 * 60))),
+    )
 }
 
 type AgentMessagesFuture = Pin<Box<dyn Future<Output = Result<ChildRun>> + Send>>;
@@ -623,6 +647,7 @@ pub(crate) async fn run_complete_subagent_task_outcome(
         final_output,
         aborted,
         monitor_stop,
+        stop,
     } = match get_agent_messages(
         config,
         workflow,
@@ -671,7 +696,7 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     let transcript = without_user_only_notices(&messages);
     let mut result = match aborted {
         Some((code, message)) => SubagentResult::from_aborted_turn(&transcript, &code, message),
-        None => SubagentResult::from_conversation(&transcript, final_output, return_last_only),
+        None => SubagentResult::from_run(&transcript, final_output, return_last_only, stop),
     };
     let cancelled = run_token.is_cancelled();
     if cancelled {
@@ -1043,6 +1068,8 @@ fn get_agent_messages(
             None => (loaded, None),
         };
 
+        let quiet = quiet_limit(&loaded);
+
         // Consumed by `persist_spawn_context` further down; bound here because
         // the record is written after several other preparation steps.
         let extension_names: Vec<String> = loaded.iter().map(|e| e.name().to_string()).collect();
@@ -1242,6 +1269,9 @@ fn get_agent_messages(
         };
 
         let mut aborted: Option<TurnAbort> = None;
+        // The quiet limit cancels this one and never the run's own token, which
+        // says that somebody stopped the child.
+        let clock = cancellation_token.unwrap_or_default().child_token();
         // `?` is safe again here: `bus_bracket`'s `Drop` publishes the terminal
         // for this exit (and picks `cancelled` over `error` when the run's token
         // was tripped, which a hand-written publish on this one path could not
@@ -1249,7 +1279,7 @@ fn get_agent_messages(
         let mut stream =
             match crate::session_context::with_session_id(Some(session_id.clone()), async {
                 agent
-                    .reply(user_message, session_config, cancellation_token)
+                    .reply(user_message, session_config, Some(clock.clone()))
                     .await
             })
             .await
@@ -1358,7 +1388,26 @@ fn get_agent_messages(
                     return Err(anyhow!("Failed to get reply from agent: {error}"));
                 }
             };
-        while let Some(message_result) = stream.next().await {
+        loop {
+            let next = match quiet {
+                Some(quiet) => tokio::time::timeout(quiet, stream.next()).await,
+                None => Ok(stream.next().await),
+            };
+            let message_result = match next {
+                Ok(None) => break,
+                Ok(Some(result)) => result.map_err(|e| ("stream_error", e)),
+                Err(_) => {
+                    clock.cancel();
+                    let minutes = quiet.unwrap_or_default().as_secs() / 60;
+                    Err((
+                        "time_limit",
+                        anyhow!(
+                            "It gave no sign of work for {minutes} minutes, so Biorouter \
+                             stopped it."
+                        ),
+                    ))
+                }
+            };
             match message_result {
                 Ok(event) => {
                     // BR-71: glass-box — every child event is observable.
@@ -1429,12 +1478,15 @@ fn get_agent_messages(
                         }
                     }
                 }
-                Err(e) => {
+                Err((code, e)) => {
+                    // A silent stream may hold a lock or a transaction that the
+                    // writes below wait for.
+                    drop(stream);
                     tracing::error!(
                         "Error receiving message from subagent: {}",
                         crate::logging::error_kind(&e)
                     );
-                    aborted = Some(("stream_error".to_string(), e.to_string()));
+                    aborted = Some((code.to_string(), e.to_string()));
                     // D19: keep the half-answer the child had streamed, BEFORE
                     // the steers settled below, so its transcript reads in the
                     // order things happened. The same helper the detached runner
@@ -1533,6 +1585,7 @@ fn get_agent_messages(
             final_output,
             aborted,
             monitor_stop,
+            stop: agent.last_turn_stop(),
         })
     })
 }
@@ -3839,3 +3892,7 @@ mod tests {
 #[cfg(test)]
 #[path = "subagent_handler_coding_agent_tests.rs"]
 mod coding_agent_tests;
+
+#[cfg(test)]
+#[path = "subagent_handler_ending_tests.rs"]
+mod ending_tests;

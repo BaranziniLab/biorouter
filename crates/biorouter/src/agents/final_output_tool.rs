@@ -1,13 +1,17 @@
 use crate::agents::tool_execution::ToolCallResult;
+use crate::conversation::message::Message;
 use crate::workflow::Response;
 use indoc::formatdoc;
-use rmcp::model::{CallToolRequestParams, Content, ErrorCode, ErrorData, Tool, ToolAnnotations};
+use rmcp::model::{
+    CallToolRequestParams, Content, ErrorCode, ErrorData, Role, Tool, ToolAnnotations,
+};
 use serde_json::Value;
 use std::borrow::Cow;
 
 pub const FINAL_OUTPUT_TOOL_NAME: &str = "workflow__final_output";
 pub const FINAL_OUTPUT_CONTINUATION_MESSAGE: &str =
-    "You MUST call the `final_output` tool NOW with the final output for the user.";
+    "You MUST call the `final_output` tool NOW with the final output for the user. \
+     If you do not have that tool, reply with only the JSON.";
 
 pub struct FinalOutputTool {
     pub response: Response,
@@ -147,6 +151,28 @@ impl FinalOutputTool {
         }
     }
 
+    /// The output the tool collected, or the last reply of `reply` when all of
+    /// it is the JSON the schema asks for. Not every model can call this tool: a
+    /// coding agent that runs its own loop never sees it.
+    pub async fn take_or_accept(&mut self, reply: &[Message]) -> Option<String> {
+        if let Some(output) = self.final_output.take() {
+            return Some(output);
+        }
+        let last = reply.iter().rev().find(|row| row.role == Role::Assistant)?;
+        let text = last.as_concat_text();
+        let text = text.trim();
+        let fenced = text
+            .strip_prefix("```")
+            .and_then(|text| text.strip_suffix("```"))
+            .map(|text| text.strip_prefix("json").unwrap_or(text));
+        // An object, as the tool itself would have been given.
+        let json = serde_json::from_str(fenced.unwrap_or(text))
+            .ok()
+            .filter(Value::is_object)?;
+        let output = self.validate_json_output(&json).await.ok()?;
+        Some(Self::parsed_final_output_string(output))
+    }
+
     // Formats the parsed JSON as a single line string so its easy to extract from the output
     fn parsed_final_output_string(parsed_json: Value) -> String {
         serde_json::to_string(&parsed_json).unwrap()
@@ -212,6 +238,66 @@ mod tests {
             })),
         };
         FinalOutputTool::new(response);
+    }
+
+    /// What `take_or_accept` gives for a reply made of `text`.
+    async fn accepted(text: &str) -> Option<String> {
+        let mut tool = FinalOutputTool::new(Response {
+            json_schema: Some(json!({
+                "properties": { "count": { "type": "number" } },
+                "required": ["count"]
+            })),
+        });
+        let reply = [
+            Message::assistant().with_text(r#"{"count": 1}"#),
+            Message::assistant().with_text(text),
+            Message::user().with_text("a tool result"),
+        ];
+        tool.take_or_accept(&reply).await
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_is_all_the_json_asked_for_is_accepted() {
+        let three = Some(r#"{"count":3}"#.to_string());
+        for text in [
+            r#"{"count": 3}"#,
+            "\n {\n  \"count\": 3\n}\n",
+            "```json\n{\"count\": 3}\n```",
+            "```\n{\"count\": 3}\n```",
+        ] {
+            assert_eq!(accepted(text).await, three, "{text}");
+        }
+    }
+
+    /// Only the last reply counts, all of it, and only when it fits the schema.
+    #[tokio::test]
+    async fn a_reply_that_is_not_the_json_asked_for_is_not_accepted() {
+        for text in [
+            r#"The result is {"count": 3}"#,
+            "```json\n{\"count\": 3}\n```\nThat is all of them.",
+            r#"{"count": "three"}"#,
+            r#"{"total": 3}"#,
+            // Fits the schema, which says nothing of other kinds of value, but
+            // the tool itself only takes an object.
+            "3",
+            "",
+        ] {
+            assert_eq!(accepted(text).await, None, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_output_the_tool_collected_goes_before_the_reply() {
+        let mut tool = FinalOutputTool::new(Response {
+            json_schema: Some(json!({ "type": "object" })),
+        });
+        tool.final_output = Some(r#"{"from":"tool"}"#.into());
+        let reply = [Message::assistant().with_text(r#"{"from": "reply"}"#)];
+        let first = tool.take_or_accept(&reply).await;
+        assert_eq!(first.as_deref(), Some(r#"{"from":"tool"}"#));
+        let second = tool.take_or_accept(&reply).await;
+        assert_eq!(second.as_deref(), Some(r#"{"from":"reply"}"#));
+        assert_eq!(tool.take_or_accept(&[]).await, None);
     }
 
     #[tokio::test]
