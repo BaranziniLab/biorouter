@@ -1125,10 +1125,12 @@ fn get_agent_messages(
             Some(bridged) => bridged,
             None => tools.iter().map(|tool| tool.name.to_string()).collect(),
         };
+        let max_turns = task_config
+            .max_turns
+            .expect("TaskConfig always sets max_turns");
         let subagent_prompt = render_subagent_prompt(
-            task_config
-                .max_turns
-                .expect("TaskConfig always sets max_turns"),
+            // The number the reply loop holds it to.
+            (task_config.effort.unwrap_or_default()).scale_turns(max_turns as u32) as usize,
             session_id.clone(),
             system_instructions,
             &prompt_tools,
@@ -1245,6 +1247,7 @@ fn get_agent_messages(
             &session_id,
             &skill_names,
             &knowledge_bases,
+            task_config.effort,
         )
         .await
         {

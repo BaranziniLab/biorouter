@@ -221,7 +221,7 @@ Subagents cannot read each other: every `workspace_*` tool is refused to a subag
 
 - The parent writes a hand-off with `action:"handoff"`, or passes `summary` to `action:"complete"`.
 - When the parent completes a phase with no hand-off written, one is composed from the phase's subagents: one line per subagent with its role, status and the first line of its result.
-- A subagent spawned into a phase receives a "Results from earlier phases" block in its instructions, placed after its task. It holds the hand-offs of the phases the phase names in `depends_on`, whatever their status, or, when it names none, of every earlier phase that has completed. The block is capped at 12,000 characters.
+- A subagent spawned into a phase receives a "Results from earlier phases" block in its instructions, placed after its task. It holds the hand-offs of the phases the phase names in `depends_on`, whatever their status, or, when it names none, of every earlier phase that has completed. The block is capped at 12,000 characters. It calls them results to work with, not proven facts, and tells a subagent whose task is to check them to go to the sources first.
 
 A hand-off reaches only subagents spawned after it was written. A `meeting` phase is the explicit form: its subagents start from the earlier phases' hand-offs and reconcile them.
 

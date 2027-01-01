@@ -27,6 +27,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::agents::effort::ReasoningEffort;
 use crate::agents::orchestration_plan::OrchestrationSnapshot;
 use crate::agents::subagent_handle;
 use crate::agents::subagent_result::{SubagentResult, SubagentStatus};
@@ -200,8 +201,8 @@ pub const MAX_RESULT_LINE_CHARS: usize = 200;
 /// Written in two halves, each a per-key transaction
 /// (`SessionManager::update_extension_state`) that keeps the other half: the
 /// role and phase at birth ([`record_spawn_identity`], so a queued child already
-/// shows them), and the granted skills and knowledge bases once the child's
-/// runtime is assembled ([`record_spawn_grants`]). The runtime-profile install
+/// shows them), and the granted skills and knowledge bases and the effort once the
+/// child's runtime is assembled ([`record_spawn_grants`]). The runtime-profile install
 /// removes only its own keys, so it never touches this one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentSpawnRecord {
@@ -213,6 +214,9 @@ pub struct SubagentSpawnRecord {
     pub skills: Vec<String>,
     #[serde(default)]
     pub knowledge_bases: Vec<String>,
+    /// The effort the spawn named, for the child's later turns.
+    #[serde(default)]
+    pub effort: Option<ReasoningEffort>,
 }
 
 /// The child's durable outcome record, under [`SUBAGENT_OUTCOME_STATE`],
@@ -311,19 +315,21 @@ pub async fn record_spawn_identity(
     .await
 }
 
-/// Record the skills and knowledge bases the child was granted: the same names
-/// its spawn-context message lists.
+/// Record the skills and knowledge bases the child was granted, the same names
+/// its spawn-context message lists, and the effort it was given.
 pub async fn record_spawn_grants(
     session_manager: &SessionManager,
     child_session_id: &str,
     skills: &[String],
     knowledge_bases: &[String],
+    effort: Option<ReasoningEffort>,
 ) -> anyhow::Result<()> {
     let skills = skills.to_vec();
     let knowledge_bases = knowledge_bases.to_vec();
     update_spawn_record(session_manager, child_session_id, move |record| {
         record.skills = skills;
         record.knowledge_bases = knowledge_bases;
+        record.effort = effort;
     })
     .await
 }
@@ -775,6 +781,7 @@ mod tests {
             phase_id: Some("review".into()),
             skills: vec!["code-review".into()],
             knowledge_bases: vec!["soul".into(), "lab-notes".into()],
+            effort: None,
         });
         let developer = ExtensionConfig::Builtin {
             name: "developer".into(),
@@ -947,9 +954,15 @@ mod tests {
             .persist(&sm, &child)
             .await
             .unwrap();
-        record_spawn_grants(&sm, &child, &["r-scripting".into()], &["soul".into()])
-            .await
-            .unwrap();
+        record_spawn_grants(
+            &sm,
+            &child,
+            &["r-scripting".into()],
+            &["soul".into()],
+            Some(ReasoningEffort::Deep),
+        )
+        .await
+        .unwrap();
 
         let session = sm.get_session(&child, false).await.unwrap();
         let record = read_spawn_record(&session.extension_data).unwrap();
@@ -960,6 +973,7 @@ mod tests {
                 phase_id: Some("execution".into()),
                 skills: vec!["r-scripting".into()],
                 knowledge_bases: vec!["soul".into()],
+                effort: Some(ReasoningEffort::Deep),
             }
         );
         // …and the profile is still there beside it.

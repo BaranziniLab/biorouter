@@ -2230,9 +2230,9 @@ pub(crate) fn render_handoff_context(plan: &OrchestrationPlan, phase_id: &str) -
     }
     let mut text = String::from(
         "## Results from earlier phases\n\n\
-         The agent that delegated to you runs this work in phases. These are the results \
-         its earlier phases handed forward. Build on them; your task above still decides \
-         what you do.",
+         The agent that delegated to you runs this work in phases. These results are to work \
+         with, not proven facts: if your task is to check them, go to the sources first. Your \
+         task above still decides what you do.",
     );
     for source in sources {
         let handoff = source.handoff.as_ref().expect("filtered on handoff");
@@ -4878,6 +4878,8 @@ mod tests {
         let context = render_handoff_context(&plan, "build").unwrap();
         assert!(context.starts_with("## Results from earlier phases"));
         assert!(context.contains("RESEARCH RESULT"));
+        // Right for a phase that builds on them and for one that checks them.
+        assert!(context.contains("if your task is to check them, go to the sources first"));
         // verify names no dependency, so only COMPLETED earlier phases count.
         assert!(render_handoff_context(&plan, "verify").is_none());
 

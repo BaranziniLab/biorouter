@@ -837,6 +837,41 @@ async fn a_phase_without_a_plan_and_empty_fields_do_not_stop_a_subagent() {
     assert_eq!(record.expect("the spawn record").phase_id, None);
 }
 
+/// The effort a spawn names doubles the action limit, so the subagent is told the
+/// doubled number, and a later turn of it, on a new agent, still has that effort.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(workspace_services)]
+async fn a_subagent_is_told_its_scaled_limit_and_keeps_its_effort() {
+    use crate::agents::{effort::ReasoningEffort, subagent_task_config};
+    let working = tempfile::TempDir::new().unwrap();
+    let child = Arc::new(ScriptedChild::default());
+    let body = json!({ "instructions": "Check notes.md.", "settings": { "effort": "deep" } });
+    let spawned = spawn(child.clone(), body, working.path()).await;
+    spawned.result.as_ref().expect("the subagent runs");
+    let system = child.systems.lock().unwrap()[0].clone();
+    let limit = subagent_task_config::DEFAULT_SUBAGENT_MAX_TURNS * 2;
+    assert!(
+        system.contains(&format!("number of turns to respond is {limit}.")),
+        "{system}"
+    );
+
+    let stored = spawned.child().await;
+    let cold = Arc::new(crate::agents::Agent::with_config(AgentConfig::new(
+        spawned.sm.clone(),
+        crate::config::permission::PermissionManager::instance(),
+        None,
+        crate::config::BioRouterMode::Auto,
+    )));
+    assert!(cold
+        .restore_subagent_runtime_profile(&stored)
+        .await
+        .unwrap());
+    assert_eq!(
+        cold.reasoning_effort(&stored.id).await,
+        ReasoningEffort::Deep
+    );
+}
+
 /// Removes a probe extension's config entry on every exit.
 struct RemoveEntry(String);
 impl Drop for RemoveEntry {
