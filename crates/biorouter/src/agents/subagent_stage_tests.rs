@@ -234,6 +234,16 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
              failed again as not done.{GO_ON}"
         )
     );
+
+    // Paper 07 is done, so a check that carries its name gets its own second try.
+    let check = start(&parent, "paper 07");
+    check.complete(ended(SubagentStatus::Error, secret));
+    add(&mut stage, &check);
+    let count = stage.note().unwrap();
+    assert!(
+        count.starts_with("1 subagent: 1 error (paper 07). Start each unfinished one again"),
+        "{count}"
+    );
 }
 
 #[test]

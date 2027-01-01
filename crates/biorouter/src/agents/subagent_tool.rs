@@ -898,7 +898,11 @@ pub(crate) fn supervisory_steer_instructions() -> String {
     )
 }
 
+/// An unknown field is refused, because it would be lost without a word: GPT-6 wrote the
+/// piece itself into `question`, a field of a monitor, and eight subagents asked which piece
+/// was theirs.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubagentParams {
     pub instructions: Option<String>,
     pub subworkflow: Option<String>,
@@ -998,6 +1002,7 @@ fn apply_supervised_background_default(params: &mut SubagentParams, background: 
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubagentSettings {
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -1154,6 +1159,9 @@ pub(crate) fn describe_provider_choices(
     tool.input_schema = std::sync::Arc::new(schema);
 }
 
+/// ⚠ Keep the fields small. Codex drops every field's description once a tool's fields take
+/// more than 5,000 bytes, and its models then see bare names
+/// (`the_fields_stay_small_enough_for_codex_to_show_their_descriptions`).
 pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
     let description = build_tool_description(sub_workflows);
     let provider_description = provider_override_description(None);
@@ -1164,47 +1172,47 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
         "properties": {
             "instructions": {
                 "type": "string",
-                "description": "The task, for a reader who CANNOT see this conversation. Give the goal, the one piece it owns, the absolute paths, names and values, what to leave alone, and the form of the answer. Never write a loose referent such as \"it\" or \"that file\": the subagent must stop and ask. A long shared brief can go in a file that each call names."
+                "description": "The task, for a reader who CANNOT see this conversation: the goal, the one piece it owns, the absolute paths, names and values, what to leave alone, and the form of the answer. Everything it must know goes here. Never write a loose referent such as \"it\" or \"that file\": the subagent must stop and ask. A long shared brief can go in a file that each call names."
             },
             "extensions": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "OMIT this to give the subagent the extensions this chat has right now, which is almost always right: it starts with the same capabilities on and off as this chat. Naming a subset restricts it to those. An empty array removes every extension, but Biorouter's own tools stay; for a subagent with no tools at all use preset no_tools. To change one or two, use add_extensions or remove_extensions instead."
+                "description": "OMIT this: the subagent then has the extensions this chat has right now. A list restricts it to those. [] removes all but Biorouter's own tools. For no tools at all use preset no_tools."
             },
             "add_extensions": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional. Capabilities or extensions to give this subagent on top of what it inherits from this chat, by the name a person sees (\"A2UI\") or by key (\"a2ui\"): for example one this chat has switched off. It must be installed and not turned off in Settings, and a private extension is never given to a public chat's subagent. Workspace Control and Crew cannot be added. An unknown name refuses the spawn and lists the names you can use."
+                "description": "Extensions or capabilities to add, by the name a person sees (\"A2UI\") or by key (\"a2ui\"), for example one this chat has switched off. Not Workspace Control or Crew, and a private extension is never given to a public chat's subagent."
             },
             "remove_extensions": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional. Capabilities or extensions to take away from this subagent, by the name a person sees or by key. It keeps everything else this chat has. An unknown name refuses the spawn and lists what the subagent would have."
+                "description": "Extensions or capabilities to take away, named the same way."
             },
             "add_skills": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional. Skills or Contexts to turn on for this subagent only, by skill or bundle name (\"office-pdf\", \"knowledge-bases\"). It already starts with this chat's own skill and Context choices, so name only what should differ."
+                "description": "Skills or Contexts to turn on, by skill or bundle name (\"office-pdf\"). It starts with this chat's choices."
             },
             "remove_skills": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional. Skills or Contexts to turn off for this subagent only, by skill or bundle name."
+                "description": "Skills or Contexts to turn off, named the same way."
             },
             "settings": {
                 "type": "object",
                 "properties": {
                     "provider": {"type": "string", "description": provider_description},
                     "model": {"type": "string", "description": model_description},
-                    "temperature": {"type": "number", "description": "Override temperature"},
-                    "effort": {"type": "string", "enum": ["quick", "deep"], "description": "Leave this out for normal effort. quick thinks less and halves the subagent's action limit. deep is for a hard piece only: it takes several times as long and doubles the limit."}
+                    "temperature": {"type": "number"},
+                    "effort": {"type": "string", "enum": ["normal", "quick", "deep"], "description": "normal when left out. quick thinks less and halves the subagent's action limit. deep is for a hard piece only: it takes several times as long and doubles the limit."}
                 },
                 "description": "The model and thinking effort of this one subagent: for example a light model to read, a strong one for a hard piece, another maker's for a check."
             },
             "placement": {
                 "type": "string",
                 "enum": ["tab", "split", "window"],
-                "description": "OMIT this unless the user asks to watch the subagent in its own tab: \"tab\" (opens in the background), \"split\" or \"window\"."
+                "description": "OMIT this unless the user asks to watch the subagent in its own tab (\"tab\" opens in the background)."
             },
             "phase": {
                 "type": "string",
@@ -1213,12 +1221,12 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "role": {
                 "type": "string",
                 "maxLength": MAX_ROLE_CHARS,
-                "description": "The piece this subagent owns, in at most 40 characters (for example \"paper 07\" or \"check of table 2\"). It names the subagent in the side panel and in the results."
+                "description": "The piece it owns, in at most 40 characters, for example \"paper 07\" or \"check of table 2\". It names the subagent in the results."
             },
             "preset": {
                 "type": "string",
                 "enum": SpawnPreset::NAMES,
-                "description": "Leave this out unless the subagent must be held back. \"read_only\": it can open and read, and nothing else: no command, no code, no writing. \"no_tools\": it has only the text in instructions. \"only_extensions\": only the extensions you name in extensions."
+                "description": "Leave this out unless the subagent must be held back. \"read_only\": it can open and read plain text, not PDF or Office files, and nothing else: no command, no code, no writing. \"no_tools\": it has only the text in instructions. \"only_extensions\": only the extensions you name in extensions."
             },
             "monitors": monitors_schema()
         }
@@ -1249,28 +1257,43 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
 /// The `monitors` property: an array of [`MonitorSpec`], whose schema is
 /// generated from the type (so the two cannot disagree) with every subschema
 /// inlined, because this tool's schema is hand-written and has no `$defs` for
-/// a reference to resolve against.
+/// a reference to resolve against. Only the fields a monitor must have are
+/// described, for room ([`create_subagent_tool`]); the others are named.
 fn monitors_schema() -> Value {
     let spec = schemars::generate::SchemaSettings::draft2020_12()
         .with(|settings| settings.inline_subschemas = true)
         .into_generator()
         .into_root_schema_for::<MonitorSpec>();
     let mut items = serde_json::to_value(spec).unwrap_or_else(|_| json!({ "type": "object" }));
+    let required: Vec<String> =
+        serde_json::from_value(items["required"].clone()).unwrap_or_default();
+    let mut optional = Vec::new();
     if let Some(items) = items.as_object_mut() {
         items.remove("$schema");
         items.remove("title");
+        // The fields named below are accepted too.
+        items.remove("additionalProperties");
+        if let Some(fields) = items.get_mut("properties").and_then(Value::as_object_mut) {
+            optional = (fields
+                .keys()
+                .filter(|name| !required.contains(name))
+                .cloned())
+            .collect();
+            fields.retain(|name, _| required.contains(name));
+        }
     }
     json!({
         "type": "array",
         "maxItems": MAX_AGENT_MONITORS,
         "items": items,
-        // Short on purpose: the item schema carries each field's rules, and a
-        // monitor on a decision model this chat may not use refuses the spawn
-        // with its own explanation. The person's, the phase's and a
+        // Short on purpose: a monitor on a decision model this chat may not use
+        // refuses the spawn with its own explanation. The person's, the phase's and a
         // sub-workflow's monitors are added without the model naming them.
         "description": format!(
             "Optional, at most {MAX_AGENT_MONITORS}: decision-model monitors the subagent \
-             starts with. Change them later with workspace_monitor."
+             starts with. workspace_monitor changes them later and describes their other \
+             fields: {}.",
+            optional.join(", ")
         )
     })
 }
@@ -1370,7 +1393,7 @@ fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
 
 /// Why a spawn is refused when no place is free. The places are the process's, so
 /// ending the reply helps only a chat that has subagents of its own out.
-fn full_queue_refusal(parent_session_id: &str, max_inflight: usize) -> String {
+fn full_queue_refusal(parent_session_id: &str, max_inflight: usize) -> ErrorData {
     let own = crate::agents::subagent_handle::list_for_session(parent_session_id)
         .iter()
         .any(|child| child.has_unsettled_generation());
@@ -1379,7 +1402,14 @@ fn full_queue_refusal(parent_session_id: &str, max_inflight: usize) -> String {
     } else {
         "None is this chat's: do this piece yourself, or report it as not done."
     };
-    format!("Not started: {max_inflight} subagents are running or queued. {then}")
+    ErrorData {
+        code: ErrorCode::INVALID_PARAMS,
+        message: Cow::from(format!(
+            "Not started: {max_inflight} subagents are running or queued. {then}"
+        )),
+        // `kind` keeps the failure guard from counting it (`counts_for`).
+        data: Some(json!({"kind": "transient", "retryable": own})),
+    }
 }
 
 /// How many subagents run at once and what happens to the rest, so the model
@@ -1495,17 +1525,23 @@ fn handle_subagent_tool_inner(
     cancellation_token: Option<CancellationToken>,
     supervised_background: Option<bool>,
 ) -> ToolCallResult {
-    // A chat with no subworkflow is not offered these two. Some models still fill them in.
-    if let Some(fields) = params.as_object_mut().filter(|_| sub_workflows.is_empty()) {
-        fields.remove("subworkflow");
-        fields.remove("parameters");
+    if let Some(fields) = params.as_object_mut() {
+        // Calls in the old form carry it. Every answer is the whole closing statement now.
+        fields.remove("summary");
+        // A chat with no subworkflow is not offered these two. Some models still fill them in.
+        if sub_workflows.is_empty() {
+            fields.remove("subworkflow");
+            fields.remove("parameters");
+        }
     }
     let mut parsed_params: SubagentParams = match serde_json::from_value(params) {
         Ok(p) => p,
         Err(e) => {
             return ToolCallResult::from(Err(ErrorData {
                 code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(format!("Invalid parameters: {}", e)),
+                message: Cow::from(format!(
+                    "Nothing was started: {e}. What the subagent must know goes in instructions."
+                )),
                 data: None,
             }));
         }
@@ -2389,15 +2425,10 @@ async fn execute_subagent(
     // silently ignore a per-task override the caller set.
     let max_pending = max_pending_subagents();
     if inflight_count > max_inflight {
-        return Err(ErrorData {
-            code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from(full_queue_refusal(
-                &task_config.parent_session_id,
-                max_inflight,
-            )),
-            // So that the failure guard does not count it (`counts_for`).
-            data: Some(json!({"kind": "transient"})),
-        });
+        return Err(full_queue_refusal(
+            &task_config.parent_session_id,
+            max_inflight,
+        ));
     }
 
     // BR-40: detached run — create the child session (so the handle can name it),
@@ -3531,6 +3562,18 @@ fn narrow_child_extensions_by_name(task_config: &mut TaskConfig, params: &Subage
     }
 }
 
+/// The first file of this computer that a brief names by its whole path. In live runs nearly
+/// every `no_tools` subagent of a small model had been told to read one.
+fn named_file(brief: &str) -> Option<&str> {
+    brief
+        .split(|c: char| c.is_whitespace() || "`\"'()<>,;".contains(c))
+        .map(|word| word.trim_end_matches(['.', ':', '!', '?']))
+        .find(|word| {
+            let path = std::path::Path::new(word);
+            path.is_absolute() && path.is_file()
+        })
+}
+
 /// J-P03: a preset that contradicts this spawn's other arguments, refused at
 /// the tool entry before a session, an in-flight slot or a provider exists.
 /// `inherited` is the chat's live roster, which `only_extensions` names from.
@@ -3559,7 +3602,13 @@ fn spawn_preset_refusal(
                         .to_string(),
                 );
             }
-            None
+            let brief = params.instructions.as_deref().unwrap_or_default();
+            named_file(brief).and_then(|file| {
+                refuse(format!(
+                    "A no_tools subagent cannot open {file}, which its instructions name. Omit \
+                     the preset, use read_only, or put the text there in place of the path."
+                ))
+            })
         }
         SpawnPreset::OnlyExtensions => {
             // A skill is loaded through the Skills capability. Under this
@@ -4655,22 +4704,26 @@ mod tests {
     #[test]
     fn a_full_queue_tells_a_chat_to_wait_only_for_its_own_subagents() {
         let parent = format!("full-queue-parent-{}", uuid::Uuid::new_v4());
+        let refusal = full_queue_refusal(&parent, 64);
         assert_eq!(
-            full_queue_refusal(&parent, 64),
+            refusal.message,
             "Not started: 64 subagents are running or queued. None is this chat's: do this \
              piece yourself, or report it as not done."
         );
+        assert_eq!(refusal.data.unwrap()["retryable"], false);
         let _running = crate::agents::subagent_handle::BackgroundSubagent::register(
             &parent,
             format!("full-queue-child-{}", uuid::Uuid::new_v4()),
             "a piece",
             CancellationToken::new(),
         );
+        let refusal = full_queue_refusal(&parent, 64);
         assert_eq!(
-            full_queue_refusal(&parent, 64),
+            refusal.message,
             "Not started: 64 subagents are running or queued. End your reply, then start this \
              one."
         );
+        assert_eq!(refusal.data.unwrap()["retryable"], true);
     }
 
     /// `SUBAGENT_PENDING` is process-global, so the two tests that assert on
@@ -6461,7 +6514,7 @@ mod tests {
             assert!(schema["properties"].get(gone).is_none(), "{gone} is back");
         }
         let old: SubagentParams =
-            serde_json::from_value(json!({"instructions": "x", "visible": true, "summary": false}))
+            serde_json::from_value(json!({"instructions": "x", "visible": true}))
                 .expect("a call in the old form still works");
         assert_eq!(old.visible, Some(true));
 
@@ -7050,10 +7103,10 @@ mod tests {
                 params.settings.and_then(|settings| settings.effort)
             })
             .collect();
-        assert_eq!(
-            read,
-            [Some(ReasoningEffort::Quick), Some(ReasoningEffort::Deep)]
-        );
+        // The ordinary choice is named and stands first: a model that fills in every field
+        // took `deep` for simple pieces while only the other two were offered.
+        use ReasoningEffort::{Deep, Normal, Quick};
+        assert_eq!(read, [Some(Normal), Some(Quick), Some(Deep)]);
     }
 
     /// BR-71: the child's `parent_session_id` is durable from BIRTH, not from
@@ -10030,6 +10083,17 @@ mod tests {
         );
     }
 
+    /// Codex drops every field's description once a tool's fields take more than 5,000
+    /// bytes, and then GPT models see bare names. With a roster like a real one there has
+    /// to be room to spare, because the provider list is as long as the person's own.
+    #[test]
+    fn the_fields_stay_small_enough_for_codex_to_show_their_descriptions() {
+        let mut tool = create_subagent_tool(&[]);
+        describe_provider_choices(&mut tool, &qa_roster());
+        let bytes = serde_json::to_vec(&*tool.input_schema).unwrap().len();
+        assert!(bytes < 4_500, "{bytes} bytes");
+    }
+
     /// The model sees the roster in the schema it is offered, and nothing else
     /// in that schema moves.
     #[test]
@@ -11193,10 +11257,9 @@ decision_settings:
         assert_eq!(monitors["type"], "array");
         assert_eq!(monitors["maxItems"], MAX_AGENT_MONITORS);
         let items = &monitors["items"];
-        for field in ["name", "question", "threshold", "action", "watch", "model"] {
+        for field in ["name", "question", "threshold", "action"] {
             assert!(items["properties"].get(field).is_some(), "{field}: {items}");
         }
-        assert_eq!(items["additionalProperties"], false, "{items}");
         let rendered = monitors.to_string();
         assert!(!rendered.contains("$ref"), "{rendered}");
         assert!(!rendered.contains("$schema"), "{rendered}");
@@ -11205,6 +11268,9 @@ decision_settings:
             description.contains("decision-model monitors the subagent starts with"),
             "{description}"
         );
+        for field in ["watch", "model", "timing"] {
+            assert!(description.contains(field), "{field}: {description}");
+        }
     }
 
     /// A Claude Code or Codex child is judged by the rules every child is judged

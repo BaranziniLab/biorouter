@@ -60,7 +60,8 @@ pub enum SpawnPreset {
 impl SpawnPreset {
     /// Every preset's name, in the order the tool schema lists them.
     /// `no_tools` stands last: a small model that was offered it first gave it to subagents
-    /// that had to read files, in 9 of 30 live runs, and in none with this order.
+    /// that had to read files, in 9 of 30 live runs. It still happens, so the spawn refuses
+    /// a brief that names a file (`spawn_preset_refusal`).
     pub const NAMES: [&'static str; 3] = ["read_only", "only_extensions", "no_tools"];
 
     pub fn as_str(self) -> &'static str {

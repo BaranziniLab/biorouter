@@ -3,9 +3,9 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 27641,
+        "total": 27256,
         "system": 9776,
-        "tools": 17865,
+        "tools": 17480,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -109,14 +109,14 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "linux": {
-        "total": 27640,
+        "total": 27255,
         "system": 9775,
-        "tools": 17865,
+        "tools": 17480,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -220,14 +220,14 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "windows": {
-        "total": 27595,
+        "total": 27210,
         "system": 9730,
-        "tools": 17865,
+        "tools": 17480,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -331,16 +331,16 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       }
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 46268,
+        "total": 45883,
         "system": 9229,
-        "tools": 37039,
+        "tools": 36654,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -500,14 +500,14 @@
           "webdocuments__pdf_tool": 220,
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "linux": {
-        "total": 46267,
+        "total": 45882,
         "system": 9228,
-        "tools": 37039,
+        "tools": 36654,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -667,14 +667,14 @@
           "webdocuments__pdf_tool": 220,
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "windows": {
-        "total": 46222,
+        "total": 45837,
         "system": 9183,
-        "tools": 37039,
+        "tools": 36654,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -834,16 +834,16 @@
           "webdocuments__pdf_tool": 220,
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       }
     },
     "cli-small-local": {
       "macos": {
-        "total": 28096,
+        "total": 27711,
         "system": 10388,
-        "tools": 17708,
+        "tools": 17323,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -966,14 +966,14 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "linux": {
-        "total": 28095,
+        "total": 27710,
         "system": 10387,
-        "tools": 17708,
+        "tools": 17323,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1096,14 +1096,14 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       },
       "windows": {
-        "total": 28050,
+        "total": 27665,
         "system": 10342,
-        "tools": 17708,
+        "tools": 17323,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1226,7 +1226,7 @@
           "platform__report_bug": 603,
           "todo__plan_write": 99,
           "todo__todo": 748,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5331
         }
       }
@@ -1415,9 +1415,9 @@
     },
     "desktop": {
       "macos": {
-        "total": 38626,
+        "total": 38241,
         "system": 13078,
-        "tools": 25548,
+        "tools": 25163,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1574,14 +1574,14 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       },
       "linux": {
-        "total": 38625,
+        "total": 38240,
         "system": 13077,
-        "tools": 25548,
+        "tools": 25163,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1738,14 +1738,14 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       },
       "windows": {
-        "total": 38579,
+        "total": 38194,
         "system": 13031,
-        "tools": 25548,
+        "tools": 25163,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1902,16 +1902,16 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       }
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 35454,
+        "total": 35069,
         "system": 12575,
-        "tools": 22879,
+        "tools": 22494,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2054,14 +2054,14 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       },
       "linux": {
-        "total": 35453,
+        "total": 35068,
         "system": 12574,
-        "tools": 22879,
+        "tools": 22494,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2204,14 +2204,14 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       },
       "windows": {
-        "total": 35407,
+        "total": 35022,
         "system": 12528,
-        "tools": 22879,
+        "tools": 22494,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2354,7 +2354,7 @@
           "settings__read": 103,
           "todo__plan_write": 153,
           "todo__todo": 801,
-          "workspace__subagent": 1910,
+          "workspace__subagent": 1525,
           "workspace__workspace": 5384
         }
       }

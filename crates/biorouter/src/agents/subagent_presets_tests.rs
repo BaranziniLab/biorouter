@@ -840,6 +840,23 @@ async fn fields_this_chat_has_no_use_for_do_not_stop_a_subagent() {
     let spawned = spawn(Arc::new(ScriptedChild::default()), empty, working.path()).await;
     assert_eq!(spawned.result.unwrap_err().message, "Pass instructions.");
 
+    // What stands in a field this call does not have would never reach the subagent.
+    let lost = json!({
+        "instructions": "Run one chain, the one named below.",
+        "question": "Run the south chain.",
+    });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), lost, working.path()).await;
+    let refusal = spawned.result.unwrap_err().message;
+    assert!(
+        refusal.starts_with("Nothing was started: unknown field `question`")
+            && refusal.ends_with("What the subagent must know goes in instructions."),
+        "{refusal}"
+    );
+    // A field that older calls carry is no mistake.
+    let old = json!({ "instructions": "Check notes.md.", "summary": true });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), old, working.path()).await;
+    spawned.result.as_ref().expect("the subagent starts");
+
     let body = json!({ "instructions": "Check notes.md.", "phase": "Stage 1" });
     let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
     let receipt = text_of(spawned.result.as_ref().expect("the subagent starts"));
@@ -1191,7 +1208,12 @@ async fn a_cold_preset_child_with_extensions_is_restored_with_its_clamp() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(workspace_services)]
 async fn a_contradictory_preset_is_refused_before_anything_exists() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
     for (body, expected) in [
+        (
+            json!({ "instructions": format!("Read `{file}`."), "preset": "no_tools" }),
+            "use read_only",
+        ),
         (
             json!({ "instructions": "x", "preset": "no_tools", "add_extensions": ["Chat Recall"] }),
             "no_tools",
@@ -1281,6 +1303,13 @@ fn no_tools_accepts_an_empty_extensions_list() {
     }))
     .unwrap();
     assert!(spawn_preset_refusal(&params, &[bundled("chatrecall")]).is_none());
+    // Nor is a text to judge that talks about folders and about files that are not here.
+    let params: SubagentParams = serde_json::from_value(json!({
+        "instructions": "Judge this text: results go to / or /tmp, see /no/such/file.txt.",
+        "preset": "no_tools",
+    }))
+    .unwrap();
+    assert!(spawn_preset_refusal(&params, &[]).is_none());
 }
 
 /// `only_extensions` with `add_skills` passes the preset check once Skills is

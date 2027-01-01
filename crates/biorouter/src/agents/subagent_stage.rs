@@ -167,6 +167,11 @@ impl Stage {
                 continue;
             }
             parts.push(format!("{} {end} ({})", titles.len(), titles.join(", ")));
+            if end == "answered" {
+                // A later piece with this name, such as its check, gets its own second try.
+                self.failed
+                    .retain(|title| !titles.contains(&title.as_str()));
+            }
             if what_to_do == RETRY {
                 self.failed
                     .extend(titles.iter().map(|title| title.to_string()));
