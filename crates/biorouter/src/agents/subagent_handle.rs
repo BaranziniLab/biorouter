@@ -6,10 +6,9 @@
 //!
 //! A `subagent` call with `background: true` creates the child session, spawns
 //! the run on a detached task, registers a [`BackgroundSubagent`] here, and
-//! returns the child's *session id* to the parent immediately. The parent then
-//! waits on it with `workspace_watch` (or reads it with
-//! `workspace_read_conversation`) to collect the same [`SubagentResult`]
-//! envelope it would have got synchronously.
+//! returns the child's *session id* to the parent immediately. When the parent
+//! ends its reply, the reply loop waits for the child and adds the same
+//! [`SubagentResult`] envelope it would have got synchronously.
 //!
 //! Invariants worth knowing:
 //!
@@ -75,8 +74,9 @@ pub fn background_enabled() -> bool {
 /// even when the watch lease that originally waited for them has expired.
 ///
 /// Per session, not per process, on purpose: a global cap would let a busy chat
-/// evict a quiet chat's uncollected result.
-const MAX_RETAINED_FINISHED: usize = 64;
+/// evict a quiet chat's uncollected result. One full queue, so the count of a
+/// stage can still name a run whose answer was read early.
+const MAX_RETAINED_FINISHED: usize = super::subagent_tool::DEFAULT_MAX_INFLIGHT_SUBAGENTS;
 
 /// Belt-and-braces ceiling on collected finished handles across the registry.
 /// It is well above the per-session cap, so it only bites the pathological case

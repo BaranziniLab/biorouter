@@ -1289,6 +1289,17 @@ async fn await_supervision_wait(h: &Harness, parent: &EndingParent, requests: us
     });
 }
 
+/// The subagent this chat started under `title`.
+fn child_named(
+    h: &Harness,
+    title: &str,
+) -> Arc<biorouter::agents::subagent_handle::BackgroundSubagent> {
+    biorouter::agents::subagent_handle::list_for_session(&h.session_id)
+        .into_iter()
+        .find(|child| child.title == title)
+        .unwrap_or_else(|| panic!("no subagent {title}"))
+}
+
 /// How many answers of subagents the loop added to `words`.
 fn answers_in(words: &str) -> usize {
     words.matches("reached a terminal result").count()
@@ -1468,10 +1479,10 @@ async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
     assert!(count.starts_with("12 subagents: 10 completed ("), "{count}");
     assert!(
         count.ends_with(
-            "), 1 incomplete (paper 07), 1 error (paper 11). Start one that did not finish \
-             once more, smaller if a limit stopped it, unless another has done its piece. \
-             For an answer marked Shortened, make the call in it. Go on with the user's \
-             task: the next stage, or your final answer."
+            "), 1 incomplete (paper 07), 1 error (paper 11). Start each unfinished one \
+             again, once. Make it smaller if a limit stopped it. Skip it if another has done \
+             its piece. For an answer marked Shortened, make the call in it. Go on with the \
+             user's task: the next stage, or your final answer."
         ),
         "{count}"
     );
@@ -1508,7 +1519,7 @@ const STAGE_STEER: &str = "summarise what you have so far";
 /// SUB: a steer typed while five of twelve have answered ends the wait and is answered in
 /// the same turn, after a count of five and seven. The turn then waits for the seven.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial_test::parallel(subagent_queue)]
+#[serial_test::serial(subagent_queue)]
 async fn a_steer_during_the_wait_is_answered_and_the_rest_still_come() {
     let batch = (1..=12)
         .map(|n| {
@@ -1576,7 +1587,7 @@ async fn a_steer_typed_while_the_reply_is_written_is_answered_and_the_answer_sti
 /// count, and the person's Stop ends the subagents. Once they have ended, the next
 /// question is answered without them: nothing they left is added or counted.
 #[tokio::test]
-#[serial_test::parallel(subagent_queue)]
+#[serial_test::serial(subagent_queue)]
 async fn stop_during_the_wait_ends_the_subagents_and_adds_nothing_later() {
     let batch = (1..=3)
         .map(|n| {
@@ -1619,6 +1630,87 @@ async fn stop_during_the_wait_ends_the_subagents_and_adds_nothing_later() {
     let stored = stored_texts(&h).await.join("\n");
     assert_eq!(answers_in(&stored), 0, "{stored}");
     assert_eq!(stored_counts(&h).await, [""; 0]);
+}
+
+/// SUB: the person stops one of two subagents. The count says it was stopped, and does
+/// not ask the model to start it again.
+#[tokio::test]
+#[serial_test::serial(subagent_queue)]
+async fn a_subagent_stopped_by_itself_is_counted_as_stopped() {
+    let pieces = ["kept", "ended"];
+    let batch = pieces.map(|name| call(name, Call::piece(name, &format!("held:{name}"))));
+    let parent = Arc::new(EndingParent::new(batch.to_vec()));
+    let (h, turn) = start_parent(parent.clone()).await;
+    await_supervision_wait(&h, &parent, 2, 0).await;
+    let child = child_named(&h, "ended");
+    let detail = format!("child session {}", child.child_session_id);
+    let work = biorouter_mcp::active_work::active_work();
+    let stop = async {
+        loop {
+            let running = work.list().into_iter();
+            let mut its = running.filter(|item| item.detail.as_ref() == Some(&detail));
+            if let Some(item) = its.next() {
+                break assert!(work.cancel(&item.id));
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), stop)
+        .await
+        .expect("the subagent runs");
+    child
+        .wait(Duration::from_secs(30))
+        .await
+        .expect("the stopped subagent ends");
+    parent.release(1);
+    turn_messages(turn).await;
+    assert_eq!(
+        stored_counts(&h).await,
+        [
+            "2 subagents: 1 completed (kept), 1 stopped (ended). Leave a stopped one, unless \
+             the user asks for it. Go on with the user's task: the next stage, or your final \
+             answer."
+        ]
+    );
+}
+
+/// SUB: a call in the turn took a subagent's failure before the reply ended. There is
+/// nothing to wait for, and the model is still told what is missing before it may end.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn a_failure_read_during_the_turn_is_counted_before_it_ends() {
+    let rendezvous = ParentRendezvous::new();
+    let parent = Arc::new(EndingParent {
+        park_at: Some((1, rendezvous.clone())),
+        ..EndingParent::new(vec![call("lone", Call::piece("lone", "fail:lone"))])
+    });
+    let (h, turn) = start_parent(parent.clone()).await;
+    rendezvous.await_parked().await;
+    let child = child_named(&h, "lone");
+    let workspace = WorkspaceClient::new(PlatformExtensionContext {
+        extension_manager: None,
+        session_manager: h.agent.config.session_manager.clone(),
+    })
+    .expect("workspace collector starts");
+    let arguments = serde_json::json!({
+        "session_ids": [child.child_session_id],
+        "mode": "all",
+        "timeout_s": 60
+    });
+    workspace_call(&workspace, &h.session_id, "workspace_watch", arguments).await;
+    assert!(child.latest_generation_collected(), "the watch took it");
+    rendezvous.release();
+    turn_messages(turn).await;
+
+    assert_eq!(parent.requests(), 3, "one more request reads the count");
+    assert_eq!(answers_in(&parent.request_words(2)), 0);
+    let counts = stored_counts(&h).await;
+    assert_eq!(counts.len(), 1, "{counts:#?}");
+    assert!(
+        counts[0].starts_with("1 subagent: 1 error (lone). Start each unfinished one again"),
+        "{counts:#?}"
+    );
+    assert!(parent.request_words(2).contains(&counts[0]));
 }
 
 /// SUB: a stage may start with one brief for every piece. Twenty-four calls that differ
@@ -1727,12 +1819,7 @@ async fn the_effort_a_spawn_names_is_the_childs() {
         call("deep", Call::Spawn(deep)),
     ]))
     .await;
-    let steps_of = |title: &str| {
-        let children = biorouter::agents::subagent_handle::list_for_session(&h.session_id);
-        let child = children.iter().find(|child| child.title == title);
-        let result = child.and_then(|child| child.result()).expect("a result");
-        result.summary
-    };
+    let steps_of = |title: &str| child_named(&h, title).result().expect("a result").summary;
     assert!(
         steps_of("plain").contains("after 3 actions"),
         "{}",
@@ -1749,7 +1836,7 @@ async fn the_effort_a_spawn_names_is_the_childs() {
 /// its own turn ends while the subagents work, so the loop, not an open call, waits for
 /// them; the next request reads the answers.
 #[tokio::test]
-#[serial_test::parallel(subagent_queue)]
+#[serial_test::serial(subagent_queue)]
 async fn a_coding_agents_stage_leaves_no_call_open() {
     use biorouter::providers::coding_agent::bridge;
     bridge::publish_base_url("http://127.0.0.1:65535");

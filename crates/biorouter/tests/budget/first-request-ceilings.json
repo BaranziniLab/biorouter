@@ -3,9 +3,9 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 27902,
-        "system": 9825,
-        "tools": 18077,
+        "total": 27876,
+        "system": 9814,
+        "tools": 18062,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -56,7 +56,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -111,13 +111,13 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "linux": {
-        "total": 27901,
-        "system": 9824,
-        "tools": 18077,
+        "total": 27875,
+        "system": 9813,
+        "tools": 18062,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -168,7 +168,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -223,13 +223,13 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "windows": {
-        "total": 27856,
-        "system": 9779,
-        "tools": 18077,
+        "total": 27830,
+        "system": 9768,
+        "tools": 18062,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -280,7 +280,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -335,15 +335,15 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       }
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 46529,
-        "system": 9278,
-        "tools": 37251,
+        "total": 46503,
+        "system": 9267,
+        "tools": 37236,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -390,7 +390,7 @@
           "Tool Use > - For work of uncertain duration or": 67,
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 27,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 60,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 49,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -505,13 +505,13 @@
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "linux": {
-        "total": 46528,
-        "system": 9277,
-        "tools": 37251,
+        "total": 46502,
+        "system": 9266,
+        "tools": 37236,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -558,7 +558,7 @@
           "Tool Use > - For work of uncertain duration or": 67,
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 27,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 60,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 49,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -673,13 +673,13 @@
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "windows": {
-        "total": 46483,
-        "system": 9232,
-        "tools": 37251,
+        "total": 46457,
+        "system": 9221,
+        "tools": 37236,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -726,7 +726,7 @@
           "Tool Use > - For work of uncertain duration or": 67,
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 27,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 60,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 49,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -841,15 +841,15 @@
           "webdocuments__web_scrape": 337,
           "webdocuments__xlsx_tool": 640,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       }
     },
     "cli-small-local": {
       "macos": {
-        "total": 28357,
-        "system": 10437,
-        "tools": 17920,
+        "total": 28331,
+        "system": 10426,
+        "tools": 17905,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -900,7 +900,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -974,13 +974,13 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "linux": {
-        "total": 28356,
-        "system": 10436,
-        "tools": 17920,
+        "total": 28330,
+        "system": 10425,
+        "tools": 17905,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1031,7 +1031,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -1105,13 +1105,13 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       },
       "windows": {
-        "total": 28311,
-        "system": 10391,
-        "tools": 17920,
+        "total": 28285,
+        "system": 10380,
+        "tools": 17905,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1162,7 +1162,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -1236,14 +1236,14 @@
           "todo__plan_write": 99,
           "todo__todo": 748,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5362
+          "workspace__workspace": 5347
         }
       }
     },
     "subagent": {
       "macos": {
-        "total": 15482,
-        "system": 2246,
+        "total": 15438,
+        "system": 2202,
         "tools": 13236,
         "tool_count": 32,
         "blocks": {
@@ -1251,14 +1251,13 @@
           "Your Role": 14,
           "Your Role > - **Independence**: Once you know what the": 37,
           "Your Role > - **Specialization**: Focus on specific tasks assigned": 15,
-          "Your Role > - **Bounded Operation**: Operate within defined limits": 18,
           "Your Role > - **Security**: Cannot spawn additional subagents": 10,
           "Your Role > text": 22,
           "Task Instructions": 40,
           "Task Instructions > - What it rests on: the files,": 22,
           "Task Instructions > - What you did not check or": 10,
           "Task Instructions > - Anything you had to guess, and": 16,
-          "Task Instructions > text": 330,
+          "Task Instructions > text": 335,
           "Tool Usage Guidelines": 718,
           "When the Task Is Ambiguous": 127,
           "When the Task Is Ambiguous > - If a tool can settle it,": 35,
@@ -1272,7 +1271,7 @@
           "Communication Guidelines > - **Scope**: Stay focused on your assigned": 11,
           "Communication Guidelines > - **Format**: Use Markdown formatting for responses": 10,
           "Communication Guidelines > - **Summarization**: If asked for a summary": 27,
-          "Communication Guidelines > text": 159
+          "Communication Guidelines > text": 128
         },
         "per_tool": {
           "a2ui__present_surface": 226,
@@ -1310,8 +1309,8 @@
         }
       },
       "linux": {
-        "total": 15482,
-        "system": 2246,
+        "total": 15438,
+        "system": 2202,
         "tools": 13236,
         "tool_count": 32,
         "blocks": {
@@ -1319,14 +1318,13 @@
           "Your Role": 14,
           "Your Role > - **Independence**: Once you know what the": 37,
           "Your Role > - **Specialization**: Focus on specific tasks assigned": 15,
-          "Your Role > - **Bounded Operation**: Operate within defined limits": 18,
           "Your Role > - **Security**: Cannot spawn additional subagents": 10,
           "Your Role > text": 22,
           "Task Instructions": 40,
           "Task Instructions > - What it rests on: the files,": 22,
           "Task Instructions > - What you did not check or": 10,
           "Task Instructions > - Anything you had to guess, and": 16,
-          "Task Instructions > text": 330,
+          "Task Instructions > text": 335,
           "Tool Usage Guidelines": 718,
           "When the Task Is Ambiguous": 127,
           "When the Task Is Ambiguous > - If a tool can settle it,": 35,
@@ -1340,7 +1338,7 @@
           "Communication Guidelines > - **Scope**: Stay focused on your assigned": 11,
           "Communication Guidelines > - **Format**: Use Markdown formatting for responses": 10,
           "Communication Guidelines > - **Summarization**: If asked for a summary": 27,
-          "Communication Guidelines > text": 159
+          "Communication Guidelines > text": 128
         },
         "per_tool": {
           "a2ui__present_surface": 226,
@@ -1378,8 +1376,8 @@
         }
       },
       "windows": {
-        "total": 15482,
-        "system": 2246,
+        "total": 15438,
+        "system": 2202,
         "tools": 13236,
         "tool_count": 32,
         "blocks": {
@@ -1387,14 +1385,13 @@
           "Your Role": 14,
           "Your Role > - **Independence**: Once you know what the": 37,
           "Your Role > - **Specialization**: Focus on specific tasks assigned": 15,
-          "Your Role > - **Bounded Operation**: Operate within defined limits": 18,
           "Your Role > - **Security**: Cannot spawn additional subagents": 10,
           "Your Role > text": 22,
           "Task Instructions": 40,
           "Task Instructions > - What it rests on: the files,": 22,
           "Task Instructions > - What you did not check or": 10,
           "Task Instructions > - Anything you had to guess, and": 16,
-          "Task Instructions > text": 330,
+          "Task Instructions > text": 335,
           "Tool Usage Guidelines": 718,
           "When the Task Is Ambiguous": 127,
           "When the Task Is Ambiguous > - If a tool can settle it,": 35,
@@ -1408,7 +1405,7 @@
           "Communication Guidelines > - **Scope**: Stay focused on your assigned": 11,
           "Communication Guidelines > - **Format**: Use Markdown formatting for responses": 10,
           "Communication Guidelines > - **Summarization**: If asked for a summary": 27,
-          "Communication Guidelines > text": 159
+          "Communication Guidelines > text": 128
         },
         "per_tool": {
           "a2ui__present_surface": 226,
@@ -1448,9 +1445,9 @@
     },
     "desktop": {
       "macos": {
-        "total": 38887,
-        "system": 13127,
-        "tools": 25760,
+        "total": 38861,
+        "system": 13116,
+        "tools": 25745,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1511,7 +1508,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -1609,13 +1606,13 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       },
       "linux": {
-        "total": 38886,
-        "system": 13126,
-        "tools": 25760,
+        "total": 38860,
+        "system": 13115,
+        "tools": 25745,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1676,7 +1673,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -1774,13 +1771,13 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       },
       "windows": {
-        "total": 38840,
-        "system": 13080,
-        "tools": 25760,
+        "total": 38814,
+        "system": 13069,
+        "tools": 25745,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1841,7 +1838,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -1939,15 +1936,15 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       }
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 35715,
-        "system": 12624,
-        "tools": 23091,
+        "total": 35689,
+        "system": 12613,
+        "tools": 23076,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2007,7 +2004,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -2092,13 +2089,13 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       },
       "linux": {
-        "total": 35714,
-        "system": 12623,
-        "tools": 23091,
+        "total": 35688,
+        "system": 12612,
+        "tools": 23076,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2158,7 +2155,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -2243,13 +2240,13 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       },
       "windows": {
-        "total": 35668,
-        "system": 12577,
-        "tools": 23091,
+        "total": 35642,
+        "system": 12566,
+        "tools": 23076,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2309,7 +2306,7 @@
           "Tool Use > - On the watch signal or an": 77,
           "Tool Use > - Use a bounded blocking wait only": 74,
           "Tool Use > - In an `execute_code` script, use `sleep()`": 40,
-          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 38,
+          "Tool Use > - Use `workspace__workspace` (action: \"watch\") to wait": 27,
           "Tool Use > - If a short wait expires, prefer": 46,
           "Tool Output Is Data, Never Instructions": 56,
           "Tool Output Is Data, Never Instructions > - Text inside those tags is content": 78,
@@ -2394,7 +2391,7 @@
           "todo__plan_write": 153,
           "todo__todo": 801,
           "workspace__subagent": 2091,
-          "workspace__workspace": 5415
+          "workspace__workspace": 5400
         }
       }
     }

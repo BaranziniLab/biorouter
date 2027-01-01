@@ -159,14 +159,8 @@ impl FinalOutputTool {
             return Some(output);
         }
         let last = reply.iter().rev().find(|row| row.role == Role::Assistant)?;
-        let text = last.as_concat_text();
-        let text = text.trim();
-        let fenced = text
-            .strip_prefix("```")
-            .and_then(|text| text.strip_suffix("```"))
-            .map(|text| text.strip_prefix("json").unwrap_or(text));
         // An object, as the tool itself would have been given.
-        let json = serde_json::from_str(fenced.unwrap_or(text))
+        let json = super::structured_output::parse_output(&last.as_concat_text())
             .ok()
             .filter(Value::is_object)?;
         let output = self.validate_json_output(&json).await.ok()?;

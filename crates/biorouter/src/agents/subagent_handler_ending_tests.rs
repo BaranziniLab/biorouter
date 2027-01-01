@@ -281,14 +281,14 @@ async fn a_silent_child_is_stopped_after_sixty_five_minutes() {
 /// The quiet limit stops what the child started and not only the wait for it.
 #[tokio::test(start_paused = true)]
 async fn the_quiet_limit_cancels_the_childs_own_work() {
-    let clock = CancellationToken::new();
+    let quiet_stop = CancellationToken::new();
     let mut silent = futures::stream::pending::<Result<AgentEvent>>();
-    let ended = next_event(&mut silent, Some(65 * MINUTE), &clock).await;
+    let ended = next_event(&mut silent, Some(65 * MINUTE), &quiet_stop).await;
     assert!(
         matches!(&ended, Some(Err(("time_limit", _)))),
         "a silent run ends at the limit"
     );
-    assert!(clock.is_cancelled());
+    assert!(quiet_stop.is_cancelled());
 }
 
 /// A person's Stop reaches the child: it finishes no further request.
@@ -352,8 +352,7 @@ async fn a_slow_child_that_still_works_is_not_stopped() {
     assert_eq!(ended.reason, "stop");
 }
 
-/// The limit leaves room for every healthy silence, and goes away with the
-/// limit on approval cards.
+/// The limit leaves room for every healthy silence, and goes away where one has no end.
 #[test]
 #[serial_test::serial(subagent_session_bus)]
 fn the_quiet_limit_is_longer_than_every_healthy_silence() {
@@ -364,13 +363,15 @@ fn the_quiet_limit_is_longer_than_every_healthy_silence() {
             ("BIOROUTER_CONFIRMATION_TIMEOUT_SECS", card),
             ("BIOROUTER_CODING_AGENT_TOOL_TIMEOUT_SECS", call),
         ]);
-        quiet_limit(extensions)
+        quiet_limit(false, extensions)
     };
     let slow = ExtensionConfig::stdio("slow", "slow", "", 7_200_u64);
 
     assert_eq!(limit(None, None, &[]), Some(65 * MINUTE));
     // Cards that wait for ever: a child behind one is silent for as long.
     assert_eq!(limit(Some("0"), None, &[]), None);
+    // A model on this computer answers one chat after the other.
+    assert_eq!(quiet_limit(true, &[]), None);
     // A coding agent's own call outlasts a short wait for cards.
     assert_eq!(limit(Some("60"), None, &[]), Some(36 * MINUTE));
     assert_eq!(limit(None, Some("7200"), &[]), Some(125 * MINUTE));

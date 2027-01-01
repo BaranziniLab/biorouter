@@ -86,13 +86,20 @@ struct ChildRun {
 }
 
 /// How long a child may give no sign of work before its run is stopped, or
-/// `None` when approval cards wait for ever: a child that waits for its card is
-/// as silent as one that is stuck.
+/// `None` when a healthy silence has no end. A child that waits for its card is as
+/// silent as one that is stuck, and cards may wait for ever. So may a child that waits
+/// its turn for a model on this computer (`runs_here`), which can serve one at a time.
 ///
 /// Two silences are healthy, and the longer one counts. A card that waits for
 /// the person is followed by the call it let run, which ends at its
 /// extension's own limit. And a coding agent may sit in one call of its own.
-fn quiet_limit(extensions: &[crate::agents::extension::ExtensionConfig]) -> Option<Duration> {
+fn quiet_limit(
+    runs_here: bool,
+    extensions: &[crate::agents::extension::ExtensionConfig],
+) -> Option<Duration> {
+    if runs_here {
+        return None;
+    }
     let card = super::tool_execution::confirmation_timeout()?;
     let call = extensions
         .iter()
@@ -107,11 +114,11 @@ fn quiet_limit(extensions: &[crate::agents::extension::ExtensionConfig]) -> Opti
 
 /// The next event of a child's run, `None` at its end, or why the run ends
 /// without one. A child that is silent for `quiet` is stopped: cancelling
-/// `clock` also ends what it started.
+/// `quiet_stop` also ends what it started.
 async fn next_event<T>(
     stream: &mut (impl futures::Stream<Item = Result<T>> + Unpin),
     quiet: Option<Duration>,
-    clock: &CancellationToken,
+    quiet_stop: &CancellationToken,
 ) -> Option<std::result::Result<T, (&'static str, anyhow::Error)>> {
     let next = match quiet {
         Some(quiet) => tokio::time::timeout(quiet, stream.next()).await,
@@ -120,7 +127,7 @@ async fn next_event<T>(
     match next {
         Ok(event) => event.map(|event| event.map_err(|error| ("stream_error", error))),
         Err(_) => {
-            clock.cancel();
+            quiet_stop.cancel();
             let minutes = quiet.unwrap_or_default().as_secs() / 60;
             Some(Err((
                 "time_limit",
@@ -1051,6 +1058,9 @@ fn get_agent_messages(
             );
         }
 
+        let runs_here = crate::privacy::affiliation::runs_on_this_computer(
+            task_config.provider.affiliation().as_ref(),
+        );
         agent
             .update_provider(task_config.provider, &session_id)
             .await
@@ -1093,7 +1103,7 @@ fn get_agent_messages(
             None => (loaded, None),
         };
 
-        let quiet = quiet_limit(&loaded);
+        let quiet = quiet_limit(runs_here, &loaded);
 
         // Consumed by `persist_spawn_context` further down; bound here because
         // the record is written after several other preparation steps.
@@ -1296,7 +1306,7 @@ fn get_agent_messages(
         let mut aborted: Option<TurnAbort> = None;
         // The quiet limit cancels this one and never the run's own token, which
         // says that somebody stopped the child.
-        let clock = cancellation_token.unwrap_or_default().child_token();
+        let quiet_stop = cancellation_token.unwrap_or_default().child_token();
         // `?` is safe again here: `bus_bracket`'s `Drop` publishes the terminal
         // for this exit (and picks `cancelled` over `error` when the run's token
         // was tripped, which a hand-written publish on this one path could not
@@ -1304,7 +1314,7 @@ fn get_agent_messages(
         let mut stream =
             match crate::session_context::with_session_id(Some(session_id.clone()), async {
                 agent
-                    .reply(user_message, session_config, Some(clock.clone()))
+                    .reply(user_message, session_config, Some(quiet_stop.clone()))
                     .await
             })
             .await
@@ -1413,7 +1423,7 @@ fn get_agent_messages(
                     return Err(anyhow!("Failed to get reply from agent: {error}"));
                 }
             };
-        while let Some(message_result) = next_event(&mut stream, quiet, &clock).await {
+        while let Some(message_result) = next_event(&mut stream, quiet, &quiet_stop).await {
             match message_result {
                 Ok(event) => {
                     // BR-71: glass-box — every child event is observable.

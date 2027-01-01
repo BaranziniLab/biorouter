@@ -24,6 +24,9 @@
 //! | `fail:<name>` | the provider returns an execution error |
 //! | `silent:<name>` | ends on a tool call, never emitting text |
 //! | `nest:<name>` | tries to spawn a subagent of its own, then reports back |
+//!
+//! A test that runs `held` children is `serial(subagent_queue)`: the places to run in
+//! are the process's, and two such tests can each wait for a place the other holds.
 
 #![allow(dead_code)]
 
@@ -56,8 +59,6 @@ const CHILD_PROMPT_MARKER: &str = "You are a specialized subagent";
 /// One entry of a parent's scripted tool batch.
 #[derive(Clone, Debug)]
 pub enum Call {
-    /// A `subagent` call carrying these instructions.
-    Subagent(String),
     /// A `subagent` call with these arguments.
     Spawn(serde_json::Value),
     /// An ordinary `developer__shell` call, so a batch can mix the two.
@@ -67,9 +68,9 @@ pub enum Call {
 impl Call {
     /// A subagent whose child runs `script` and is identifiable by `name`.
     pub fn sub(name: &str, script: &str) -> Self {
-        Call::Subagent(format!(
-            "Handle the {name} workstream and report back. TASK:{script}"
-        ))
+        Call::Spawn(serde_json::json!({
+            "instructions": format!("Handle the {name} workstream and report back. TASK:{script}"),
+        }))
     }
 
     /// One piece of a stage: a subagent named by its `role`, whose child runs `script`.
@@ -175,12 +176,6 @@ impl ScriptedSubagentProvider {
                     meta: None,
                     name: "subagent".into(),
                     arguments: arguments.as_object().cloned(),
-                },
-                Call::Subagent(instructions) => CallToolRequestParams {
-                    task: None,
-                    meta: None,
-                    name: "subagent".into(),
-                    arguments: Some(object!({ "instructions": instructions.clone() })),
                 },
                 Call::Shell(command) => CallToolRequestParams {
                     task: None,

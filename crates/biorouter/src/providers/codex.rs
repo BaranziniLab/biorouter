@@ -1279,10 +1279,14 @@ impl CodexProvider {
             // this surface cannot be used to read the subscription link below.
             // Process-level feature disables remove Codex's local shell and other
             // host-reading built-ins before the credential is made available.
+            //
+            // Codex also tells its model that the sandbox above only permits
+            // reading. Live runs took that for the whole workspace and wrote nothing.
             params["developerInstructions"] = json!(
                 "Use the `biorouter` MCP tools for all tool work, delegation included. Local \
                  shell, file, browser and plugin capabilities and the CLI's own sub-agents are \
-                 disabled for this child."
+                 disabled for this child. The read-only sandbox covers only those: the \
+                 `biorouter` tools run outside it, and the ones that write files can write."
             );
         }
         params["config"] = config;
@@ -3410,6 +3414,10 @@ for line in sys.stdin:
         );
         assert!(advice.contains("disabled"), "got: {advice}");
         assert!(advice.contains("delegation included"), "got: {advice}");
+        assert!(
+            advice.contains("the `biorouter` tools run outside it"),
+            "Codex calls its own sandbox read-only, and that is not theirs: {advice}"
+        );
 
         let without = CodexProvider::thread_params("S", "/tmp", "gpt-5.5", None);
         assert!(

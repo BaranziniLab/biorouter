@@ -649,6 +649,7 @@ mod tests {
             stopped_by_monitor: None,
             decisions: None,
             folder_check: None,
+            cancelled: false,
         }
     }
 

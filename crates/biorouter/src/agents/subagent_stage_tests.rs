@@ -2,7 +2,7 @@
 //! count that names each subagent once.
 
 use super::*;
-use crate::agents::subagent_handle::begin_child_turn;
+use crate::agents::subagent_handle::{begin_child_turn, record_child_turn_terminal};
 use tokio_util::sync::CancellationToken;
 
 const GO_ON: &str = " Go on with the user's task: the next stage, or your final answer.";
@@ -28,12 +28,19 @@ fn done(summary: &str) -> SubagentResult {
     ended(SubagentStatus::Completed, summary)
 }
 
+/// The result of a run someone stopped.
+fn stopped_run() -> SubagentResult {
+    let mut result = ended(SubagentStatus::Incomplete, "Half of it.");
+    result.mark_cancelled();
+    result
+}
+
 /// What the wait does with an answer that is ready. The JSON it adds.
 fn add(stage: &mut Stage, child: &BackgroundSubagent) -> String {
     let end = child.terminal_generation().expect("the run has ended");
+    assert!(child.mark_terminal_generation_collected_if_generation(end.generation));
     let mut result = end.result;
     stage.fit(child, &mut result);
-    assert!(child.mark_terminal_generation_collected_if_generation(end.generation));
     serde_json::to_string_pretty(&result).unwrap()
 }
 
@@ -193,8 +200,8 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
         count,
         format!(
             "12 subagents: 10 completed ({}), 1 incomplete (paper 07), 1 error (paper 11). \
-             Start one that did not finish once more, smaller if a limit stopped it, unless \
-             another has done its piece.{GO_ON}",
+             Start each unfinished one again, once. Make it smaller if a limit stopped it. \
+             Skip it if another has done its piece.{GO_ON}",
             completed.join(", ")
         )
     );
@@ -225,8 +232,7 @@ fn the_count_says_what_is_blocked_stopped_or_still_running() {
     let mut stage = Stage::new(&parent);
     let [asks, stopped, _works] = ["asks", "stopped", "works"].map(|title| start(&parent, title));
     asks.complete(ended(SubagentStatus::Blocked, "Which of the two?"));
-    stopped.cancel();
-    stopped.complete(ended(SubagentStatus::Incomplete, "Half of it."));
+    stopped.complete(stopped_run());
     add(&mut stage, &asks);
     add(&mut stage, &stopped);
     assert_eq!(
@@ -290,8 +296,7 @@ fn a_reply_leaves_out_what_was_read_or_stopped_before_it() {
         ["read", "stopped", "finished", "waiting"].map(|title| start(&parent, title));
     read.complete(ended(SubagentStatus::Error, "read"));
     assert!(read.mark_collected_if_generation(read.child_turn_generation()));
-    stopped.cancel();
-    stopped.complete(ended(SubagentStatus::Incomplete, "stopped"));
+    stopped.complete(stopped_run());
     // The Stop came when this one had already finished its work.
     finished.complete(done("finished"));
     finished.cancel();
@@ -315,4 +320,27 @@ fn a_reply_leaves_out_what_was_read_or_stopped_before_it() {
         .note()
         .unwrap()
         .starts_with("1 subagent: 1 still running."));
+}
+
+/// Stop ends one run. A later run of the same subagent has its own ending, which
+/// is added and named like any other.
+#[test]
+fn a_stop_belongs_to_the_run_it_stopped() {
+    let parent = a_parent();
+    let child = start(&parent, "asked twice");
+    child.cancel();
+    child.complete(stopped_run());
+    assert!(!Stage::begin(&parent).has_gap());
+
+    begin_child_turn(&child.child_session_id);
+    let asks = ended(SubagentStatus::Blocked, "Which of the two?");
+    record_child_turn_terminal(&child.child_session_id, asks);
+    let mut stage = Stage::begin(&parent);
+    assert!(!child.latest_generation_collected(), "its question is news");
+    add(&mut stage, &child);
+    let count = stage.note().unwrap();
+    assert!(
+        count.starts_with("1 subagent: 1 blocked (asked twice). Answer a blocked one"),
+        "{count}"
+    );
 }

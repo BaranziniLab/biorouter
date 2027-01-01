@@ -2047,22 +2047,14 @@ fn prepare_coding_agent_bridge_tool(tool: &Tool) -> Tool {
 
 /// The subagents `parent_session_id` started whose work it has not collected:
 /// running, waiting to continue, finished with a result nobody read, or in a
-/// later turn of their own. Oldest first.
+/// later turn of their own. Oldest first. This is what the wait can bring, so a
+/// turn whose answer is collected is not in it while it still closes.
 fn outstanding_delegated_work(
     parent_session_id: &str,
 ) -> Vec<Arc<crate::agents::subagent_handle::BackgroundSubagent>> {
-    let services = crate::workspace_services::get();
-    crate::agents::subagent_handle::list_for_session(parent_session_id)
-        .into_iter()
-        .filter(|handle| {
-            handle.is_running()
-                || handle.continuation_pending()
-                || !handle.latest_generation_collected()
-                || services.as_ref().is_some_and(|services| {
-                    services.is_turn_active(handle.child_session_id.as_str())
-                })
-        })
-        .collect()
+    let mut work = crate::agents::subagent_handle::list_for_session(parent_session_id);
+    work.retain(|handle| handle.has_unsettled_generation());
+    work
 }
 
 /// What the person is told when a reply ended and the loop waits for its
@@ -2175,11 +2167,9 @@ async fn next_native_supervision_claim(
 
 fn native_supervision_message(
     claim: &NativeSupervisionClaim,
-    stage: &mut Stage,
+    result: &crate::agents::subagent_result::SubagentResult,
 ) -> Result<Message> {
-    let mut result = claim.result.clone();
-    stage.fit(&claim.handle, &mut result);
-    let serialized = serde_json::to_string_pretty(&result)?;
+    let serialized = serde_json::to_string_pretty(result)?;
     let framed = crate::conversation::message::frame_workspace_injection(
         Some(&claim.handle.title),
         &serialized,
@@ -5698,9 +5688,8 @@ enum WrapUp {
     /// A per-chat or monthly usage limit is reached
     /// ([`crate::agents::usage_limit`]).
     UsageLimit,
-    /// The model ended its reply and its subagents' work is nothing the loop can
-    /// wait for (a later turn of their own), so the turn ends and its tail
-    /// collects what still arrives.
+    /// The model ended its reply and the wait for its subagents brought nothing,
+    /// so the turn ends and its tail collects what still arrives.
     Supervision,
 }
 
@@ -8706,7 +8695,6 @@ impl Agent {
             .await
             {
                 NativeSupervisionWake::Ready(claim) => {
-                    let mut message = native_supervision_message(&claim, stage)?;
                     if !claim
                         .handle
                         .mark_terminal_generation_collected_if_generation(claim.generation)
@@ -8718,18 +8706,23 @@ impl Agent {
                         );
                         continue;
                     }
-                    let persisted = self
-                        .config
-                        .session_manager
-                        .add_message_adopting_uid(session_id, &mut message)
-                        .await;
-                    if persisted.is_err() {
+                    let mut result = claim.result.clone();
+                    stage.fit(&claim.handle, &mut result);
+                    let stored = async {
+                        let mut message = native_supervision_message(&claim, &result)?;
+                        let sessions = &self.config.session_manager;
+                        sessions
+                            .add_message_adopting_uid(session_id, &mut message)
+                            .await?;
+                        anyhow::Ok(message)
+                    }
+                    .await;
+                    if stored.is_err() {
                         claim
                             .handle
                             .rollback_terminal_generation_collection(claim.generation);
                     }
-                    persisted?;
-                    return Ok(SupervisionStep::Collected(message));
+                    return stored.map(SupervisionStep::Collected);
                 }
                 NativeSupervisionWake::Complete | NativeSupervisionWake::Cancelled => {
                     return Ok(SupervisionStep::Complete)
@@ -14587,11 +14580,9 @@ impl Agent {
             //
             // BR-71 decision 23: the poll half of BR-40's spawn→poll model used
             // to be pushed here too, gated on `background_enabled()`. It is gone
-            // with the tool — a background child is now waited on with
-            // `workspace_watch`, read with `workspace_read_conversation` and
-            // stopped with `workspace_close`, all of which the workspace
-            // extension already advertises and all of which work for foreground
-            // children and for the human as well.
+            // with the tool: the reply loop waits for a background child when
+            // the reply ends, and `workspace_read_conversation` and
+            // `workspace_close` read and stop it.
         }
 
         // J-P03: a preset child is offered its fixed tools and nothing else,
@@ -17206,8 +17197,8 @@ impl Agent {
     /// `event` stopped this chat's turn and came from a copy of a person's
     /// monitor set on the chat that started this subagent to also watch its
     /// subagents. Only in a subagent's chat: stop its siblings now, from this
-    /// side (a parent waiting in `workspace_watch` for all of them would
-    /// otherwise leave them running), and carry the stop to that chat.
+    /// side (a parent that waits for all of them would otherwise leave them
+    /// running), and carry the stop to that chat.
     async fn escalate_inherited_stop(
         &self,
         session_id: &str,
@@ -18400,7 +18391,12 @@ impl Agent {
                         native_tools,
                     ))
                     .await
+                    // Not measured: the start of each, with the call that gives it whole.
                     .unwrap_or(0);
+                    // The wait adds to the chat, and a signature does not hold for that.
+                    if signed_replay_context.take().is_some() {
+                        conversation = crate::conversation::without_bedrock_reasoning(&conversation);
+                    }
                     loop {
                         match boxed_off_frame(|| self.next_supervision_step(
                             &session_config.id,
@@ -18411,10 +18407,6 @@ impl Agent {
                         .await?
                         {
                             SupervisionStep::Collected(message) => {
-                                if signed_replay_context.take().is_some() {
-                                    conversation =
-                                        crate::conversation::without_bedrock_reasoning(&conversation);
-                                }
                                 conversation.push(message.clone());
                                 yield AgentEvent::Message(message);
                                 collected_any = true;
@@ -18442,17 +18434,13 @@ impl Agent {
                         if let Some(published) = published {
                             yield published;
                         }
-                        if signed_replay_context.take().is_some() {
-                            conversation =
-                                crate::conversation::without_bedrock_reasoning(&conversation);
-                        }
                         conversation.push(note);
                     }
                     if news || steered || stopped {
                         continue;
                     }
-                    // Nothing here the loop can wait for (a subagent in a later turn
-                    // of its own, which that turn reports): end the turn the way a
+                    // Nothing came: the bound a monitor's stop set ended the wait, or a
+                    // call from elsewhere took the answers. End the turn the way a
                     // limit ends it, and let its tail collect what still arrives.
                     self.record_turn_exit(TurnExit::ResumableForUserInput);
                     crate::agents::subagent_handle::begin_parent_closing(&session_config.id);
@@ -30330,7 +30318,9 @@ mod tests {
             Some(StructuredFinalOutputAction::HeldForSubagents)
         ));
 
+        // Its turn may still be closing: there is nothing left to wait for.
         assert!(handle.mark_collected_if_generation(handle.child_turn_generation()));
+        active.store(true, std::sync::atomic::Ordering::SeqCst);
         final_output
             .lock()
             .await

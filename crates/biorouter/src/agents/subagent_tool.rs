@@ -877,10 +877,10 @@ Start that message with the answer, in the form the task asks for. Then say:
 - Anything you had to guess, and anything you could not resolve at all
 
 If the task was ambiguous and you stopped rather than guess, your opening line must begin with the word `BLOCKED:`
-and then ask the one question your parent needs to answer; name the candidates you found on the lines after it. That
-first word is what tells your parent the run is blocked rather than finished, so without it your question is filed as
-a report of completed work. If you had to guess to finish something you could not undo, say that in the opening line
-too. Do not leave either of those for the end.
+and then ask the one question your parent needs to answer; name the candidates you found on the lines after it. Only
+a run that stops to ask writes that word: it tells your parent that the run is blocked, and without it your question
+is filed as a report of completed work. If you had to guess to finish something you could not undo, say that in the
+opening line too. Do not leave either of those for the end.
 "#;
 
 /// Appended to EVERY spawned child's instructions — ad-hoc and subworkflow
@@ -1402,6 +1402,20 @@ pub(crate) fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     }
 
     desc
+}
+
+/// Why a spawn is refused when no place is free. The places are the process's, so
+/// ending the reply helps only a chat that has subagents of its own out.
+fn full_queue_refusal(parent_session_id: &str, max_inflight: usize) -> String {
+    let own = crate::agents::subagent_handle::list_for_session(parent_session_id)
+        .iter()
+        .any(|child| child.has_unsettled_generation());
+    let then = if own {
+        "End your reply, then start this one."
+    } else {
+        "None is this chat's: do this piece yourself, or report it as not done."
+    };
+    format!("Not started: {max_inflight} subagents are running or queued. {then}")
 }
 
 /// How many subagents run at once and what happens to the rest, so the model
@@ -2380,9 +2394,9 @@ async fn execute_subagent(
     if inflight_count > max_inflight {
         return Err(ErrorData {
             code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from(format!(
-                "Not started: {max_inflight} subagents are running or queued. End your reply, \
-                 then start this one."
+            message: Cow::from(full_queue_refusal(
+                &task_config.parent_session_id,
+                max_inflight,
             )),
             // So that the failure guard does not count it (`counts_for`).
             data: Some(json!({"kind": "transient"})),
@@ -4641,6 +4655,29 @@ mod tests {
         );
     }
 
+    /// The queue is the process's. Ending the reply frees a place only for a chat
+    /// whose own subagents hold one.
+    #[test]
+    fn a_full_queue_tells_a_chat_to_wait_only_for_its_own_subagents() {
+        let parent = format!("full-queue-parent-{}", uuid::Uuid::new_v4());
+        assert_eq!(
+            full_queue_refusal(&parent, 64),
+            "Not started: 64 subagents are running or queued. None is this chat's: do this \
+             piece yourself, or report it as not done."
+        );
+        let _running = crate::agents::subagent_handle::BackgroundSubagent::register(
+            &parent,
+            format!("full-queue-child-{}", uuid::Uuid::new_v4()),
+            "a piece",
+            CancellationToken::new(),
+        );
+        assert_eq!(
+            full_queue_refusal(&parent, 64),
+            "Not started: 64 subagents are running or queued. End your reply, then start this \
+             one."
+        );
+    }
+
     /// `SUBAGENT_PENDING` is process-global, so the two tests that assert on
     /// queue DEPTH must not overlap. Observed, not theorised: without this the
     /// first run of these tests read a depth of 3 where it expected 0, because
@@ -6646,8 +6683,9 @@ mod tests {
             "the child must be told the exact opening token the envelope parses: {prompt}"
         );
         assert!(
-            prompt.contains("blocked rather than finished"),
-            "the child needs to know what the marker buys, or it reads as ceremony: {prompt}"
+            prompt.contains("blocked rather than finished")
+                && prompt.contains("a run that did not stop to ask never writes it"),
+            "the child needs to know what the marker buys, and when it is wrong: {prompt}"
         );
     }
 

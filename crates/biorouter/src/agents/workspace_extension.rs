@@ -609,7 +609,7 @@ const ORCHESTRATE_DESCRIPTION: &str = concat!(
     "execution, implementation, verification, testing, auditing, review, meeting and synthesis. ",
     "Plan or revise phases with dependencies on earlier phases. Spawn using subagent's ",
     "`phase` and `role`; the first spawn starts the phase, or use start. End your reply to ",
-    "collect a phase's subagents before complete; it is refused while one is working. ",
+    "collect a phase's subagents before complete, which is refused while one is working. ",
     "A handoff or completion summary carries results to later dependent subagents. ",
     "Without a summary, completion uses their results. Read shows progress. ",
     "A decision gate on a phase checks each question against its P(yes) threshold ",
@@ -814,7 +814,7 @@ fn bounded_watch_reason(reason: String) -> RenderedWatchReason {
         };
     }
     let mut bounded: String = reason.chars().take(WATCH_RESULT_MAX_CHARS).collect();
-    bounded.push_str("\n… result shortened in this watch and remains uncollected");
+    bounded.push_str("\n… [shortened]");
     RenderedWatchReason {
         text: bounded,
         complete: false,
@@ -929,14 +929,12 @@ struct ConversationProjection {
     collection: Option<CollectionClaim>,
 }
 
-fn compact_summary_section(text: String, label: &str) -> String {
+fn compact_summary_section(text: String) -> String {
     if text.chars().count() <= SUMMARY_SECTION_MAX_CHARS {
         return text;
     }
-    let notice = format!(
-        "\n… [{label} shortened in this summary view; the complete conversation remains \
-         available through view:\"transcript\"] …\n"
-    );
+    let notice = "\n… [conversation projection shortened in this summary view; the complete \
+                  conversation remains available through view:\"transcript\"] …\n";
     let available = SUMMARY_SECTION_MAX_CHARS.saturating_sub(notice.chars().count());
     let head_chars = available / 2;
     let tail_chars = available - head_chars;
@@ -1009,25 +1007,22 @@ fn read_conversation_summary(
     messages: &[crate::conversation::message::Message],
 ) -> ConversationProjection {
     let projection = project_summary(session, messages);
-    let handle = background_subagent_for(caller_session_id, target_session_id);
-    // A restart loses the handle and the result it held, so for the chat that
-    // started the subagent its last messages are then the answer and stay whole.
-    if handle.is_none()
-        && session.session_type == crate::session::session_manager::SessionType::SubAgent
-        && session.parent_session_id.as_deref() == Some(caller_session_id)
-    {
+    let Some(handle) = background_subagent_for(caller_session_id, target_session_id) else {
+        // A restart loses the handle and the result it held, so for the chat that
+        // started the subagent its last messages are then the answer and stay whole.
+        let started_here = session.session_type
+            == crate::session::session_manager::SessionType::SubAgent
+            && session.parent_session_id.as_deref() == Some(caller_session_id);
         return ConversationProjection {
-            body: projection,
-            collection: None,
-        };
-    }
-    let mut summary = compact_summary_section(projection, "conversation projection");
-    let Some(handle) = handle else {
-        return ConversationProjection {
-            body: summary,
+            body: if started_here {
+                projection
+            } else {
+                compact_summary_section(projection)
+            },
             collection: None,
         };
     };
+    let mut summary = compact_summary_section(projection);
     if let Some((result, collection)) = current_background_result(&handle) {
         summary.push_str("\n\n--- Background result ---\n");
         // Never cut here. `max_chars` bounds the whole reply and says so when it
@@ -1674,9 +1669,7 @@ impl WorkspaceClient {
                  instead of polling. To collect subagents you started, end your \
                  reply instead. A \
                  timeout is NEVER an error: the reply lists whatever finished and \
-                 whatever is still running, so call it again to keep waiting. \
-                 A result shortened in the reply is added again when you end \
-                 your reply. The \
+                 whatever is still running, so call it again to keep waiting. The \
                  wait may be shortened to fit the transport carrying this turn — \
                  when it is, the reply says the effective wait and the one you \
                  asked for.",
@@ -15209,7 +15202,7 @@ pub(crate) mod tests {
             .await
             .expect("watch the completed child");
         let shortened = text_of(&shortened);
-        assert!(shortened.contains("remains uncollected"), "{shortened}");
+        assert!(shortened.contains("[shortened]"), "{shortened}");
         assert!(
             shortened.contains("It is added again when you end your reply."),
             "the shortened result says how the rest arrives: {shortened}"
@@ -15293,6 +15286,7 @@ pub(crate) mod tests {
                 stopped_by_monitor: None,
                 decisions: None,
                 folder_check: None,
+                cancelled: false,
             });
 
             let watched = c
@@ -15310,7 +15304,7 @@ pub(crate) mod tests {
                 )
                 .await
                 .expect("watch the terminal child");
-            assert!(text_of(&watched).contains("remains uncollected"));
+            assert!(text_of(&watched).contains("[shortened]"));
             assert!(!handle.latest_generation_collected());
 
             let read = async |max_chars: usize| {
@@ -15511,8 +15505,7 @@ pub(crate) mod tests {
             false,
         );
 
-        assert!(report.text.contains("result shortened in this watch"));
-        assert!(report.text.contains("remains uncollected"));
+        assert!(report.text.contains("[shortened]"));
         assert!(report
             .text
             .contains("It is added again when you end your reply."));
@@ -18569,7 +18562,7 @@ pub(crate) mod tests {
             "It is optional: a simple delegation never needs it",
             "`phase` and `role`",
             "End your reply to collect a phase's subagents before complete",
-            "it is refused while one is working",
+            "which is refused while one is working",
             "carries results to later dependent subagents",
             "run in the background",
         ] {

@@ -8,14 +8,15 @@ use super::subagent_handle::{list_for_session, BackgroundSubagent, TerminalGener
 use super::subagent_result::{SubagentResult, SubagentStatus};
 use crate::context_mgmt::truncate_middle_out;
 
-/// A result's JSON at most, so its frame (16 KiB) never cuts it, and at least.
+/// The most one result's JSON may take, so that its 16 KiB frame never cuts it, and
+/// the least it always gets.
 const RESULT_MAX_BYTES: usize = 15_000;
 const RESULT_MIN_BYTES: usize = 1_000;
 const FIELD_MAX_CHARS: usize = 1_000;
 const ARTIFACTS_MAX: usize = 20;
 
-const RETRY: &str = " Start one that did not finish once more, smaller if a limit stopped it, \
-                     unless another has done its piece.";
+const RETRY: &str = " Start each unfinished one again, once. Make it smaller if a limit stopped \
+                     it. Skip it if another has done its piece.";
 /// How a run can end, in the order of the count, and what to do about it.
 #[rustfmt::skip]
 const ENDS: [(&str, &str); 6] = [
@@ -55,9 +56,7 @@ impl Stage {
     pub(super) fn begin(parent: &str) -> Self {
         let mut stage = Self::new(parent);
         for child in list_for_session(parent) {
-            let stopped = |end: &TerminalGeneration| {
-                child.is_cancelled() && end.result.status != SubagentStatus::Completed
-            };
+            let stopped = |end: &TerminalGeneration| end.result.cancelled;
             if let Some(end) = child.terminal_generation().filter(stopped) {
                 child.mark_terminal_generation_collected_if_generation(end.generation);
             }
@@ -80,11 +79,13 @@ impl Stage {
         self.open().iter().any(gap)
     }
 
-    /// Cut `result` to its share of the room. Call it on what is delivered.
+    /// Cut `result` to its share of the room. Call it once `result` is collected.
     pub(super) fn fit(&mut self, child: &BackgroundSubagent, result: &mut SubagentResult) {
-        let mut left = list_for_session(&self.parent);
-        left.retain(|child| child.has_unsettled_generation());
-        let most = (self.room / left.len().max(1)).clamp(RESULT_MIN_BYTES, RESULT_MAX_BYTES);
+        let mut others = list_for_session(&self.parent);
+        others.retain(|other| {
+            other.child_session_id != child.child_session_id && other.has_unsettled_generation()
+        });
+        let most = (self.room / (others.len() + 1)).clamp(RESULT_MIN_BYTES, RESULT_MAX_BYTES);
         let fields = [&mut result.question, &mut result.error];
         for text in fields.into_iter().flatten() {
             *text = truncate_middle_out(text, FIELD_MAX_CHARS);
@@ -178,7 +179,7 @@ fn how_it_ended(child: &Arc<BackgroundSubagent>) -> Option<&'static str> {
     let result = child.terminal_generation().filter(settled)?.result;
     Some(match result.status {
         SubagentStatus::Completed => "completed",
-        _ if child.is_cancelled() || result.stopped_by_monitor.is_some() => "stopped",
+        _ if result.cancelled || result.stopped_by_monitor.is_some() => "stopped",
         status => status.as_str(),
     })
 }

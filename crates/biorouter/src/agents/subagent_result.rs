@@ -26,7 +26,7 @@ pub enum SubagentStatus {
     Completed,
     /// Stopped before an irreversible action because a word in its task pointed
     /// at something it could not identify, and returned the question instead of
-    /// guessing. Nothing was changed.
+    /// guessing.
     ///
     /// This exists because stopping to ask is neither a success nor a failure,
     /// and the parent has to be able to tell it from both. With only
@@ -69,6 +69,20 @@ fn strip_ornament(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '#' | '*' | '_' | '`' | '>'))
 }
 
+/// Whether what follows the marker says that there is no question: "none. This run
+/// finished". The word has to stand alone, because a real question may open with it
+/// ("No file has that name. Which one did you mean?").
+fn says_none(question: &str) -> bool {
+    let mut words = question.split_whitespace();
+    let first = words.next().unwrap_or("");
+    let word = first.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let alone = word.len() < first.len()
+        || words
+            .next()
+            .is_none_or(|next| !next.contains(char::is_alphanumeric));
+    alone && ["none", "no", "nothing", "n/a"].contains(&word.to_lowercase().as_str())
+}
+
 /// The child's question when its closing statement opens with the blocked
 /// marker, `None` otherwise.
 ///
@@ -83,6 +97,13 @@ fn blocked_question(closing: &str) -> Option<String> {
         return None;
     }
     let rest = first.get(BLOCKED_MARKER.len()..)?;
+    // `BLOCKED-free: the fix is applied` is one word, and not the marker.
+    if rest
+        .strip_prefix('-')
+        .is_some_and(|word| word.starts_with(char::is_alphanumeric))
+    {
+        return None;
+    }
     // `BLOCKED: q` · `**BLOCKED**: q` · `BLOCKED - q` · `BLOCKED` alone with the
     // question on the next line. Anything else is a word that merely starts with
     // "blocked" ("blockedTests failed"), which is not the marker.
@@ -106,15 +127,14 @@ fn blocked_question(closing: &str) -> Option<String> {
     } else {
         tail
     };
-    Some(question.to_string())
+    (!says_none(question)).then(|| question.to_string())
 }
 
 /// Opens the tool result the parent's model reads. It goes ABOVE the child's
 /// summary because the parent reads that summary as an account of finished
 /// work, so a question below four sections of completed steps reads as done.
 const BLOCKED_HEADER: &str =
-    "The subagent STOPPED and changed nothing. It could not tell what its task referred to, \
-     so it returned a question instead of guessing.";
+    "The subagent STOPPED before it finished. It returned a question instead of guessing.";
 
 /// Closes it. Both halves are needed: the header stops the parent reading the
 /// run as finished, and this says what to do instead of the thing it did before
@@ -334,6 +354,10 @@ pub struct SubagentResult {
     /// envelope rides by value in several enums.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_check: Option<Box<crate::agents::subagent_presets::FolderCheck>>,
+    /// Someone stopped this run ([`Self::mark_cancelled`]), and only this one: a
+    /// later turn of the same subagent has its own result.
+    #[serde(skip)]
+    pub cancelled: bool,
 }
 
 impl SubagentResult {
@@ -352,6 +376,7 @@ impl SubagentResult {
             stopped_by_monitor: None,
             decisions: None,
             folder_check: None,
+            cancelled: false,
         }
     }
 
@@ -359,6 +384,7 @@ impl SubagentResult {
     /// won. Preserve any useful work and artifacts, but never report a stopped
     /// child as completed or as a provider failure.
     pub fn mark_cancelled(&mut self) {
+        self.cancelled = true;
         self.status = SubagentStatus::Incomplete;
         self.error = None;
         self.question = None;
@@ -458,6 +484,7 @@ impl SubagentResult {
             stopped_by_monitor: None,
             decisions: None,
             folder_check: None,
+            cancelled: false,
         }
     }
 
@@ -581,6 +608,7 @@ impl SubagentResult {
             stopped_by_monitor: None,
             decisions: None,
             folder_check: None,
+            cancelled: false,
         }
     }
 
@@ -1187,7 +1215,7 @@ mod tests {
         // What happened, stated ABOVE the child's own report: a parent reads
         // that report as an account of finished work.
         assert!(
-            text.starts_with("the subagent stopped and changed nothing"),
+            text.starts_with("the subagent stopped before it finished"),
             "the outcome must lead, not trail: {text}"
         );
         // The child's question survives into the text.
@@ -1244,6 +1272,17 @@ mod tests {
             );
             assert_eq!(r.question.as_deref(), Some("which one?"), "{opening:?}");
         }
+        // A question may open with a word that alone would say there is none.
+        for question in [
+            "No file has that name. Which one did you mean?",
+            "None of the two tables holds a date; which column does?",
+        ] {
+            let c = conv(vec![
+                Message::assistant().with_text(format!("BLOCKED: {question}"))
+            ]);
+            let r = SubagentResult::from_conversation(&c, None, true);
+            assert_eq!(r.question.as_deref(), Some(question));
+        }
     }
 
     /// The other direction, and the reason the marker is anchored to the first
@@ -1257,6 +1296,12 @@ mod tests {
              transcript shows no tool calls.",
             "I fixed `a/config.rs`.\n\nBLOCKED: is this a note you wanted?",
             "blockedTests failed, so I skipped them.",
+            // Both as live subagents wrote them, with their work done.
+            "BLOCKED: none. This run finished; nothing was blocked.",
+            "BLOCKED-free: the fix is applied and verified.",
+            "**BLOCKED:** N/A",
+            "BLOCKED: No \u{2014} all nine files are done.",
+            "BLOCKED:\n\nNothing.",
         ] {
             let c = conv(vec![Message::assistant().with_text(summary)]);
             let r = SubagentResult::from_conversation(&c, None, true);
