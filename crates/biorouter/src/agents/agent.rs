@@ -8617,28 +8617,30 @@ impl Agent {
         .await
     }
 
-    pub async fn next_native_supervision_message_after_forced_exit(
+    /// Give `each` what the subagents of a dropped reply stream still bring, one message
+    /// at a time and with one room for all of them.
+    pub async fn collect_delegated_work_after_forced_exit(
         &self,
         session_id: &str,
-        cancel_token: Option<CancellationToken>,
-    ) -> Result<Option<Message>> {
+        cancel_token: &CancellationToken,
+        mut each: impl FnMut(Message) + Send,
+    ) -> Result<()> {
+        let mut stage = Stage::new(session_id);
         // Unbounded: the runner collects what the reply stream it dropped
         // left behind, whatever stopped it.
-        match self
-            .next_supervision_step_until(
+        while let SupervisionStep::Collected(message) | SupervisionStep::SettleTimedOut(message) =
+            self.next_supervision_step_until(
                 session_id,
-                cancel_token,
+                Some(cancel_token.clone()),
                 false,
                 None,
-                &mut Stage::new(session_id),
+                &mut stage,
             )
             .await?
         {
-            SupervisionStep::Collected(message) | SupervisionStep::SettleTimedOut(message) => {
-                Ok(Some(message))
-            }
-            SupervisionStep::Complete | SupervisionStep::UserSteered => Ok(None),
+            each(message);
         }
+        Ok(())
     }
 
     /// One step of the wait a forced exit makes for its delegated children.
@@ -9504,7 +9506,9 @@ impl Agent {
                     ) else {
                         continue;
                     };
-                    if crate::agents::mistakes::is_approval_refusal(&outcome) {
+                    if crate::agents::mistakes::is_approval_refusal(&outcome)
+                        || crate::tool_monitor::is_full_queue(&outcome)
+                    {
                         continue;
                     }
                     outcomes.push(outcome);

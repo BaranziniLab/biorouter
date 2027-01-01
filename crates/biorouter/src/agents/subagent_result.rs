@@ -75,6 +75,15 @@ fn says_none(question: &str) -> bool {
     if question.contains('?') {
         return false;
     }
+    // The phrase has to end there too: "Not blocked on the code, but send the key."
+    let lower = question.to_lowercase();
+    if ["not blocked", "not applicable", "not needed"]
+        .iter()
+        .filter_map(|phrase| lower.strip_prefix(phrase))
+        .any(|rest| rest.is_empty() || rest.starts_with(['.', ':', ';']))
+    {
+        return true;
+    }
     let mut words = question.split_whitespace();
     let first = words.next().unwrap_or("");
     let word = first.trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -1229,6 +1238,7 @@ mod tests {
             "None of the two tables holds a date; which column does?",
             "No, I cannot tell which file you meant. Which one?",
             "No. The file is missing; which one did you mean?",
+            "Not blocked on the analysis, but the upload needs a folder. Name one.",
         ] {
             let c = conv(vec![
                 Message::assistant().with_text(format!("BLOCKED: {question}"))
@@ -1249,12 +1259,15 @@ mod tests {
              transcript shows no tool calls.",
             "I fixed `a/config.rs`.\n\nBLOCKED: is this a note you wanted?",
             "blockedTests failed, so I skipped them.",
-            // Both as live subagents wrote them, with their work done.
+            // As live subagents wrote them, with their work done.
             "BLOCKED: none. This run finished; nothing was blocked.",
             "BLOCKED-free: the fix is applied and verified.",
             "**BLOCKED:** N/A",
             "BLOCKED: No \u{2014} all nine files are done.",
             "BLOCKED:\n\nNothing.",
+            "BLOCKED: not applicable. The audit finished; no question is needed.",
+            "BLOCKED: not blocked. The audit finished.",
+            "BLOCKED: not needed. Result: 4378.",
         ] {
             let c = conv(vec![Message::assistant().with_text(summary)]);
             let r = SubagentResult::from_conversation(&c, None);

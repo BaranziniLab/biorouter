@@ -7,7 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 const GO_ON: &str =
     " Go on with the user's task: a piece an answer left undone, the next stage, or \
-                     your final answer.";
+                     your final answer. No subagent is running now, so a reply that starts none \
+                     ends your work.";
 
 fn a_parent() -> String {
     format!("stage-parent-{}", uuid::Uuid::new_v4())

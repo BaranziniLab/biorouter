@@ -468,12 +468,18 @@ pub fn tool_outcomes_since_last_user_turn(messages: &[Message]) -> Vec<ToolOutco
     outcomes
 }
 
+/// A spawn refused by a full queue. Six pieces refused at once are no failing plan, and
+/// must not block the tool: the queue empties.
+pub(crate) fn is_full_queue(outcome: &ToolOutcome) -> bool {
+    crate::agents::agent::is_spawn_tool_call(&outcome.tool_name)
+        && outcome.kind == Some(ToolErrorKind::Transient)
+}
+
 /// The outcomes the failure run of `tool_name` is made of.
 fn counts_for(outcome: &ToolOutcome, tool_name: &str) -> bool {
-    // Six pieces refused by a full queue must not block the tool: it empties.
-    let full = crate::agents::agent::is_spawn_tool_call(tool_name)
-        && outcome.kind == Some(ToolErrorKind::Transient);
-    outcome.tool_name == tool_name && !is_protected_field_refusal(outcome) && !full
+    outcome.tool_name == tool_name
+        && !is_protected_field_refusal(outcome)
+        && !is_full_queue(outcome)
 }
 
 /// Length of the trailing run of failures of `tool_name` whose error signatures

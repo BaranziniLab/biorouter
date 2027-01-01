@@ -1400,7 +1400,8 @@ async fn assert_the_answer_came_to_the_parent(
         stored_counts(h).await,
         [
             "1 subagent: 1 answered (lone). Go on with the user's task: a piece an answer \
-             left undone, the next stage, or your final answer."
+             left undone, the next stage, or your final answer. No subagent is running now, \
+             so a reply that starts none ends your work."
         ]
     );
     assert!(last.contains("1 subagent: 1 answered (lone)."), "{last}");
@@ -1504,7 +1505,8 @@ async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
              again, once. Make it smaller if a limit stopped it. Skip it if another has done \
              its piece. An answer marked Shortened is whole in its own chat: make the call in \
              it only if you need the part that was cut. Go on with the user's task: a piece an \
-             answer left undone, the next stage, or your final answer."
+             answer left undone, the next stage, or your final answer. No subagent is running \
+             now, so a reply that starts none ends your work."
         ),
         "{count}"
     );
@@ -1572,8 +1574,9 @@ async fn a_steer_during_the_wait_is_answered_and_the_rest_still_come() {
     assert_eq!(counts.len(), 2, "{counts:#?}");
     assert!(counts[1].starts_with("7 subagents: 7 answered ("));
     assert!(counts[1].ends_with(
-        "). Go on with the user's task: a piece an answer left undone, \
-                             the next stage, or your final answer."
+        "). Go on with the user's task: a piece an answer left undone, the next stage, or \
+         your final answer. No subagent is running now, so a reply that starts none ends your \
+         work."
     ));
 }
 
@@ -1692,7 +1695,8 @@ async fn a_subagent_stopped_by_itself_is_counted_as_stopped() {
         [
             "2 subagents: 1 answered (kept), 1 stopped (ended). Leave a stopped one, unless \
              the user asks for it. Go on with the user's task: a piece an answer left undone, \
-             the next stage, or your final answer."
+             the next stage, or your final answer. No subagent is running now, so a reply \
+             that starts none ends your work."
         ]
     );
 }
@@ -1790,6 +1794,8 @@ async fn pieces_a_full_queue_refused_start_after_the_wait() {
         assert!(id.starts_with("first-") && text.contains("64"), "{text}");
     }
     assert_eq!(parent.requests(), 5);
+    let told = parent.request_words(1);
+    assert!(!told.contains("in a row have now failed"), "{told}");
     let counts = stored_counts(&h).await;
     assert_eq!(counts.len(), 2, "{counts:#?}");
     assert!(counts[0].starts_with("64 subagents: 64 answered ("));

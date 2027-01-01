@@ -1197,7 +1197,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
                     "provider": {"type": "string", "description": provider_description},
                     "model": {"type": "string", "description": model_description},
                     "temperature": {"type": "number", "description": "Override temperature"},
-                    "effort": {"type": "string", "enum": ["quick", "deep"], "description": "Leave this out for normal effort. quick thinks less and halves the subagent's action limit; deep thinks more and doubles it."}
+                    "effort": {"type": "string", "enum": ["quick", "deep"], "description": "Leave this out for normal effort. quick thinks less and halves the subagent's action limit. deep is for a hard piece only: it takes several times as long and doubles the limit."}
                 },
                 "description": "The model and thinking effort of this one subagent: for example a light model to read, a strong one for a hard piece, another maker's for a check."
             },
@@ -1328,9 +1328,10 @@ fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
          Work in stages (Multiplex):\n\
          1. Look first. Say in a line which stages you plan, and list every piece of the \
          next one.\n\
-         2. Start one subagent per piece, all in one message, with the piece's name in \
-         role. Only one may change a given file. If all could fail for the same reason, \
-         run one first.\n\
+         2. Start one subagent per piece, all in one message. Give it a role (the piece's \
+         name) and instructions, nothing else unless needed. Only one may change a given \
+         file. If all could fail for the same reason, run one first, then the rest \
+         together.\n\
          3. End your reply. Biorouter waits, then adds every answer here.\n\
          4. Start a piece again once if its run failed or its answer says it is not done. \
          If it fails again, report it as not done.\n\
@@ -7020,7 +7021,7 @@ mod tests {
         let desc = flatten_prose(tool.description.as_ref().expect("tool has a description"));
         for step in [
             "1. look first. say in a line which stages you plan, and list every piece of the next one.",
-            "2. start one subagent per piece, all in one message, with the piece's name in role.",
+            "2. start one subagent per piece, all in one message. give it a role (the piece's name) and instructions, nothing else unless needed.",
             "3. end your reply. biorouter waits, then adds every answer here.",
             "4. start a piece again once if its run failed or its answer says it is not done. if it fails again, report it as not done.",
             "5. have other subagents check what matters against the sources, then start the next stage.",

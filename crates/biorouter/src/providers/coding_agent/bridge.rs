@@ -4203,6 +4203,10 @@ mod tests {
         // one this grant really has.
         let delegate = "To delegate, call `mcp__biorouter__workspace__subagent`.";
         assert!(notice.contains(delegate), "{notice}");
+        assert!(
+            notice.contains("calls you again with their answers"),
+            "{notice}"
+        );
         let without = issue(dummy_grant()).expect("a base URL is published");
         let notice = crate::providers::coding_agent::native_tools_notice(Some(without.url()));
         assert!(notice.contains("spawn_agent"), "{notice}");

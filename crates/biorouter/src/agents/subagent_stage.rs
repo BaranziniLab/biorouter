@@ -149,13 +149,15 @@ impl Stage {
         let open = self.open();
         let (mut ended, mut working) = (Vec::new(), 0);
         for child in &open {
-            match how_it_ended(child) {
-                None => working += 1,
-                Some("incomplete" | "error") if self.failed.contains(&child.title) => {
-                    ended.push(("failed again", child));
-                }
-                Some(end) => ended.push((end, child)),
-            }
+            // Before its end is read: a turn that starts in between is for the next count.
+            let this = run(child);
+            let Some(end) = how_it_ended(child) else {
+                working += 1;
+                continue;
+            };
+            let again = matches!(end, "incomplete" | "error") && self.failed.contains(&child.title);
+            ended.push((if again { "failed again" } else { end }, child));
+            self.counted.insert(this);
         }
         let (mut parts, mut advice) = (Vec::new(), String::new());
         for (end, what_to_do) in ENDS {
@@ -173,8 +175,6 @@ impl Stage {
                 advice.push_str(what_to_do);
             }
         }
-        self.counted
-            .extend(ended.iter().map(|(_, child)| run(child)));
         if std::mem::take(&mut self.shortened) {
             advice.push_str(
                 " An answer marked Shortened is whole in its own chat: make the call in it only \
@@ -185,9 +185,11 @@ impl Stage {
             parts.push(format!("{working} still running"));
             advice.push_str(" The rest are added when you end your reply.");
         } else {
+            // A model once wrote that it had started the checks, started none, and the turn ended.
             advice.push_str(
                 " Go on with the user's task: a piece an answer left undone, the next stage, or \
-                 your final answer.",
+                 your final answer. No subagent is running now, so a reply that starts none ends \
+                 your work.",
             );
         }
         let (total, parts) = (open.len(), parts.join(", "));

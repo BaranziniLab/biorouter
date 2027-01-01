@@ -360,6 +360,7 @@ async fn a_no_tools_child_is_offered_no_tool_at_all() {
         system.contains("You were started with no tools (the no_tools preset)"),
         "the child is told why: {system}"
     );
+    assert!(!system.contains("Open the real source"), "{system}");
     let told = format!("{:?}", finished.content);
     assert!(
         told.contains("Preset no_tools"),

@@ -1603,17 +1603,15 @@ async fn drain_delegated_work_after_forced_exit(
     agent: &biorouter::agents::Agent,
     cancel_token: &CancellationToken,
 ) -> anyhow::Result<()> {
-    while let Some(message) = agent
-        .next_native_supervision_message_after_forced_exit(session_id, Some(cancel_token.clone()))
-        .await?
-    {
-        all_messages.push(message.clone());
-        session_events::publish(
-            session_id,
-            SessionBusEvent::Agent(AgentEvent::Message(message)),
-        );
-    }
-    Ok(())
+    agent
+        .collect_delegated_work_after_forced_exit(session_id, cancel_token, |message| {
+            all_messages.push(message.clone());
+            session_events::publish(
+                session_id,
+                SessionBusEvent::Agent(AgentEvent::Message(message)),
+            );
+        })
+        .await
 }
 
 /// Settle a reply stream the runner is abandoning (a cancel, or a failed

@@ -207,7 +207,12 @@ pub fn native_tools_notice(bridge_url: Option<&str>) -> String {
         .join(", ");
     let spawn = crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED;
     let delegate = if names.iter().any(|name| name == spawn) {
-        format!(" To delegate, call `mcp__biorouter__{spawn}`.")
+        // Codex models watched their subagents one by one: to them a reply's end ends the work.
+        format!(
+            " To delegate, call `mcp__biorouter__{spawn}`. Ending your reply while subagents run \
+             does not end the work: Biorouter waits for them and then calls you again with their \
+             answers. With none running, it does."
+        )
     } else {
         String::new()
     };

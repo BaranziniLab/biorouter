@@ -22,7 +22,9 @@ You have access to {{tool_count}} tools: {{available_tools}}
 {{preset_note}}
 {% endif %}
 
+{% if tool_count %}
 Use your tools as much as the task needs. Open the real source before you state anything about it, and batch calls that do not depend on each other: your turns are limited.
+{% endif %}
 
 {% if copilot_tools_available %}
 For desktop tasks, use only the Biorouter Copilot tools granted to this chat; never replace a

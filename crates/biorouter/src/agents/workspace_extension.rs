@@ -2296,7 +2296,8 @@ impl WorkspaceClient {
             ));
         }
         // A result too long for one reply still counts: the large-response handler
-        // saves all of it to a file and names the file in the reply.
+        // saves all of it to a file and names the file in the reply, and a coding
+        // agent is sent it whole.
         if let Some(collection) = projection.collection.filter(|_| body_fully_returned) {
             collection.commit();
         }

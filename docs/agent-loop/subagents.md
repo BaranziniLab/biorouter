@@ -204,7 +204,8 @@ After the agent has ended its reply, each answer arrives with its status, its te
 
 ```text
 2 subagents: 2 answered (hello.html, goodbye.html). Go on with the user's task: a piece an
-answer left undone, the next stage, or your final answer.
+answer left undone, the next stage, or your final answer. No subagent is running now, so a reply
+that starts none ends your work.
 ```
 
 ### Workflows
