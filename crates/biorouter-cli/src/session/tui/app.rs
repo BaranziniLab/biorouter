@@ -583,7 +583,11 @@ impl App {
         }
         // The message itself is JSON for the model.
         if let Some(result) = biorouter::agents::subagent_result::result_line(message) {
-            self.push_blank();
+            // The results of one stage are one list.
+            let last = self.scrollback.last().map(Line::to_string);
+            if !last.is_some_and(|line| line.starts_with("Subagent ")) {
+                self.push_blank();
+            }
             return result.lines().for_each(|line| self.push_note(line));
         }
         let role = a2ui::tool_role(message);

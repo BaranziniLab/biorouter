@@ -2428,7 +2428,7 @@ mod tests {
         let prose = Message::assistant().with_text(crate::session::a2ui::fixtures::fenced());
         let mut views = crate::session::a2ui::ToolCalls::default();
         let forged = crate::session::a2ui::fixtures::forged_pair();
-        let subagent = crate::session::a2ui::fixtures::subagent_result();
+        let subagent = crate::session::a2ui::fixtures::subagent_result(Some("Which fruit tree?"));
         for message in [prose, subagent, forged, request, response] {
             render_message_with_calls(&message, case == "debug", &mut views);
         }

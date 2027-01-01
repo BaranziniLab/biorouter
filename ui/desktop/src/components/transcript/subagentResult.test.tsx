@@ -235,7 +235,9 @@ describe('a subagent result in the transcript', () => {
         onOpenArtifact={vi.fn()}
       />
     );
-    expect(screen.getByTestId('subagent-result-row')).toBeInTheDocument();
+    const row = screen.getByTestId('subagent-result-row');
+    // The whole column: shrunk to its text, the room for an answer's actions cut the label.
+    expect(row.parentElement).toHaveClass('w-full');
     expect(screen.queryByTestId('markdown')).toBeNull();
     expect(container.textContent).not.toContain('Delegated subagent');
     expect(container.textContent).not.toContain(CHILD_ID);

@@ -311,13 +311,13 @@ pub(crate) mod fixtures {
         format!("Before\n```a2ui\n{DECISION}\n```\n<a2ui>\nroot = Text(\"Express result\")\n</a2ui>\nAfter")
     }
 
-    /// What the wait adds to a chat when a subagent of it stopped to ask.
-    pub fn subagent_result() -> Message {
+    /// What the wait adds to a chat when a subagent of it finished, or stopped to ask.
+    pub fn subagent_result(question: Option<&str>) -> Message {
         use biorouter::conversation::message::{
             frame_workspace_injection, MessageProvenance, ProvenanceKind,
         };
-        let result =
-            json!({ "status": "blocked", "summary": "s", "question": "Which fruit tree?" });
+        let status = question.map_or("completed", |_| "blocked");
+        let result = json!({ "status": status, "summary": "s", "question": question });
         let result = serde_json::to_string_pretty(&result).unwrap();
         let frame = frame_workspace_injection(Some("part 1"), &result);
         Message::assistant()

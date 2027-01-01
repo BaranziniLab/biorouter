@@ -6554,10 +6554,16 @@ mod tests {
     #[test]
     fn a_subagents_result_is_drawn_as_how_it_ended() {
         let mut app = App::new(StatusInfo::default());
-        app.push_message(&crate::session::a2ui::fixtures::subagent_result(), false);
-        let all = buffer_lines(&mut app, 120, 20).join("\n");
-        assert!(all.contains("Subagent stopped to ask: part 1"), "{all}");
-        assert!(all.contains("Which fruit tree?"), "{all}");
+        let result = crate::session::a2ui::fixtures::subagent_result;
+        for question in [None, None, Some("Which fruit tree?")] {
+            app.push_message(&result(question), false);
+        }
+        let all = (app.scrollback.iter().map(Line::to_string)).collect::<Vec<_>>();
+        let all = all.join("\n");
+        // One list, with no blank line between two results.
+        let list = "Subagent finished: part 1\nSubagent finished: part 1\n\
+                    Subagent stopped to ask: part 1\nWhich fruit tree?";
+        assert!(all.contains(list), "{all}");
         assert!(!all.contains("workspace-injection"), "{all}");
     }
 

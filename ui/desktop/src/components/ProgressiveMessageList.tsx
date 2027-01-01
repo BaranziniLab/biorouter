@@ -39,6 +39,9 @@ import {
   rowsUnderAnswerActions,
   trailingGap,
 } from './transcript/transcriptRhythm';
+import { isSubagentResultMessage } from './transcript/subagentResult';
+import { foldSubagentResults } from './transcript/subagentResultFold';
+import { SubagentResultsFold } from './transcript/SubagentResultRow';
 import { useLiveRows } from './transcript/useLiveRows';
 import { transcriptCopy } from './transcript/copy';
 import { DecisionTurnMarker } from './decisions/DecisionTurnMarker';
@@ -167,9 +170,15 @@ export default function ProgressiveMessageList({
   onSendAgain,
   canStopTurn = true,
 }: ProgressiveMessageListProps) {
+  // The subagent results the person opened while each still had its own row: those never fold.
+  const openedResults = useRef(new Set<string>());
   // A question is kept before the call that asked it, so a reloaded chat draws them as they came.
-  const messages = useMemo(
-    () => inCallOrder(withSteerRecoveries(storedMessages, steerRecoveries)),
+  const { messages, folds } = useMemo(
+    () =>
+      foldSubagentResults(
+        inCallOrder(withSteerRecoveries(storedMessages, steerRecoveries)),
+        openedResults.current
+      ),
     [storedMessages, steerRecoveries]
   );
   const recoveryIds = useMemo(
@@ -398,6 +407,7 @@ export default function ProgressiveMessageList({
   // The drawn range. Every index below is the message's place in the whole
   // chat (keys, gaps, `messageIndex`), whichever end the batches started from.
   const renderMessages = useCallback(() => {
+    const foldAt = new Map(folds.flatMap((fold) => fold.map((index) => [index, fold] as const)));
     return messages
       .slice(shownFrom, shownTo)
       .map((message, offset) => {
@@ -418,8 +428,10 @@ export default function ProgressiveMessageList({
         }
 
         const key = rowKey(message, index);
-        const live = liveRows.has(key);
-        const gap = gaps[index] ?? 'block';
+        // Inside a fold the fold spaces the rows, and they draw at rest.
+        const folded = foldAt.has(index);
+        const live = liveRows.has(key) && !folded;
+        const gap = folded ? 'none' : (gaps[index] ?? 'block');
         const rowClassName = cn('relative', ROW_GAP_CLASS[gap], live && 'br-enter');
         // A row that is not live also holds its tool rows still: a tool row
         // rises 4px when it is appended to a live answer, and mounts at rest
@@ -483,12 +495,17 @@ export default function ProgressiveMessageList({
             // (`message-meta.css`): a bubble 8px under another rises less.
             data-gap={gap}
             // The answer under this row floats its actions into it.
-            data-actions-below={underActions[index] ? '' : undefined}
+            data-actions-below={underActions[index] && !folded ? '' : undefined}
             data-motion-still={motionStill}
             // Where a quotation of this row comes from (`TranscriptSelectionMenu`).
             data-message-id={message.id ?? undefined}
             data-quote-title={quoteTitle(message, isUser)}
             data-testid="message-container"
+            onClickCapture={
+              isSubagentResultMessage(message) && !folded
+                ? () => openedResults.current.add(message.id ?? '')
+                : undefined
+            }
           >
             {isUser ? (
               !isToolResponseOnly(message) && (
@@ -526,9 +543,31 @@ export default function ProgressiveMessageList({
           </div>
         );
       })
+      .map((row, offset, drawn) => {
+        const fold = foldAt.get(shownFrom + offset);
+        if (!fold) return row;
+        const rows = fold.map((index) => drawn[index - shownFrom]).filter(Boolean);
+        if (row !== rows[0]) return null;
+        const gap = gaps[fold[0]] ?? 'tool';
+        return (
+          // Keyed on its first result, so it stays open while it grows. At rest, because it
+          // stands where rows already were.
+          <div
+            key={`results-${rowKey(messages[fold[0]], fold[0])}`}
+            className={cn('relative', ROW_GAP_CLASS[gap])}
+            data-role="assistant"
+            data-gap={gap}
+            data-actions-below={fold.some((index) => underActions[index]) ? '' : undefined}
+            data-motion-still=""
+          >
+            <SubagentResultsFold count={fold.length}>{rows}</SubagentResultsFold>
+          </div>
+        );
+      })
       .filter(Boolean);
   }, [
     messages,
+    folds,
     shownFrom,
     shownTo,
     renderMessage,
