@@ -877,6 +877,26 @@ mod tests {
                 ],
                 &["kimi-k2.5"],
             ),
+            (
+                // Ids from TrustedRouter's public `/v1/models` (read
+                // 2026-12-29). GPT-6 and Gemini 3+ are left out until a tool
+                // call through them is checked on Chat Completions.
+                "trustedrouter",
+                &[
+                    "z-ai/glm-5.3",
+                    "trustedrouter/confidential",
+                    "moonshotai/kimi-k3.1-pro",
+                    "moonshotai/kimi-k3",
+                    "deepseek/deepseek-v4.1-flash",
+                    "deepseek/deepseek-v4-pro",
+                    "qwen/qwen3-coder-next",
+                    "openai/gpt-oss-120b",
+                    "anthropic/claude-opus-5.5",
+                    "anthropic/claude-sonnet-5.5",
+                    "anthropic/claude-haiku-5.5",
+                ],
+                &[],
+            ),
         ];
 
         for (provider, want, retired) in cases {
@@ -956,6 +976,14 @@ mod tests {
             ("moonshot", "kimi-k2.7-code"),
             ("moonshot", "kimi-k2.7-code-highspeed"),
             ("moonshot", "kimi-k2.6"),
+            // TrustedRouter: `image` in `input_modalities` on `/v1/models`.
+            // GLM 5.3 lists it too, but few of its routes take images.
+            ("trustedrouter", "moonshotai/kimi-k3.1-pro"),
+            ("trustedrouter", "moonshotai/kimi-k3"),
+            ("trustedrouter", "deepseek/deepseek-v4.1-flash"),
+            ("trustedrouter", "anthropic/claude-opus-5.5"),
+            ("trustedrouter", "anthropic/claude-sonnet-5.5"),
+            ("trustedrouter", "anthropic/claude-haiku-5.5"),
         ];
 
         for provider in &providers {

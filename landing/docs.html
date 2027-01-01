@@ -1050,13 +1050,14 @@ npm install -g @openai/codex@latest</code></pre></li>
     <tr><td><strong>OpenRouter</strong></td><td><code>anthropic/claude-opus-5.5</code></td></tr>
     <tr><td><strong>Snowflake</strong></td><td><code>claude-opus-5-5</code></td></tr>
     <tr><td><strong>Tetrate Agent Router Service</strong></td><td><code>claude-opus-5-5</code></td></tr>
+    <tr><td><strong>TrustedRouter</strong></td><td><code>z-ai/glm-5.3</code></td></tr>
     <tr><td><strong>Venice.ai</strong></td><td><code>deepseek-v4-1-flash-1017-uncensored</code></td></tr>
     <tr><td><strong>xAI</strong></td><td><code>grok-4.7</code></td></tr>
     <tr><td><strong>Xiaomi MiMo</strong></td><td><code>mimo-v2.6-flash</code></td></tr>
     <tr><td><strong>z.ai</strong></td><td><code>glm-5.3</code></td></tr>
   </tbody>
 </table></div>
-<p>Most take one API key. Its setting is named after the provider, and an environment variable of the same name works too: <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>GOOGLE_API_KEY</code>, <code>BASETEN_API_KEY</code> (added in v1.93.4), <code>DEEPSEEK_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>INCEPTION_API_KEY</code>, <code>MISTRAL_API_KEY</code>, <code>MOONSHOT_API_KEY</code>, <code>OPENROUTER_API_KEY</code>, <code>VENICE_API_KEY</code>, <code>XAI_API_KEY</code>, <code>XIAOMI_MIMO_API_KEY</code> and <code>ZAI_API_KEY</code>. The others sign in differently:</p>
+<p>Most take one API key. Its setting is named after the provider, and an environment variable of the same name works too: <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>GOOGLE_API_KEY</code>, <code>BASETEN_API_KEY</code> (added in v1.93.4), <code>DEEPSEEK_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>INCEPTION_API_KEY</code>, <code>MISTRAL_API_KEY</code>, <code>MOONSHOT_API_KEY</code>, <code>OPENROUTER_API_KEY</code>, <code>TRUSTEDROUTER_API_KEY</code>, <code>VENICE_API_KEY</code>, <code>XAI_API_KEY</code>, <code>XIAOMI_MIMO_API_KEY</code> and <code>ZAI_API_KEY</code>. The others sign in differently:</p>
 <ul>
   <li><strong>Amazon Bedrock</strong> and <strong>AWS SageMaker TGI</strong> (listed in the app as Amazon SageMaker TGI) use your AWS profile or credentials, including SSO. SageMaker also needs <code>SAGEMAKER_ENDPOINT_NAME</code>. On Bedrock, and on Versa API Bedrock, a current Claude model may write up to 64,000 tokens in a streamed reply unless <code>BIOROUTER_MAX_TOKENS</code> sets a limit, and Biorouter waits up to about 15 minutes for a long reply. Both also use Bedrock's prompt caching for the Claude models that support it; set <code>BEDROCK_PROMPT_CACHING=false</code> to turn it off.</li>
   <li><strong>Azure OpenAI</strong> needs your endpoint and deployment name, with a key or your Azure sign in.</li>

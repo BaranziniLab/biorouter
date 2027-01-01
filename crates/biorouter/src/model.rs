@@ -411,6 +411,9 @@ static MODEL_CONTEXT_WINDOWS: Lazy<HashMap<&'static str, usize>> = Lazy::new(|| 
         ("meta-models/muse-spark-open", 1_048_576),
         ("nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B", 1_048_576),
         ("nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B", 202_800),
+        // ── TrustedRouter ──
+        // Its other bundled ids are the ones OpenRouter uses, listed above.
+        ("trustedrouter/confidential", 1_048_576),
         // ── Groq-hosted ──
         ("groq/compound", 131_072),
         ("groq/compound-mini", 131_072),
