@@ -14541,13 +14541,10 @@ impl Agent {
                 }
                 if let Some(roster) = roster.as_deref() {
                     crate::agents::subagent_tool::describe_provider_choices(spawn, roster);
-                }
-                if matches!(audience, ToolAudience::Model)
-                    && !(self.decisions)
-                        .usable_in(self.config.session_manager.clone(), session_id)
-                        .await
-                {
-                    crate::agents::subagent_tool::omit_monitors(spawn);
+                    let manager = self.config.session_manager.clone();
+                    if !self.decisions.usable_in(manager, session_id).await {
+                        crate::agents::subagent_tool::omit_monitors(spawn);
+                    }
                 }
             }
         }

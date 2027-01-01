@@ -299,8 +299,8 @@ exact name either way (see [built-in/skills.md](built-in/skills.md)); one a chat
 switched off is refused to that chat's `loadSkill`, like any skill a chat
 switched off. The `multiplex` Context differs in three ways
 ([Multiplex](../agent-loop/multiplex.md)). It is off until a person switches it
-on. Switched off, in the chat too, it still loads by name, because a person may
-ask for it in words. And it is no row of the prompt's list: a chat that can start
+on. Switched off, in the chat too, it still loads by name, and a search for
+exactly that name finds it, because a person may ask for it in words. And it is no row of the prompt's list: a chat that can start
 subagents gets its steps beside the message while it is on, and one line in the
 prompt while it is off.
 

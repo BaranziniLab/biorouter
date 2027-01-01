@@ -3,8 +3,8 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 27047,
-        "system": 9856,
+        "total": 27016,
+        "system": 9825,
         "tools": 17191,
         "tool_count": 21,
         "blocks": {
@@ -34,7 +34,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -114,8 +114,8 @@
         }
       },
       "linux": {
-        "total": 27046,
-        "system": 9855,
+        "total": 27015,
+        "system": 9824,
         "tools": 17191,
         "tool_count": 21,
         "blocks": {
@@ -145,7 +145,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -225,8 +225,8 @@
         }
       },
       "windows": {
-        "total": 27001,
-        "system": 9810,
+        "total": 26970,
+        "system": 9779,
         "tools": 17191,
         "tool_count": 21,
         "blocks": {
@@ -256,7 +256,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -338,8 +338,8 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 45674,
-        "system": 9309,
+        "total": 45643,
+        "system": 9278,
         "tools": 36365,
         "tool_count": 82,
         "blocks": {
@@ -367,7 +367,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 68,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 65,
@@ -505,8 +505,8 @@
         }
       },
       "linux": {
-        "total": 45673,
-        "system": 9308,
+        "total": 45642,
+        "system": 9277,
         "tools": 36365,
         "tool_count": 82,
         "blocks": {
@@ -534,7 +534,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 68,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 65,
@@ -672,8 +672,8 @@
         }
       },
       "windows": {
-        "total": 45628,
-        "system": 9263,
+        "total": 45597,
+        "system": 9232,
         "tools": 36365,
         "tool_count": 82,
         "blocks": {
@@ -701,7 +701,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 68,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 65,
@@ -841,8 +841,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 27502,
-        "system": 10468,
+        "total": 27471,
+        "system": 10437,
         "tools": 17034,
         "tool_count": 20,
         "blocks": {
@@ -872,7 +872,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -971,8 +971,8 @@
         }
       },
       "linux": {
-        "total": 27501,
-        "system": 10467,
+        "total": 27470,
+        "system": 10436,
         "tools": 17034,
         "tool_count": 20,
         "blocks": {
@@ -1002,7 +1002,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -1101,8 +1101,8 @@
         }
       },
       "windows": {
-        "total": 27456,
-        "system": 10422,
+        "total": 27425,
+        "system": 10391,
         "tools": 17034,
         "tool_count": 20,
         "blocks": {
@@ -1132,7 +1132,7 @@
           "capability platform": 36,
           "capability platform > Instructions": 32,
           "capability skills": 61,
-          "capability skills > Instructions": 945,
+          "capability skills > Instructions": 914,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -1415,8 +1415,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 38032,
-        "system": 13158,
+        "total": 38001,
+        "system": 13127,
         "tools": 24874,
         "tool_count": 60,
         "blocks": {
@@ -1456,7 +1456,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -1579,8 +1579,8 @@
         }
       },
       "linux": {
-        "total": 38031,
-        "system": 13157,
+        "total": 38000,
+        "system": 13126,
         "tools": 24874,
         "tool_count": 60,
         "blocks": {
@@ -1620,7 +1620,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -1743,8 +1743,8 @@
         }
       },
       "windows": {
-        "total": 37985,
-        "system": 13111,
+        "total": 37954,
+        "system": 13080,
         "tools": 24874,
         "tool_count": 60,
         "blocks": {
@@ -1784,7 +1784,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -1909,8 +1909,8 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 34860,
-        "system": 12655,
+        "total": 34829,
+        "system": 12624,
         "tools": 22205,
         "tool_count": 47,
         "blocks": {
@@ -1949,7 +1949,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -2059,8 +2059,8 @@
         }
       },
       "linux": {
-        "total": 34859,
-        "system": 12654,
+        "total": 34828,
+        "system": 12623,
         "tools": 22205,
         "tool_count": 47,
         "blocks": {
@@ -2099,7 +2099,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,
@@ -2209,8 +2209,8 @@
         }
       },
       "windows": {
-        "total": 34813,
-        "system": 12608,
+        "total": 34782,
+        "system": 12577,
         "tools": 22205,
         "tool_count": 47,
         "blocks": {
@@ -2249,7 +2249,7 @@
           "capability settings": 18,
           "capability settings > Instructions": 409,
           "capability skills": 61,
-          "capability skills > Instructions": 983,
+          "capability skills > Instructions": 952,
           "capability todo": 19,
           "capability todo > Instructions": 255,
           "capability webdocuments": 61,

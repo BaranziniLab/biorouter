@@ -892,8 +892,8 @@ pub async fn workflow_skill_instructions(
 /// on multiplex PCR for a request, and why to load it first, because others then started subagents
 /// without the steps.
 const MULTIPLEX_WHEN_ASKED: &str = "Multiplex is how Biorouter runs many subagents in stages, and \
-     no laboratory method. When the user asks for it, load multiplex before any other step, for it \
-     holds the steps. Otherwise never load it, however large the task.\n";
+     no laboratory method. When the user asks for it, load multiplex before any other step, unless \
+     its steps are already in the chat. Otherwise never load it, however large the task.\n";
 
 /// The steps for a chat where the Multiplex Context is on, `None` where it is off.
 pub(crate) async fn multiplex_while_on(
@@ -3113,7 +3113,14 @@ impl SkillsClient {
 
         let (offset, limit) = Self::parse_pagination(params.offset, params.limit);
         let skills = self.skills.skills();
-        let enabled = Self::enabled_skill_entries(&skills, over);
+        let mut enabled = Self::enabled_skill_entries(&skills, over);
+        // A person may ask for Multiplex while it is off, and a model may look for it by name
+        // before loading it: then it is found.
+        if query.eq_ignore_ascii_case(MULTIPLEX)
+            && !enabled.iter().any(|(name, _)| *name == MULTIPLEX)
+        {
+            enabled.extend(skills.get_key_value(MULTIPLEX));
+        }
         // `enabled` is sorted by name, and the ranking is stable, so skills
         // that rank equally stay in alphabetical order.
         let search = catalog_search::rank(
@@ -8623,6 +8630,33 @@ Working dir biorouter content
             );
         })
         .await;
+    }
+
+    /// Switched off, in Settings and in the chat, Multiplex is found by its own name only, because
+    /// a person may ask for it: no list and no other query shows it to a model.
+    #[tokio::test]
+    async fn multiplex_switched_off_is_found_by_its_name_only() {
+        let temp = TempDir::new().unwrap();
+        let session_manager = Arc::new(SessionManager::new(temp.path().to_path_buf()));
+        let mut client = client_with(&["alpha"], temp.path(), session_manager);
+        client
+            .skills
+            .pinned_mut()
+            .insert(MULTIPLEX.to_string(), fixture_skill(MULTIPLEX, temp.path()));
+        let over = crate::agents::session_skills::SessionSkillOverride {
+            remove: vec![MULTIPLEX.to_string()],
+            ..Default::default()
+        };
+
+        for (query, found) in [
+            ("multiplex", vec!["multiplex"]),
+            ("Multiplex", vec!["multiplex"]),
+            ("multiplex PCR", vec![]),
+            ("", vec!["alpha"]),
+        ] {
+            let page = search_installed_with(&client, query, &over).await;
+            assert_eq!(page_names(&page), found, "{query}");
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
