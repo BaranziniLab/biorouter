@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ModelsBottomBar, { joinSentences } from './ModelsBottomBar';
 import { __resetDisclosureStoreForTests } from '../../../privacy/disclosureCopy';
 import { MODEL_COPY } from '../../../bottom_menu/copy';
+import { useSkillPicker } from '../../../bottom_menu/BottomMenuSkillSelection';
+import { adoptMultiplexDraft, getMultiplexDraft } from '../../../bottom_menu/multiplexSwitch';
+import { SKILLS_COPY } from '../../../bottom_menu/copy';
+import { useSkillCatalog } from '../../../skills/useSkillCatalog';
+import type { CatalogView } from '../../../../api';
 import { askCommandSlot } from '../../../../shortcuts/commandSlots';
 import {
   getReasoningEffort,
@@ -24,18 +29,35 @@ const mocks = vi.hoisted(() => ({
   getProviders: vi.fn(async () => [] as unknown[]),
   getPrivacyDisclosure: vi.fn(),
   ackPrivacyDisclosure: vi.fn(),
+  config: {} as Record<string, unknown>,
+  upsert: vi.fn(),
+  skillCatalogHandler: vi.fn(),
+  setSessionSkills: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('../../../../api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getPrivacyDisclosure: mocks.getPrivacyDisclosure,
   ackPrivacyDisclosure: mocks.ackPrivacyDisclosure,
+  skillCatalogHandler: mocks.skillCatalogHandler,
+  refreshSkillCatalog: mocks.skillCatalogHandler,
+  setSessionSkills: mocks.setSessionSkills,
+}));
+vi.mock('../../../../toasts', () => ({
+  toastService: { error: mocks.toastError },
+  toastInfo: vi.fn(),
 }));
 vi.mock('../../../../utils/userAction', () => ({
   userActionHeaders: async () => ({ 'X-User-Action': 'test-key' }),
 }));
 vi.mock('../../../ConfigContext', () => ({
-  useConfig: () => ({ read: mocks.read, getProviders: mocks.getProviders }),
+  useConfig: () => ({
+    config: mocks.config,
+    upsert: mocks.upsert,
+    read: mocks.read,
+    getProviders: mocks.getProviders,
+  }),
   usePrivacyTiersEnabled: () => true,
 }));
 vi.mock('../../../ModelAndProviderContext', () => ({
@@ -384,6 +406,195 @@ describe('the model and effort chip', () => {
     renderChip();
     await openMenu();
     expect(await screen.findByTestId('chat-privacy-line')).toHaveTextContent(/^Private chat/);
+  });
+});
+
+/**
+ * The Multiplex Context's own switch, under the levels (owner, 2027-01-01). One catalog feeds it
+ * and the `+` menu's Multiplex row, as in `ChatInput`.
+ */
+describe('the Multiplex switch', () => {
+  const catalogWith = (on: boolean | null): CatalogView => ({
+    generation: 1,
+    roots: [],
+    bundles: [],
+    skills:
+      on === null
+        ? []
+        : [
+            {
+              name: 'multiplex',
+              description: '',
+              slug: 'multiplex',
+              directory: '/skills/multiplex',
+              sourceRoot: '/skills',
+              source: { kind: 'biorouter', extension: null, label: 'Biorouter' },
+              bundle: null,
+              builtin: true,
+              state: {
+                machineEnabled: true,
+                session: 'default',
+                sessionViaBundle: false,
+                hiddenContext: !on,
+                effective: on,
+              },
+            },
+          ],
+  });
+  const serve = (on: boolean | null) =>
+    mocks.skillCatalogHandler.mockResolvedValue({ data: catalogWith(on) });
+
+  function Composer({ sessionId, scope }: { sessionId: string | null; scope: string }) {
+    const catalog = useSkillCatalog(sessionId);
+    const picker = useSkillPicker(sessionId, { open: false, catalog });
+    const row = picker.contexts?.rows.find(({ context }) => context.id === 'multiplex');
+    return (
+      <>
+        <ModelsBottomBar
+          sessionId={sessionId}
+          setView={vi.fn()}
+          reasoningScope={scope}
+          skillCatalog={catalog}
+          hideAlertPopover
+        />
+        <output data-testid="plus-row">{String(row?.checked)}</output>
+      </>
+    );
+  }
+  async function open(sessionId: string | null = 's1', scope = SCOPE) {
+    render(<Composer sessionId={sessionId} scope={scope} />);
+    await waitFor(() => expect(mocks.skillCatalogHandler).toHaveBeenCalled());
+    const chip = await openMenu();
+    const toggle = await screen.findByRole('switch', { name: MODEL_COPY.multiplex });
+    return { chip, toggle, plusRow: screen.getByTestId('plus-row') };
+  }
+
+  beforeEach(() => {
+    mocks.config = {};
+    serve(false);
+    mocks.setSessionSkills.mockReset();
+    mocks.setSessionSkills.mockImplementation(async ({ body }: { body: { add: string[] } }) => ({
+      data: { catalog: catalogWith(body.add.length > 0), sessionAdd: [], sessionRemove: [] },
+    }));
+  });
+
+  it('is off, and in a chat switches that chat alone, in step with the + menu’s row', async () => {
+    const user = userEvent.setup();
+    const { chip, toggle, plusRow } = await open();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(MODEL_COPY.multiplexHelp);
+    expect(chip).not.toHaveTextContent('Multiplex');
+
+    await user.click(toggle);
+    await waitFor(() => expect(chip).toHaveTextContent('GPT-5.6 Sol · Multiplex'));
+    expect(toggle).toBeChecked();
+    expect(plusRow).toHaveTextContent('true');
+    expect(chip).toHaveAccessibleName(/Effort: Normal\. Multiplex on\. Model:/);
+    act(() => setReasoningEffort(SCOPE, 'deep'));
+    await waitFor(() => expect(chip).toHaveTextContent('GPT-5.6 Sol · Deep · Multiplex'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+
+    await user.click(toggle);
+    await waitFor(() => expect(chip).toHaveTextContent(/Deep$/));
+    expect(toggle).not.toBeChecked();
+    expect(plusRow).toHaveTextContent('false');
+    expect(mocks.setSessionSkills.mock.calls.map(([request]) => request)).toMatchObject([
+      {
+        body: { sessionId: 's1', add: ['multiplex'], remove: [] },
+        headers: { 'X-User-Action': 'test-key' },
+      },
+      { body: { sessionId: 's1', add: [], remove: ['multiplex'] } },
+    ]);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it('goes back and says why when the daemon refuses', async () => {
+    mocks.setSessionSkills.mockRejectedValue('private chat');
+    const user = userEvent.setup();
+    const { chip, toggle, plusRow } = await open();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith({
+        title: SKILLS_COPY.updateFailedTitle,
+        msg: SKILLS_COPY.updateFailed('private chat'),
+      })
+    );
+    expect(toggle).not.toBeChecked();
+    expect(plusRow).toHaveTextContent('false');
+    expect(chip).not.toHaveTextContent('Multiplex');
+  });
+
+  it('is disabled with its reason outside Autonomous mode, and the chip does not name it', async () => {
+    mocks.config = { BIOROUTER_MODE: 'smart_approve' };
+    serve(true);
+    const { chip, toggle, plusRow } = await open();
+    await waitFor(() => expect(plusRow).toHaveTextContent('true'));
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(MODEL_COPY.multiplexNeedsAutonomous);
+    expect(chip).not.toHaveTextContent('Multiplex');
+  });
+
+  it('is disabled when the catalog lists no Multiplex', async () => {
+    serve(null);
+    const { toggle } = await open();
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(SKILLS_COPY.contextUnavailable));
+    expect(toggle).toBeDisabled();
+  });
+
+  it('is a stop for Up and Down, and Space and Enter switch it with the menu open', async () => {
+    const user = userEvent.setup();
+    const { toggle } = await open();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    act(() => screen.getByRole('radio', { name: 'Normal' }).focus());
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByTestId('multiplex-info')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(toggle).toHaveFocus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(toggle).toBeChecked());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(toggle).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: MODEL_COPY.changeModel })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(toggle).toHaveFocus();
+  });
+
+  it('before a chat exists is a draft: nothing is saved until the chat is created', async () => {
+    const user = userEvent.setup();
+    const { chip, toggle, plusRow } = await open(null, 'draft:home');
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(chip).toHaveTextContent('GPT-5.6 Sol · Multiplex');
+    expect(getMultiplexDraft('draft:home')).toBe(true);
+    expect(getMultiplexDraft('draft:another tab')).toBeUndefined();
+    // Every new chat's default, the `+` row here, is not what this changed.
+    expect(plusRow).toHaveTextContent('false');
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.setSessionSkills).not.toHaveBeenCalled();
+
+    await act(() => adoptMultiplexDraft('draft:home', 'new-chat', true));
+    expect(mocks.setSessionSkills.mock.calls[0][0]).toMatchObject({
+      body: { sessionId: 'new-chat', add: ['multiplex'], remove: [] },
+      headers: { 'X-User-Action': 'test-key' },
+    });
+    expect(toggle).not.toBeChecked();
+  });
+
+  it('keeps no draft that says what the default says', async () => {
+    const user = userEvent.setup();
+    const { toggle } = await open(null, 'draft:home');
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(getMultiplexDraft('draft:home')).toBeUndefined();
+    await adoptMultiplexDraft('draft:home', 'new-chat', getMultiplexDraft('draft:home'));
+    expect(mocks.setSessionSkills).not.toHaveBeenCalled();
   });
 });
 

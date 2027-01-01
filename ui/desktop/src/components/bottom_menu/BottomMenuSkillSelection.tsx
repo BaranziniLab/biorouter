@@ -9,15 +9,15 @@ import {
   movedChoicesNotice,
   nextEnabled,
   skillCatalogToggleKey,
-  useSkillCatalog,
   type SkillCatalogBundleEntry,
   type SkillCatalogEntry,
   type SkillCatalogSkillEntry,
+  type SkillCatalogState,
 } from '../skills/useSkillCatalog';
 import { matchCatalog } from '../skills/searchCatalog';
 import { rankEntries, SKILL_NOISE, Weight, type SearchField } from '../baam/search';
 import { useConfig } from '../ConfigContext';
-import { contextConfigKey, type ContextMeta } from '../settings/contexts/contexts';
+import { contextConfigKey, contextIsOn, type ContextMeta } from '../settings/contexts/contexts';
 import { toastInfo, toastService } from '../../toasts';
 import BuiltInBadge from '../ui/BuiltInBadge';
 import { InfoTip } from '../ui/info-tip';
@@ -126,10 +126,14 @@ function contextSearchFields(row: ContextRow): SearchField[] {
  *
  * @param open whether the list is on screen. Opening it asks the daemon to
  *   rescan, the cheapest honest moment to notice an install made elsewhere.
+ * @param catalog this chat's catalog, held by the composer: the model menu's
+ *   Multiplex switch reads and writes the same one.
  */
-export function useSkillPicker(sessionId: string | null, { open }: { open: boolean }): SkillPicker {
+export function useSkillPicker(
+  sessionId: string | null,
+  { open, catalog }: { open: boolean; catalog: SkillCatalogState }
+): SkillPicker {
   const [searchQuery, setSearchQuery] = useState('');
-  const catalog = useSkillCatalog(sessionId);
   const { entries, reload, setEnabled } = catalog;
 
   useEffect(() => {
@@ -274,17 +278,11 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
     () =>
       catalog.contexts.map(({ context, entry }) => {
         if (!sessionId) {
-          // Before the catalog answers, the key as Settings reads it: absent is on.
-          const stored = (config as Record<string, unknown> | undefined)?.[
-            contextConfigKey(context.id)
-          ];
           return {
             context,
             entry: null,
-            checked:
-              homePending.get(context.id) ??
-              entry?.enabled ??
-              (typeof stored === 'boolean' ? stored : true),
+            // Before the catalog answers, the key as Settings reads it.
+            checked: homePending.get(context.id) ?? entry?.enabled ?? contextIsOn(config, context),
             unavailable: false,
             busy: homePending.has(context.id),
           };

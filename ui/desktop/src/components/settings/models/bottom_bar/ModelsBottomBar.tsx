@@ -18,6 +18,7 @@ import { MODEL_COPY } from '../../../bottom_menu/copy';
 import { accountLabel, modelDisplayName, withAccount } from '../../../bottom_menu/modelLabel';
 import { useReasoningEffortValue } from '../../../bottom_menu/BottomMenuReasoningEffort';
 import { EffortSection, moveFocusAcrossMenuStops } from '../../../bottom_menu/EffortSection';
+import { useMultiplexSwitch } from '../../../bottom_menu/multiplexSwitch';
 import {
   DEFAULT_REASONING_EFFORT,
   REASONING_EFFORT_LABELS,
@@ -56,6 +57,7 @@ import type {
   SessionClassification,
 } from '../../../../api/types.gen';
 import type { PinnedModelView } from '../../../../hooks/chatStreamStore';
+import type { SkillCatalogState } from '../../../skills/useSkillCatalog';
 
 /**
  * Round 3 / N1 — the one line explaining why the chip may not name the model the
@@ -205,6 +207,8 @@ interface ModelsBottomBarProps {
    * a non-default level; omitted, the chip is a model picker only.
    */
   reasoningScope?: string;
+  /** The composer's one skill catalog, for the Multiplex switch; absent, there is none. */
+  skillCatalog?: SkillCatalogState;
   /**
    * The composer's dictation key (`ChatInput`): while its draft holds text
    * dictated with private terms eligible (DD-71), moving this unsent chat to a
@@ -233,10 +237,12 @@ export default function ModelsBottomBar({
   privacyBasis = null,
   effectiveModel,
   reasoningScope,
+  skillCatalog,
   dictationDraftKey,
   menuClearOf,
 }: ModelsBottomBarProps) {
   const effort = useReasoningEffortValue(reasoningScope);
+  const multiplex = useMultiplexSwitch(sessionId, reasoningScope, skillCatalog);
   const notesId = useInfoTipId();
   // The menu's Up and Down keys enter effort at its selected segment.
   const effortControlRef = useRef<HTMLDivElement>(null);
@@ -641,6 +647,7 @@ export default function ModelsBottomBar({
   const chipAccount = decisionChat ? null : accountLabel(effectiveProvider, providersList);
   // A decision model has no reasoning effort to set: it answers in one step.
   const showEffort = !decisionChat && effort !== null && effort !== DEFAULT_REASONING_EFFORT;
+  const showMultiplex = !decisionChat && multiplex?.on && multiplex.unavailable === null;
   // The InfoTip's notes: where a choice here reaches. At most one applies (Home
   // vs a chat with its own binding).
   const notes = [
@@ -692,6 +699,7 @@ export default function ModelsBottomBar({
                 `Current model: ${withAccount(spokenModelLabel, chipAccount)}${modelClause ? ` (${modelClause})` : ''}`,
                 privacyLine,
                 !decisionChat && effort !== null && `Effort: ${REASONING_EFFORT_LABELS[effort]}`,
+                showMultiplex && MODEL_COPY.multiplexOn,
                 // W2-5. The id the visible name stands for, in the tooltip's words.
                 shownDisplayName !== displayModel && MODEL_COPY.fullIdTooltip(displayModel),
               ])}
@@ -704,6 +712,7 @@ export default function ModelsBottomBar({
               <span className="br-picker-chip__name">
                 {chipModelLabel}
                 {showEffort && ` · ${REASONING_EFFORT_LABELS[effort!]}`}
+                {showMultiplex && ` · ${MODEL_COPY.multiplex}`}
               </span>
               {/* The account keeps its whole name: the model's name ellipsizes first. */}
               {chipAccount && (
@@ -765,7 +774,8 @@ export default function ModelsBottomBar({
             chosen.focus();
           }}
           // The menu's arrow keys visit rows only, and Tab leaves the menu; this adds the selected
-          // effort segment and the InfoTips (the two About glyphs, the affiliation badge).
+          // effort segment, the Multiplex switch and the InfoTips (the About glyphs, the
+          // affiliation badge).
           onKeyDownCapture={(event) => moveFocusAcrossMenuStops(event, effortControlRef.current)}
         >
           <div className="px-3 pt-2 pb-1.5">
@@ -860,7 +870,12 @@ export default function ModelsBottomBar({
             <>
               <DropdownMenuSeparator />
               {/* Effort applies immediately to this scope while the menu stays open. */}
-              <EffortSection scope={reasoningScope} effort={effort} controlRef={effortControlRef} />
+              <EffortSection
+                scope={reasoningScope}
+                effort={effort}
+                multiplex={multiplex}
+                controlRef={effortControlRef}
+              />
             </>
           )}
           <DropdownMenuSeparator />

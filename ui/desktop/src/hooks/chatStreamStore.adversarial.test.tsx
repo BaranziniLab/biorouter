@@ -211,6 +211,36 @@ describe('the live tail after a replay hold', () => {
   });
 });
 
+/**
+ * A command the daemon answers without the model (`/effort`, a refused `/multiplex`) sends the
+ * person's stored message back under the id the page already shows. Read as a delta, it doubled
+ * the words in the bubble until a reload.
+ */
+it('shows a sent command once when its stored copy comes back', async () => {
+  const registry = new ChatStreamRegistry();
+  const sent = userMessage('u1', '/effort');
+  vi.mocked(resumeAgent).mockResolvedValue({ data: { session: session(SID, [sent]) } } as never);
+  const echo = { type: 'Message', message: { ...sent, created: 2 }, token_state: tokenState };
+  servingPaced([
+    { frame: live(0, echo as MessageEvent), delayMs: 0 },
+    { frame: live(1, messageFrame('a1', 'Effort is normal.')), delayMs: 0 },
+    { frame: live(2, finishFrame), delayMs: 0 },
+  ]);
+
+  const controller = registry.getController(SID);
+  await controller.loadSession();
+  await controller.attachToTurn(TURN);
+
+  expect(
+    controller
+      .getSnapshot()
+      .messages.map(({ id, content }) => [id, (content[0] as { text: string }).text])
+  ).toEqual([
+    ['u1', '/effort'],
+    ['a1', 'Effort is normal.'],
+  ]);
+});
+
 describe('rejoining a MULTI-ROUND turn after a reload', () => {
   /**
    * DEFECT: the completed-turn path exists because "the client has already read

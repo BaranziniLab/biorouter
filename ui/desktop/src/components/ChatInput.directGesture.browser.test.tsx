@@ -17,6 +17,7 @@ const STUBS: Record<string, string> = {
   userAction: `export const USER_ACTION_REFUSAL_MARKER = 'x'; export const userActionHeaders = async () => ({});`,
   liveContextWindow: `export const liveContextWindow = async () => null;`,
   toolsLists: `export const useToolsLists = () => ({ shown: null, clearQueries() {} }); export const ToolsListPanel = () => null;`,
+  useSkillCatalog: `export const useSkillCatalog = () => ({});`,
   ModelEffortChip: `export const ModelEffortChip = () => null;`,
   useSessionWorkingDir: `export const useSessionWorkingDir = () => ({ workingDir: '/work/cohort', setWorkingDir() {}, locked: true });`,
   MentionPopover: `export default () => null;`,

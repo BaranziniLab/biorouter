@@ -252,7 +252,7 @@ const EMPTY: CatalogView = { generation: 0, roots: [], skills: [], bundles: [] }
  */
 export { CATALOG_CHANGED_EVENT };
 
-function errorText(err: unknown): string {
+export function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   return 'the request failed.';

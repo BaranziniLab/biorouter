@@ -161,8 +161,9 @@ pub static BUILTIN_SKILLS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The Context that teaches many subagents in stages. The model loads it like any other, and
-/// `/multiplex <task>` always does (`Agent::handle_multiplex_command`).
+/// The Context that teaches many subagents in stages. On, its steps go with the message in every
+/// chat that can start subagents. Off, as it ships, a person still starts it: `/multiplex <task>`
+/// (`Agent::handle_multiplex_command`), or in words, so `loadSkill` gives it whatever its switch.
 pub(crate) const MULTIPLEX: &str = "multiplex";
 
 /// What the Multiplex Context says, as shipped.
@@ -471,8 +472,9 @@ pub fn context_config_key(id: &str) -> String {
 ///
 /// ⚠ **Absence means ON.** These have loaded since before the switch existed,
 /// so a missing key — every install that has never opened that screen — must
-/// read as enabled. Only an explicit `false` hides one, matching the
-/// `?? true` the switch renders with.
+/// read as enabled. Only an explicit `false` hides one, matching the default
+/// the switch renders with. [`MULTIPLEX`] alone is off until a person turns it
+/// on.
 ///
 /// ⚠ **Deliberately NOT `skills-config.json`'s `disabled[]`.** That array is
 /// honoured by [`SkillsClient::handle_load_skill`], which refuses a disabled
@@ -495,7 +497,7 @@ fn hidden_contexts_in(config: &crate::config::Config) -> std::collections::HashS
 ///
 /// `Err` is "no opinion recorded" (or an unreadable config), which must read as
 /// ON — see the absence rule on [`hidden_contexts_in`]. Only a literal `false`
-/// hides a Context.
+/// hides a Context, [`MULTIPLEX`] excepted.
 ///
 /// ⚠ **[`KNOWLEDGE_BUNDLE`] falls back to the key its predecessor wrote.**
 /// `update-soul` was a Context in its own right, labelled "Updates", and it is
@@ -519,7 +521,7 @@ fn is_context_off(config: &crate::config::Config, name: &str) -> bool {
             Ok(false)
         );
     }
-    false
+    name == MULTIPLEX
 }
 
 /// [`hidden_contexts_in`] against the process's real configuration.
@@ -858,7 +860,7 @@ pub async fn workflow_skill_instructions(
             .iter()
             .find(|entry| entry.name == *name)
             .ok_or_else(|| missing_workflow_skill(name))?;
-        if !visible.state.effective {
+        if !visible.state.effective && name != MULTIPLEX {
             match via {
                 Some(notice) => anyhow::bail!(
                     "workflow requires skill '{name}' in place of an old name, but it is \
@@ -885,11 +887,34 @@ pub async fn workflow_skill_instructions(
     Ok(rendered)
 }
 
-/// When the model loads Multiplex. A line of its own, because a long list loses rows.
-const MULTIPLEX_LINE: &str =
-    "Before any other step, load multiplex when the task is large (dozens \
-     of items to read, check or change, or several stages), or when the user asks for Multiplex. \
-     Do not load it for a small task.\n";
+/// Multiplex while its Context is off, as it is unless a person turns it on: no model starts it
+/// by itself, whatever the task. It says what Multiplex is, because a small model took a question
+/// on multiplex PCR for a request, and why to load it first, because others then started subagents
+/// without the steps.
+const MULTIPLEX_WHEN_ASKED: &str = "Multiplex is how Biorouter runs many subagents in stages, and \
+     no laboratory method. When the user asks for it, load multiplex before any other step, for it \
+     holds the steps. Otherwise never load it, however large the task.\n";
+
+/// The steps for a chat where the Multiplex Context is on, `None` where it is off.
+pub(crate) async fn multiplex_while_on(
+    session_manager: &crate::session::SessionManager,
+    session_id: &str,
+) -> Option<String> {
+    let over = crate::agents::session_skills::for_session(session_manager, session_id)
+        .await
+        .ok()?;
+    let view = skill_catalog::current().view(&over);
+    (view.skills.iter())
+        .any(|skill| skill.name == MULTIPLEX && skill.state.effective)
+        .then(|| {
+            format!(
+                "Multiplex is on in this chat. When the user asks to use it, or their task is large \
+                 (dozens of items to read, check or change, or several stages), work by these \
+                 steps, before any other step. Do any other task directly.\n\n{}",
+                multiplex_steps()
+            )
+        })
+}
 
 const SKILL_INDEX_ROWS: usize = 16;
 const SKILL_INDEX_TOKENS: usize = 800;
@@ -917,9 +942,6 @@ fn render_skill_index(
     if can_load {
         if rows.iter().any(|row| row.name == "about-biorouter") {
             text.push_str("For Biorouter questions, load about-biorouter directly.\n");
-        }
-        if rows.iter().any(|row| row.name == MULTIPLEX) {
-            text.push_str(MULTIPLEX_LINE);
         }
         let office_routes: Vec<_> = [
             ("office-word", "Word documents, DOCX, .docx"),
@@ -1010,8 +1032,10 @@ pub(crate) fn render_grouped_skill_inventory(
     render_skill_index(rows, Vec::new(), true, true, str::len)
 }
 
-/// The live skill inventory for one conversation's callable Skills operations. Multiplex is
-/// listed only where the chat `delegates`, that is, holds the spawn tool.
+/// The live skill inventory for one conversation's callable Skills operations. Multiplex is no
+/// row of it. While it is off, a chat that `delegates`, that is, holds the spawn tool, is told to
+/// wait until it is asked. While it is on, the steps stand beside the person's message
+/// (`Agent::multiplex_part`).
 pub(crate) async fn session_skill_inventory_for_operations(
     session_manager: &crate::session::SessionManager,
     session_id: &str,
@@ -1036,7 +1060,7 @@ pub(crate) async fn session_skill_inventory_for_operations(
     for skill in view
         .skills
         .iter()
-        .filter(|skill| skill.state.effective && (delegates || skill.name != MULTIPLEX))
+        .filter(|skill| skill.state.effective && skill.name != MULTIPLEX)
     {
         if let Some(replacement) = skill.replacement.as_deref() {
             if can_load {
@@ -1061,17 +1085,18 @@ pub(crate) async fn session_skill_inventory_for_operations(
         }
     }
     let counter = crate::token_counter::shared_token_counter().await.ok();
-    Ok(render_skill_index(
-        rows,
-        redirects,
-        can_search,
-        can_load,
-        |text| {
-            counter
-                .as_ref()
-                .map_or_else(|| text.len(), |counter| counter.count_tokens(text))
-        },
-    ))
+    let mut text = render_skill_index(rows, redirects, can_search, can_load, |text| {
+        counter
+            .as_ref()
+            .map_or_else(|| text.len(), |counter| counter.count_tokens(text))
+    });
+    let off =
+        |skill: &skill_catalog::CatalogSkill| skill.name == MULTIPLEX && !skill.state.effective;
+    if delegates && can_load && view.skills.iter().any(off) {
+        text.push('\n');
+        text.push_str(MULTIPLEX_WHEN_ASKED);
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -3199,7 +3224,9 @@ impl SkillsClient {
             .unwrap_or_default();
 
         if let Some(skill) = skills.get(skill_name) {
-            if !Self::is_skill_enabled_for_session(skill_name, skill, &composition) {
+            if skill_name != MULTIPLEX
+                && !Self::is_skill_enabled_for_session(skill_name, skill, &composition)
+            {
                 // ⚠ Name the control that can actually clear this. The block
                 // may be a per-chat revocation in `workspace_skills/v1`, which
                 // the Skills page cannot see; sending the model there produced
@@ -4650,7 +4677,7 @@ impl McpClientTrait for SkillsClient {
         for skill in view
             .skills
             .into_iter()
-            .filter(|skill| skill.replacement.is_none())
+            .filter(|skill| skill.replacement.is_none() && skill.name != MULTIPLEX)
         {
             match skill.state.session {
                 skill_catalog::SessionState::Added if skill.state.effective => on.push(skill.name),
@@ -8448,7 +8475,7 @@ Working dir biorouter content
         assert!(!hidden_contexts_in(&other).contains("about-biorouter"));
     }
 
-    /// Absence means ON, `false` means off, and nothing else is consulted.
+    /// Absence means ON (Multiplex: off), `false` means off, and nothing else is consulted.
     #[test]
     fn only_an_explicit_false_hides_a_context() {
         let temp = TempDir::new().unwrap();
@@ -8462,10 +8489,13 @@ Working dir biorouter content
         // A config that has never seen the Contexts screen. The default MUST be
         // "everything on": reading a missing key as off would strip five
         // contexts from every existing install the moment this shipped.
-        assert!(
-            hidden_contexts_in(&config).is_empty(),
+        // Multiplex shipped off, and is on only where a person turned it on.
+        assert_eq!(
+            hidden_contexts_in(&config),
+            std::collections::HashSet::from([MULTIPLEX.to_string()]),
             "a user who never opened Settings must lose nothing"
         );
+        config.set_param("context_multiplex", true).unwrap();
 
         config.set_param("context_about_biorouter", false).unwrap();
         config.set_param("context_develop_biorouter", true).unwrap();

@@ -149,6 +149,9 @@ function fakeDaemon(row: Row, { resumeRefused = false } = {}) {
       });
     }
     if (url.pathname === '/config/read') return json('versa_azure');
+    if (url.pathname === '/skills/catalog') {
+      return json({ generation: 1, roots: [], skills: [], bundles: [] });
+    }
     return json({});
   });
   const rowReads = () =>

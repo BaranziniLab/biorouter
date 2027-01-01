@@ -8,7 +8,7 @@ Multiplex lets a chat cut a large task into pieces that can be done apart, give 
 
 ## How to start it
 
-There are three ways in:
+It is off, and starts only when you ask for it:
 
 - **Type the command and the task**, wherever Biorouter takes [slash commands](../cli/command-reference.md#slash-commands). This always starts it:
 
@@ -17,13 +17,15 @@ There are three ways in:
   ```
 
 - **Ask for it in words**, such as "use Multiplex for this". The model then loads the steps.
-- **Leave it to the model.** One line in its prompt says to load the steps first when a task is large: dozens of items to read, check or change, or several stages. The smallest models may not follow it, so with them use the command or ask.
 
-With the command, the steps and your task go to the model in one message, with any quoted text, and a [compaction](compaction-preservation-marker.md) keeps that message. Pictures go beside it, and a compaction may summarize them. Steps that the model loaded itself are an ordinary tool result, which a compaction may summarize.
+However large a task is, no model starts Multiplex by itself. That holds for every model, so a chat behaves the same whichever one it uses.
+
+**Switch it on** to have the model use it for large tasks without being asked. The switch is under **Effort** in the composer's model menu. It holds for that chat. A new chat starts with it off, unless Settings has it on. The same switch is under Built-in contexts in the composer's Skills list, and **Settings → Advanced → Contexts** has the one for every chat that has not set its own. While it is on, the steps go to the model beside your message, and it still does small tasks directly.
+
+With the command, the steps and your task go to the model in one message, with any quoted text, and a [compaction](compaction-preservation-marker.md) keeps that message. Pictures go beside it, and a compaction may summarize them. Steps that the model loaded because you asked in words are an ordinary tool result, which a compaction may summarize.
 
 - **Ordinary [subagents](subagents.md#how-to-use-subagents) need no command.** Ask for them in words, or let the model decide.
-- **It can be switched off.** Multiplex is a built-in Context, with a switch in Settings → Advanced → Contexts, and one per chat under Built-in contexts in the composer's Skills list.
-- **When the command cannot run, it says why and asks no model.** It needs a task, the Autonomous approval mode and at least one extension switched on. It does not work in an application with its own worker agents, a Crew chat, a subagent's own chat, or a chat whose model is a decision model. In such a chat the model is not told of Multiplex either.
+- **When the command cannot run, it says why and asks no model.** It needs a task, the Autonomous approval mode and at least one extension switched on. It does not work in an application with its own worker agents, a Crew chat, a subagent's own chat, a chat whose model is a decision model, or one where Workspace Control's tool list leaves subagents out. In such a chat the switch changes nothing.
 
 ## How one stage runs
 
@@ -91,8 +93,8 @@ Multiplex needs no [decision model](decision-models.md): other subagents do the 
 | Path, under `crates/biorouter/` | What it holds |
 |---|---|
 | `src/agents/builtin_skills/multiplex/SKILL.md` | The steps |
-| `src/agents/execute_commands.rs` | The command, and what it says when it cannot run (`handle_multiplex_command`, `why_no_subagents`) |
-| `src/agents/skills_extension.rs` | The Context (`MULTIPLEX`), and the line that says when to load it (`MULTIPLEX_LINE`) |
+| `src/agents/execute_commands.rs` | The command, what it says when it cannot run (`handle_multiplex_command`, `why_no_subagents`), and the steps that go beside a message while the switch is on (`multiplex_part`) |
+| `src/agents/skills_extension.rs` | The Context (`MULTIPLEX`), its default (`is_context_off`), and what the model is told while it is off (`MULTIPLEX_WHEN_ASKED`) and on (`multiplex_while_on`) |
 | `src/agents/subagent_tool.rs` | What every chat that can delegate is told about it (`build_tool_description`), and the fields of a call (`create_subagent_tool`) |
 | `src/decision/monitor.rs` | Whether a chat has a decision model it may use, and so is offered `monitors` (`usable_in`) |
 | `src/agents/subagent_stage.rs` | How much room the answers get, the shortening, the count and its advice (`ENDS`, `Stage::note`). Its tests are in `subagent_stage_tests.rs` |

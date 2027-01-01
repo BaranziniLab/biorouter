@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 /**
@@ -11,10 +11,14 @@ import userEvent from '@testing-library/user-event';
  * reports no failure. The real Hub and ChatInput, with the start-failure test's stubs.
  */
 
-const { mockCreateSession, mockToastError } = vi.hoisted(() => ({
-  mockCreateSession: vi.fn(),
-  mockToastError: vi.fn(),
-}));
+const { mockCreateSession, mockToastError, mockSetSessionSkills, mockSkillToast } = vi.hoisted(
+  () => ({
+    mockCreateSession: vi.fn(),
+    mockToastError: vi.fn(),
+    mockSetSessionSkills: vi.fn(),
+    mockSkillToast: vi.fn(),
+  })
+);
 
 vi.mock('../sessions', () => ({ createSession: mockCreateSession }));
 // The draft dialog reads the catalog for the model new chats start on; one model on
@@ -35,6 +39,7 @@ vi.mock('../utils/sessionDecisions', async (importOriginal) => {
 vi.mock('../toasts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../toasts')>()),
   toastError: mockToastError,
+  toastService: { error: mockSkillToast },
 }));
 vi.mock('./sessions/SessionsInsights', () => ({ SessionInsights: () => null }));
 // The privacy-off note (H3) needs a router and two more ConfigContext hooks, and
@@ -109,11 +114,13 @@ vi.mock('../api', () => ({
   getSession: vi.fn(async () => ({ data: null })),
   llamacppStatus: vi.fn(async () => ({ data: {} })),
   updateWorkingDir: vi.fn(async () => ({ data: {} })),
+  setSessionSkills: mockSetSessionSkills,
 }));
 
 import Hub from './Hub';
 import { resetComposerDraftsForTests, HOME_COMPOSER_DRAFT_KEY } from '../utils/composerDrafts';
-import { resetReasoningEffortForTests } from '../store/reasoningEffort';
+import { draftReasoningScope, resetReasoningEffortForTests } from '../store/reasoningEffort';
+import { getMultiplexDraft, setMultiplexDraft } from './bottom_menu/multiplexSwitch';
 import {
   __resetDraftDecisionSettingsForTests,
   heldDraftDecisionSettings,
@@ -214,6 +221,43 @@ describe('Home: decision monitors before the first message', () => {
     send('hello');
     await waitFor(() => expect(mockCreateSession).toHaveBeenCalled());
     expect(mockCreateSession.mock.calls[0][1]).not.toHaveProperty('decisionSettings');
+  });
+
+  it('the Multiplex switch is saved on the new chat before its message goes, refused or not', async () => {
+    const scope = draftReasoningScope(HOME_COMPOSER_DRAFT_KEY);
+    const setView = vi.fn();
+    render(<Hub setView={setView} />);
+    for (const [id, answer] of [
+      ['session-1', () => Promise.resolve({ data: {} })],
+      ['session-2', () => Promise.reject('no proof')],
+    ] as const) {
+      setMultiplexDraft(scope, true);
+      mockCreateSession.mockResolvedValueOnce({ id });
+      let settle = () => {};
+      mockSetSessionSkills.mockImplementationOnce(
+        () => new Promise((resolve, reject) => (settle = () => answer().then(resolve, reject)))
+      );
+      setView.mockClear();
+      send('hello');
+      await waitFor(() =>
+        expect(mockSetSessionSkills).toHaveBeenLastCalledWith(
+          expect.objectContaining({ body: { sessionId: id, add: ['multiplex'], remove: [] } })
+        )
+      );
+      expect(setView).not.toHaveBeenCalled();
+      settle();
+      await waitFor(() =>
+        expect(setView).toHaveBeenCalledWith(
+          'pair',
+          expect.objectContaining({ resumeSessionId: id, initialMessage: 'hello' })
+        )
+      );
+      expect(getMultiplexDraft(scope)).toBeUndefined();
+      cleanup();
+      render(<Hub setView={setView} />);
+    }
+    expect(mockSkillToast).toHaveBeenCalledTimes(1);
+    expect(mockSkillToast.mock.calls[0][0].msg).toContain('no proof');
   });
 
   it('a start the person declined keeps the message and the draft, and reports nothing', async () => {

@@ -7064,8 +7064,7 @@ mod tests {
     }
 
     /// No text a model reads asks it to supervise: that is what made models poll. It says
-    /// what every use needs; working in stages is the Multiplex Context's, which only a person
-    /// starts.
+    /// what every use needs; working in stages is the Multiplex Context's.
     #[test]
     fn the_description_says_to_end_the_reply_and_names_no_supervision_and_no_stages() {
         let tool = create_subagent_tool(&[]);

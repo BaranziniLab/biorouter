@@ -250,25 +250,49 @@ async fn a_second_use_carries_the_steps_again() {
     assert!(messages.contains("The task:\nNow the other two"));
 }
 
-/// The model is told when to load it, and only where it can start a subagent and the Context is on.
+/// Off, as it ships, the prompt tells the model to wait until it is asked. On, in the chat or in
+/// Settings, the steps go with the message. A chat that cannot start subagents hears of neither.
 #[tokio::test]
-async fn the_prompt_says_when_to_load_it() {
+async fn the_switch_decides_what_the_model_is_told() {
+    const WHEN_ASKED: &str = "Otherwise never load it, however large the task.";
+    const ON: &str = "Multiplex is on in this chat.";
+    const OFF_AGAIN: &str = "ignore the earlier copy: Multiplex.";
     let told = |chat: &Chat| {
-        let (fixed, _) = chat.requests().pop().unwrap();
-        fixed.contains("load multiplex when the task is large")
+        let (fixed, messages) = chat.requests().pop().unwrap();
+        assert!(!fixed.contains(ON), "the prompt is the same for every chat");
+        (
+            fixed.contains(WHEN_ASKED),
+            messages.contains(ON) && messages.contains(A_STEP),
+            messages.contains(OFF_AGAIN),
+        )
     };
+    let switch = ["multiplex".to_string()];
+
     let chat = Chat::autonomous().await;
     chat.type_in("hello").await;
-    assert!(told(&chat));
-    session_skills::apply(&chat.sessions, &chat.id, &[], &["multiplex".to_string()])
+    assert_eq!(told(&chat), (true, false, false));
+
+    session_skills::apply(&chat.sessions, &chat.id, &switch, &[])
         .await
         .unwrap();
     chat.type_in("hello again").await;
-    assert!(!told(&chat), "off for this chat");
+    assert_eq!(told(&chat), (false, true, false));
+
+    let in_settings = HashMap::from([("CONTEXT_MULTIPLEX".to_string(), "true".to_string())]);
+    session_skills::apply(&chat.sessions, &chat.id, &[], &switch)
+        .await
+        .unwrap();
+    with_config_overrides(in_settings.clone(), chat.type_in("and now")).await;
+    let (when_asked, _, off_again) = told(&chat);
+    assert!(when_asked && off_again, "the chat's own switch wins");
+
+    let other = Chat::autonomous().await;
+    with_config_overrides(in_settings.clone(), other.type_in("hello")).await;
+    assert_eq!(told(&other), (false, true, false));
 
     let asking = Chat::new(BioRouterMode::Approve, SessionType::User).await;
-    asking.type_in("hello").await;
-    assert!(!told(&asking), "no subagents here");
+    with_config_overrides(in_settings, asking.type_in("hello")).await;
+    assert_eq!(told(&asking), (false, false, false));
 }
 
 /// A chat that cannot run it says why in one sentence, and no model is asked.
@@ -303,33 +327,15 @@ async fn a_chat_that_cannot_run_it_says_so_and_asks_no_model() {
     }
 }
 
-/// The Context's own switches hold, the chat's over the one in Settings.
+/// Typed, it runs in any spelling and whatever the switch says.
 #[tokio::test]
-async fn the_contexts_switches_hold() {
+async fn the_command_runs_whatever_the_switch_says() {
     let chat = Chat::autonomous().await;
-    let line = format!("/multiplex {TASK}");
     let switch = ["multiplex".to_string()];
-    let off = HashMap::from([("CONTEXT_MULTIPLEX".to_string(), "false".to_string())]);
-
-    let shown = with_config_overrides(off.clone(), chat.type_in(&line)).await;
-    assert!(
-        shown
-            .last()
-            .unwrap()
-            .starts_with("Multiplex is switched off."),
-        "{shown:?}"
-    );
-    assert!(chat.requests().is_empty());
-
-    session_skills::apply(&chat.sessions, &chat.id, &switch, &[])
-        .await
-        .unwrap();
-    with_config_overrides(off, chat.type_in(&line)).await;
-    assert_eq!(chat.requests().len(), 1, "on for this chat");
-
     session_skills::apply(&chat.sessions, &chat.id, &[], &switch)
         .await
         .unwrap();
-    chat.type_in(&line).await;
-    assert_eq!(chat.requests().len(), 1, "off for this chat");
+    chat.type_in(&format!("/Multiplex {TASK}")).await;
+    let (_, messages) = chat.requests().pop().unwrap();
+    assert!(messages.contains(A_STEP) && messages.contains(&format!("The task:\n{TASK}")));
 }

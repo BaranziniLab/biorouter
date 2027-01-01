@@ -84,13 +84,14 @@ describe('ContextsSection', () => {
     );
   });
 
-  // Default ON, and absence means on: these load today and always have.
-  it('shows every context switched on until a stored value says otherwise', () => {
+  // Default ON, and absence means on: these load today and always have. Multiplex ships off.
+  it('shows every context but Multiplex on until a stored value says otherwise', () => {
     render(<ContextsSection />);
-    expect(screen.getAllByRole('switch')).toHaveLength(CONTEXTS.length);
-    for (const { label } of CONTEXTS) {
-      expect(screen.getByRole('switch', { name: label })).toBeChecked();
-    }
+    const switches = screen.getAllByRole('switch');
+    expect(switches).toHaveLength(CONTEXTS.length);
+    expect(switches.filter((each) => each.getAttribute('aria-checked') === 'false')).toEqual([
+      screen.getByRole('switch', { name: 'Multiplex' }),
+    ]);
   });
 
   it('names each switch by its row label and describes it with the row help', () => {

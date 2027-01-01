@@ -313,6 +313,14 @@
   margin-top: 4px;
 }
 
+.br-effort__multiplex {
+  margin-top: 8px;
+}
+
+.br-effort__multiplex > [role='switch'] {
+  margin-left: auto;
+}
+
 /* The footer line under the card: 12px muted, readouts on the right. */
 .br-footline {
   display: flex;

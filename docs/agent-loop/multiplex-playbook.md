@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** people who use Multiplex or write prompts, skills or workflows that split work, and developers who change Multiplex.
 
-[Multiplex](multiplex.md) works on a large task in stages. Type `/multiplex` and the task, ask for it in words, or leave it to the model. It runs one subagent per piece, waits for all of them, and counts what came back. It cannot tell whether the pieces were well chosen or the answers are true. This page is advice for that part. It has not been measured, so use it as a starting point.
+[Multiplex](multiplex.md) works on a large task in stages. Type `/multiplex` and the task, ask for it in words, or [switch it on](multiplex.md#how-to-start-it) for the chat. It runs one subagent per piece, waits for all of them, and counts what came back. It cannot tell whether the pieces were well chosen or the answers are true. This page is advice for that part. It has not been measured, so use it as a starting point.
 
 ## When not to split
 

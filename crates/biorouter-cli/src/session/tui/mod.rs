@@ -1844,6 +1844,7 @@ fn backend_slash_command(text: &str) -> bool {
         .unwrap_or("")
         .trim_start_matches('/');
     command == "extend"
+        || command.eq_ignore_ascii_case("multiplex")
         || command == "knowledge"
         || command == "summarize"
         || biorouter::agents::execute_commands::list_commands()

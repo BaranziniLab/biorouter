@@ -524,6 +524,9 @@ function pushMessage(currentMessages: Message[], incomingMsg: Message): Message[
   const lastMsg = currentMessages[currentMessages.length - 1];
 
   if (lastMsg?.id && lastMsg.id === incomingMsg.id) {
+    // A person's message comes whole, never as deltas: this is its stored copy, which a command
+    // answered without the model sends back.
+    if (lastMsg.role === 'user' && sameContent(lastMsg, incomingMsg)) return currentMessages;
     const updatedLastMsg = {
       ...lastMsg,
       content: [...lastMsg.content],

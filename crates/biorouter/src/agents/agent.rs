@@ -10204,6 +10204,7 @@ impl Agent {
         // The planning gate's "write the checklist first", for as long as a
         // multi-step turn's list is empty. See `planning_gate`.
         let reminder = self.planning_reminder(session_id).await;
+        let multiplex = boxed_off_frame(|| self.multiplex_part(session_id)).await;
         // Anchored: each block stays where it was first sent, and a new one is
         // appended only when the context changed, so this request is the last
         // one plus its new tail and the provider's prompt cache reaches the
@@ -10225,7 +10226,7 @@ impl Agent {
                 reminder.as_deref(),
                 &self.config.session_manager,
                 elision_batch_ran,
-                meter,
+                meter.into_iter().chain(multiplex).collect(),
             )
         })
         .await;

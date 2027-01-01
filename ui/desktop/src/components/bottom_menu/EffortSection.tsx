@@ -2,6 +2,7 @@ import './pickers.css';
 import * as React from 'react';
 import { InfoTip, useInfoTipId } from '../ui/info-tip';
 import { SegmentedControl, type SegmentedOption } from '../ui/segmented-control';
+import { Switch } from '../ui/switch';
 import {
   REASONING_EFFORT_HELP,
   REASONING_EFFORT_LABELS,
@@ -10,6 +11,7 @@ import {
   type ReasoningEffort,
 } from '../../store/reasoningEffort';
 import { MODEL_COPY } from './copy';
+import type { MultiplexSwitch } from './multiplexSwitch';
 
 const OPTIONS: ReadonlyArray<SegmentedOption<ReasoningEffort>> = REASONING_EFFORTS.map(
   (effort) => ({
@@ -23,6 +25,8 @@ export interface EffortSectionProps {
   scope: string;
   /** The effort the store holds for `scope`. */
   effort: ReasoningEffort;
+  /** The Multiplex switch under the levels; `null` draws no row. */
+  multiplex?: MultiplexSwitch | null;
   /** Lets the surrounding menu reach the selected segment with Up and Down. */
   controlRef?: React.Ref<HTMLDivElement>;
 }
@@ -31,9 +35,11 @@ export interface EffortSectionProps {
  * A choice applies immediately and keeps the menu open. The surrounding menu's vertical keys
  * visit this control as one stop; horizontal keys stay within its radio group.
  */
-export function EffortSection({ scope, effort, controlRef }: EffortSectionProps) {
+export function EffortSection({ scope, effort, multiplex, controlRef }: EffortSectionProps) {
   const labelId = React.useId();
   const helpId = useInfoTipId();
+  const multiplexLabelId = React.useId();
+  const multiplexHelpId = useInfoTipId();
   return (
     <div
       role="group"
@@ -43,7 +49,7 @@ export function EffortSection({ scope, effort, controlRef }: EffortSectionProps)
       onKeyDown={(event) => {
         if (
           ['ArrowLeft', 'ArrowRight', 'Home', 'End', ' '].includes(event.key) &&
-          (event.target as HTMLElement).closest('[role="radiogroup"]')
+          (event.target as HTMLElement).closest('[role="radiogroup"], [role="switch"]')
         )
           event.stopPropagation();
       }}
@@ -70,6 +76,26 @@ export function EffortSection({ scope, effort, controlRef }: EffortSectionProps)
         className="br-effort__control"
         data-testid="effort-control"
       />
+      {multiplex && (
+        <div className="br-effort__head br-effort__multiplex">
+          <span id={multiplexLabelId} className="br-effort__label">
+            {MODEL_COPY.multiplex}
+          </span>
+          <InfoTip
+            id={multiplexHelpId}
+            label={MODEL_COPY.multiplex}
+            help={multiplex.unavailable ?? MODEL_COPY.multiplexHelp}
+            data-testid="multiplex-info"
+          />
+          <Switch
+            checked={multiplex.on}
+            disabled={multiplex.unavailable !== null}
+            onCheckedChange={multiplex.set}
+            aria-labelledby={multiplexLabelId}
+            aria-describedby={multiplexHelpId}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -77,17 +103,17 @@ export function EffortSection({ scope, effort, controlRef }: EffortSectionProps)
 const MENU_ROW_SELECTOR =
   '[role="menuitem"]:not([data-disabled]), [role="menuitemradio"]:not([data-disabled]), [role="menuitemcheckbox"]:not([data-disabled])';
 
-/** An InfoTip's trigger: its glyph, or a badge it made focusable (`ui/info-tip.tsx`). */
-const INFO_TIP_TRIGGER_SELECTOR = '[data-slot="info-tip-trigger"]';
+/** An InfoTip's trigger (its glyph, or a badge it made focusable, `ui/info-tip.tsx`), and a switch. */
+const OTHER_STOP_SELECTOR = '[data-slot="info-tip-trigger"], [role="switch"]:not(:disabled)';
 
 /**
  * Radix menus visit only menu rows with Up and Down, and Tab leaves an open menu (Q2-50), so
  * anything else in a menu that takes focus is out of the keyboard's reach unless it joins that
- * order. This puts the selected effort segment and every InfoTip in the menu (the model menu's
- * "About this model" and "About effort" glyphs and its affiliation badge, whose help was
- * reachable by the pointer alone) among the rows in document order, and moves focus to them
- * before the radio group's own key handler can read Up or Down as a value change. Row to row
- * stays Radix's own move. A focus moved here is a script's, so it previews nothing (H1); Enter
+ * order. This puts the selected effort segment, the Multiplex switch and every InfoTip in the
+ * menu (the model menu's "About this model" and "About effort" glyphs and its affiliation badge,
+ * whose help was reachable by the pointer alone) among the rows in document order, and moves
+ * focus to them before the radio group's own key handler can read Up or Down as a value change.
+ * Row to row stays Radix's own move. A focus moved here is a script's, so it previews nothing (H1); Enter
  * or Space keeps the tip, and a screen reader hears its words through `aria-describedby`.
  */
 export function moveFocusAcrossMenuStops(
@@ -100,7 +126,7 @@ export function moveFocusAcrossMenuStops(
   const target = event.target as HTMLElement;
   const selected =
     control?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ?? null;
-  const extras = Array.from(menu.querySelectorAll<HTMLElement>(INFO_TIP_TRIGGER_SELECTOR));
+  const extras = Array.from(menu.querySelectorAll<HTMLElement>(OTHER_STOP_SELECTOR));
   if (selected) extras.push(selected);
   if (extras.length === 0) return;
   const rows = Array.from(menu.querySelectorAll<HTMLElement>(MENU_ROW_SELECTOR));

@@ -2,6 +2,7 @@ import '../bottom_menu/pickers.css';
 import './composer.css';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionClassification } from '../../api/types.gen';
+import type { SkillCatalogState } from '../skills/useSkillCatalog';
 import { useCommandSlot } from '../../shortcuts/commandSlots';
 import { cn } from '../../utils';
 import { Plus } from '../icons/app-icons';
@@ -55,6 +56,8 @@ export const PLUS_INSET_IN_CARD = 9;
 export interface ComposerPlusMenuProps {
   /** The focused chat; `null` on Home and `''` in a draft tab, which has not started. */
   sessionId: string | null;
+  /** The composer's one skill catalog, which the model menu's Multiplex switch shares. */
+  skillCatalog: SkillCatalogState;
   /**
    * The chat's ratcheted classification (`ChatInput`'s `sessionPrivacyTier`).
    * Not what an extension pairing is judged on: that is the bound model's tier,
@@ -107,6 +110,7 @@ export interface ComposerPlusMenuProps {
  */
 export function ComposerPlusMenu({
   sessionId,
+  skillCatalog,
   handOffKey,
   onAttachFiles,
   onQuoteFile,
@@ -164,6 +168,7 @@ export function ComposerPlusMenu({
   const lists = useToolsLists(sessionId, {
     open,
     segment: segment === 'add' ? null : segment,
+    skillCatalog,
     handOffKey,
     // "Show this chat's extensions" from elsewhere in the app.
     onOpenRequest: () => {

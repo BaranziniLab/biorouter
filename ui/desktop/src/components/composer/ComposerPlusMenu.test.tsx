@@ -7,6 +7,7 @@ import { COMPOSER_COPY } from './copy';
 import { askCommandSlot } from '../../shortcuts/commandSlots';
 import { menuKeys } from '../../test/menuKeys';
 import { TOOLTIP_DELAY_MS } from '../ui/Tooltip';
+import type { SkillCatalogState } from '../skills/useSkillCatalog';
 
 /**
  * ONE `+` with its counts on hover opening ONE popover (owner, 2026-11-13): the
@@ -113,6 +114,8 @@ const COPY = COMPOSER_COPY.plus;
 const named = (counts: string) => `${COPY.label}. Tools: ${counts}`;
 
 const handlers = {
+  // Only handed on to the skills list, a stand-in here.
+  skillCatalog: {} as SkillCatalogState,
   onAttachFiles: vi.fn(),
   onQuoteFile: vi.fn(),
   onInsertTrigger: vi.fn(),

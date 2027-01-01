@@ -5,6 +5,7 @@ import { SkillsPanel, useSkillPicker } from './BottomMenuSkillSelection';
 import { SKILLS_COPY, TOOLS_COPY } from './copy';
 import { SKILLS_COPY as SKILLS_VIEW_COPY } from '../skills/copy';
 import { writingBundle } from '../skills/bundleTestHelpers';
+import { useSkillCatalog } from '../skills/useSkillCatalog';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 
@@ -113,7 +114,7 @@ function serve(next: CatalogView) {
  */
 function BottomMenuSkillSelection({ sessionId }: { sessionId: string | null }) {
   const [open, setOpen] = React.useState(false);
-  const picker = useSkillPicker(sessionId, { open });
+  const picker = useSkillPicker(sessionId, { open, catalog: useSkillCatalog(sessionId) });
   return (
     <>
       <button
@@ -920,6 +921,15 @@ describe('BottomMenuSkillSelection built-in contexts', () => {
     expect(mocks.setSessionSkills).not.toHaveBeenCalled();
     // A Context the catalog lacks is still a key on Home: Settings writes it too.
     expect(screen.getByRole('option', { name: 'PowerPoint' })).not.toHaveAttribute('aria-disabled');
+    // With no key saved, each is at its default: on, and Multiplex off.
+    expect(screen.getByRole('option', { name: 'PowerPoint' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByRole('option', { name: 'Multiplex' })).toHaveAttribute(
+      'aria-selected',
+      'false'
+    );
   });
 
   it('never joins Disable all, which writes only the installed skills', async () => {

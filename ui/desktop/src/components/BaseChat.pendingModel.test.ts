@@ -222,6 +222,10 @@ describe('the actual pre-session accepted destination callback', () => {
       bindHeldChatModel,
       changeModel,
       adoptDraftReasoningEffort: vi.fn(),
+      getMultiplexDraft: () => true,
+      adoptMultiplexDraft: vi.fn(async () => {
+        calls.push('multiplex');
+      }),
       navigateToRoute,
       navigate: vi.fn(),
       terminalKey: 'origin-tab',
@@ -266,7 +270,8 @@ describe('the actual pre-session accepted destination callback', () => {
     h.resolveBind(true);
     expect(await submitted).toBe(true);
     expect(h.onAcceptedSession).toHaveBeenCalledExactlyOnceWith('actual-created-session');
-    expect(h.calls).toEqual(['create', 'bind', 'accepted', 'navigate']);
+    // The Multiplex switch of the unsent chat is saved before its first message goes.
+    expect(h.calls).toEqual(['create', 'bind', 'multiplex', 'accepted', 'navigate']);
     const navigation = h.navigateToRoute.mock.calls[0] as unknown as [
       unknown,
       string,

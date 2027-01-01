@@ -144,6 +144,14 @@ export const MODEL_COPY = {
   effortGroup: 'Effort',
   /** The Effort InfoTip's name reads "About effort". */
   aboutEffort: 'effort',
+  multiplex: 'Multiplex',
+  multiplexHelp:
+    'For a large task, many subagents work in stages, which uses more tokens. Off, it starts only when you ask for it or type /multiplex.',
+  /** In its InfoTip instead of the help, while the switch is disabled. */
+  multiplexNeedsAutonomous:
+    'Multiplex needs the Autonomous approval mode. Change Approval mode in Settings, under Chats, then start a new chat.',
+  /** In the chip's accessible name. */
+  multiplexOn: 'Multiplex on',
   aboutModel: 'this model',
   /** The menu's InfoTip beside the model's name, holding its raw id: "About the model id". */
   modelId: 'the model id',

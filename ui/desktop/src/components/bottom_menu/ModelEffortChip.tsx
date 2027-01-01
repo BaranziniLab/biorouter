@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import type { SessionClassification } from '../../api/types.gen';
 import type { PinnedModelView } from '../../hooks/chatStreamStore';
+import type { SkillCatalogState } from '../skills/useSkillCatalog';
 import type { PrivacyBasis } from '../../utils/sessionDecisions';
 import type { View, ViewOptions } from '../../utils/navigationUtils';
 import ModelsBottomBar from '../settings/models/bottom_bar/ModelsBottomBar';
@@ -22,6 +23,8 @@ export interface ModelEffortChipProps {
    * `draftReasoningScope(key)` before one (`store/reasoningEffort.ts`).
    */
   reasoningScope: string;
+  /** The composer's one skill catalog, for the Multiplex switch; absent, there is none. */
+  skillCatalog?: SkillCatalogState;
   /** The chat's own binding when it differs from the app-wide selection. */
   effectiveModel?: PinnedModelView;
   /** The chat's ratcheted classification (`ChatInput`'s `sessionPrivacyTier`). */
@@ -43,6 +46,7 @@ export interface ModelEffortChipProps {
 export function ModelEffortChip({
   sessionId,
   reasoningScope,
+  skillCatalog,
   effectiveModel,
   privacyTier,
   privacyBasis,
@@ -59,6 +63,7 @@ export function ModelEffortChip({
         privacyBasis={privacyBasis}
         setView={setView}
         reasoningScope={reasoningScope}
+        skillCatalog={skillCatalog}
         dictationDraftKey={dictationDraftKey}
         menuClearOf={menuClearOf}
         hideAlertPopover

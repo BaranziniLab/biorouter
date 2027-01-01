@@ -5,7 +5,7 @@ import { useConfig } from '../../ConfigContext';
 import { fetchSkillCatalog } from '../../skills/useSkillCatalog';
 import { cleanCreditText } from '../../baam/credits';
 import type { CatalogView } from '../../../api';
-import { CONTEXTS, contextConfigKey } from './contexts';
+import { CONTEXTS, contextConfigKey, contextIsOn } from './contexts';
 import { settingIdForConfigKey } from '../../../settings/registry.generated';
 
 /**
@@ -24,10 +24,10 @@ export function contextCredit(catalog: CatalogView | null, id: string): string |
 /**
  * The shipped skills, as toggles.
  *
- * ⚠ **Default ON, and absence means on.** `?? true` rather than `?? false`:
- * these load today and always have, so a user who has never opened this screen
- * must see no change. Reading a missing key as "off" would silently strip four
- * contexts from every existing install the moment this shipped.
+ * ⚠ **Default ON, and absence means on** (`contextIsOn`): these load today and
+ * always have, so a user who has never opened this screen must see no change.
+ * Reading a missing key as "off" would silently strip them from every existing
+ * install. Multiplex is the one that ships off.
  *
  * ⚠ **Enablement is a plain config key, deliberately NOT
  * `skills-config.json`'s `disabled[]`.** That array is honoured by
@@ -39,7 +39,6 @@ export function contextCredit(catalog: CatalogView | null, id: string): string |
  */
 export const ContextsSection = () => {
   const { config, upsert } = useConfig();
-  const values = (config ?? {}) as Record<string, unknown>;
   // Where each built-in came from (the owner's rule of 2026-11-27), read from the skills'
   // own front matter. The row has one glyph, so the line is its help's second sentence; the
   // help says less until the catalog arrives, and a failed read leaves it as it was. The
@@ -70,8 +69,6 @@ export const ContextsSection = () => {
   return (
     <>
       {CONTEXTS.map((context) => {
-        const stored = values[contextConfigKey(context.id)];
-        const enabled = typeof stored === 'boolean' ? stored : true;
         const credit = contextCredit(catalog, context.id);
         return (
           <SettingRow
@@ -82,7 +79,7 @@ export const ContextsSection = () => {
             controlId={`context-${context.id}`}
           >
             <Switch
-              checked={enabled}
+              checked={contextIsOn(config, context)}
               onCheckedChange={(checked) => handleToggle(context.id, checked)}
             />
           </SettingRow>

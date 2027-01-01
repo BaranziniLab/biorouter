@@ -15,6 +15,7 @@ const stubs: Record<string, string> = {
   liveContextWindow: `export const liveContextWindow = async () => null;`,
   ComposerChips: `export const ComposerChips = () => null;`,
   toolsLists: `export const useToolsLists = () => ({ shown: null, clearQueries: () => {} }); export const ToolsListPanel = () => null;`,
+  useSkillCatalog: `export const useSkillCatalog = () => ({});`,
   ModelEffortChip: `export const ModelEffortChip = () => null;`,
   ComposerFooter: `export const ComposerFooter = () => null;`,
   ComposerPlusMenu: `export const ComposerPlusMenu = () => null;`,

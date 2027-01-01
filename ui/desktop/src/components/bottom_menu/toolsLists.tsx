@@ -12,6 +12,7 @@ import {
   type KnowledgePicker,
 } from './BottomMenuKnowledgeSelection';
 import { SkillsPanel, useSkillPicker, type SkillPicker } from './BottomMenuSkillSelection';
+import type { SkillCatalogState } from '../skills/useSkillCatalog';
 
 /** The three tool lists the `+` popover switches between. */
 export type ToolsSegment = 'extensions' | 'skills' | 'knowledge';
@@ -65,6 +66,7 @@ export function useToolsLists(
   {
     open,
     segment,
+    skillCatalog,
     handOffKey,
     onOpenRequest,
   }: {
@@ -72,6 +74,8 @@ export function useToolsLists(
     open: boolean;
     /** Which list it shows, or `null` for one that is not a tool list. */
     segment: ToolsSegment | null;
+    /** The composer's one skill catalog, which the model menu's Multiplex switch shares. */
+    skillCatalog: SkillCatalogState;
     handOffKey?: string;
     /** The app asked to show this chat's extensions. */
     onOpenRequest?: () => void;
@@ -81,7 +85,10 @@ export function useToolsLists(
     open: open && segment === 'extensions',
     onOpenRequest,
   });
-  const skills = useSkillPicker(sessionId, { open: open && segment === 'skills' });
+  const skills = useSkillPicker(sessionId, {
+    open: open && segment === 'skills',
+    catalog: skillCatalog,
+  });
   const knowledge = useKnowledgePicker({ open: open && segment === 'knowledge' });
 
   const counts: ToolCounts = [

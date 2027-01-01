@@ -75,6 +75,16 @@ describe('splitLeadingCommand / joinLeadingCommand', () => {
     expect(splitLeadingCommand(' /bug x').command).toBeNull();
   });
 
+  it('claims /multiplex in any letter case, as the daemon does', () => {
+    for (const word of ['/multiplex', '/Multiplex', '/MULTIPLEX']) {
+      expect(splitLeadingCommand(`${word} x`)).toEqual({ command: 'multiplex', prose: 'x' });
+      expect(splitSentCommand(word)).toEqual({ command: 'multiplex', rest: '' });
+      expect(splitSentCommand(`${word}\nx`)).toEqual({ command: 'multiplex', rest: '\nx' });
+      expect(splitLeadingCommand(`${word}ed x`).command).toBeNull();
+      expect(splitSentCommand(`${word}ed x`).command).toBeNull();
+    }
+  });
+
   it('claims the command once: a second /bug is prose', () => {
     expect(splitLeadingCommand('/bug /bug x')).toEqual({ command: 'bug', prose: '/bug x' });
   });
@@ -113,7 +123,7 @@ describe('chipCommandOfInsert', () => {
 });
 
 describe('isChipCommand', () => {
-  it('names the registry, case-sensitively as the daemon does', () => {
+  it('names the registry', () => {
     expect(isChipCommand('bug')).toBe(true);
     expect(isChipCommand('Bug')).toBe(false);
     expect(isChipCommand('/bug')).toBe(false);

@@ -137,8 +137,11 @@ pages the catalog with `searchSkills` (no query), and pulls in one body with `lo
   `biorouter icon check <path> -o picture.png` checks one and draws it.
 - Open **Settings → Advanced → Contexts** for the default built-in contexts.
   They include Word, PowerPoint, Excel and PDF, `about-biorouter`, `develop-biorouter`,
-  `develop-biorouter-extension`, `develop-biorouter-skill`, `multiplex` (a large task
-  in stages with many subagents; `/multiplex <task>` always starts it) and **Knowledge**.
+  `develop-biorouter-extension`, `develop-biorouter-skill`, `multiplex` and **Knowledge**.
+  Multiplex works on a large task in stages with many subagents. It is off: it starts
+  only with `/multiplex <task>` or when the user asks for it. Switched on, under **Effort**
+  in the composer's model menu for one chat or here for every chat, it is also used for
+  large tasks nobody named it for.
   In a chat, check **Built-in contexts** in the composer's Skills list. The
   Knowledge bundle includes `knowledge-choose-a-format`, `knowledge-ingest-okf`,
   `knowledge-ingest-biookf`,
