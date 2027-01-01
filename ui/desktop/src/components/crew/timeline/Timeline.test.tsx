@@ -514,6 +514,8 @@ describe('the log', () => {
   });
 
   it('puts “New” on the day’s rule when the first unread message is the day’s first (Q2-53)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2027, 0, 1, 12, 0));
     const messages = [
       message({ id: 'a', sequence: 's1', at: new Date(2025, 5, 3, 9, 0) }),
       message({ id: 'b', sequence: 's2', at: new Date(2026, 8, 22, 9, 0), body: 'fresh' }),
@@ -532,7 +534,7 @@ describe('the log', () => {
     // end. A screen reader meets "New messages" once, right before the day.
     const band = document.querySelector<HTMLElement>(".crew-day-label[data-new='true']")!;
     expect(band).toHaveAttribute('role', 'separator');
-    expect(band).toHaveAccessibleName(/^(Today|Yesterday|\w+day, September 22)$/);
+    expect(band).toHaveAccessibleName('September 22, 2026');
     expect(within(band).getByText(timelineCopy.newLine)).toHaveClass('text-text-accent');
     expect(document.querySelector('.crew-new-divider')).toBeNull();
     expect(screen.getAllByRole('separator', { name: timelineCopy.newLineLabel })).toHaveLength(1);
