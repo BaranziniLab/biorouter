@@ -89,7 +89,8 @@ export function EffortSection({ scope, effort, multiplex, controlRef }: EffortSe
           />
           <Switch
             checked={multiplex.on}
-            disabled={multiplex.unavailable !== null}
+            // What is on can always be switched off: an open chat keeps its own approval mode.
+            disabled={multiplex.unavailable !== null && !multiplex.on}
             onCheckedChange={multiplex.set}
             aria-labelledby={multiplexLabelId}
             aria-describedby={multiplexHelpId}

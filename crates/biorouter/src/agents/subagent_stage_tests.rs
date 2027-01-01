@@ -231,7 +231,7 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
         stage.note().unwrap(),
         format!(
             "2 subagents: 1 answered (paper 07), 1 failed again (paper 11). Report what \
-             failed again as not done.{GO_ON}"
+             failed again as not done, unless it got further.{GO_ON}"
         )
     );
 

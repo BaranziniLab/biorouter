@@ -26,7 +26,7 @@ const ENDS: [(&str, &str); 6] = [
     ("answered", ""),
     ("incomplete", RETRY),
     ("error", RETRY),
-    ("failed again", " Report what failed again as not done."),
+    ("failed again", " Report what failed again as not done, unless it got further."),
     ("blocked", " Answer a blocked one in a new call with the whole brief, or ask the user, \
                  unless you have done so."),
     ("stopped", " Leave a stopped one, unless the user asks for it."),

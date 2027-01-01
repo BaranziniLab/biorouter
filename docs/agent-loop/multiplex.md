@@ -16,11 +16,11 @@ It is off, and starts only when you ask for it:
   /multiplex Check every page in docs/ against the code, and list what is wrong.
   ```
 
-- **Ask for it in words**, such as "use Multiplex for this". The model then loads the steps.
+- **Ask for it in words**, such as "use Multiplex for this". The model then loads the steps, which needs the Skills capability. The command works without it.
 
 However large a task is, no model starts Multiplex by itself. That holds for every model, so a chat behaves the same whichever one it uses.
 
-**Switch it on** to have the model use it for large tasks without being asked. The switch is under **Effort** in the composer's model menu. It holds for that chat. A new chat starts with it off, unless Settings has it on. The same switch is under Built-in contexts in the composer's Skills list, and **Settings → Advanced → Contexts** has the one for every chat that has not set its own. While it is on, the steps go to the model beside your message, and it still does small tasks directly.
+**Switch it on** to have the model use it for large tasks without being asked. The switch is under **Effort** in the composer's model menu. It holds for that chat. A new chat starts with it off, unless Settings has it on. The same switch is under Built-in contexts in the composer's Skills list. Before the first message that list sets the default instead, as **Settings → Advanced → Contexts** does: it holds for every chat that has not set its own. While it is on, the steps go to the model beside your message, and it still does small tasks directly.
 
 With the command, the steps and your task go to the model in one message, with any quoted text, and a [compaction](compaction-preservation-marker.md) keeps that message. Pictures go beside it, and a compaction may summarize them. Steps that the model loaded because you asked in words are an ordinary tool result, which a compaction may summarize.
 
@@ -42,7 +42,7 @@ With the command, the steps and your task go to the model in one message, with a
    ends your work.
    ```
 
-5. The model goes on in the same turn. It compares the answers with its list, starts a piece again once that failed or came back undone, and has other subagents check the result. Then it starts the next stage, or answers.
+5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each try gets further, and has other subagents check the result. Then it starts the next stage, or answers.
 
 Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist.
 
@@ -52,10 +52,10 @@ What a message, Stop or a limit does during the wait, and how a long answer is s
 
 | In the count | What happened | What the model is asked to do |
 |---|---|---|
-| answered | It ended by itself. That does not say the piece is done: the answer may name a part that is not | Read the answer, and start what is left again once |
+| answered | It ended by itself. That does not say the piece is done: the answer may name a part that is not | Read the answer, and start what is left again while each try gets further |
 | incomplete | A limit stopped it, or it ended without a closing answer. What it had is kept | Start it again once, and smaller |
 | error | It failed, or gave no sign of work for too long | Start it again once |
-| failed again | A piece with the same name had already ended unfinished earlier in this turn, and none has answered since | Report it as not done |
+| failed again | A piece with the same name had already ended unfinished earlier in this turn, and none has answered since | Report it as not done, unless it got further |
 | blocked | It returned a question | Answer it in a new call, or ask the user |
 | stopped | It was stopped: by a person, a monitor, or the chat's agent | Leave it, unless the user asks for it |
 

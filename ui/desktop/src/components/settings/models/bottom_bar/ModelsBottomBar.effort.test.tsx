@@ -526,14 +526,17 @@ describe('the Multiplex switch', () => {
     expect(chip).not.toHaveTextContent('Multiplex');
   });
 
-  it('is disabled with its reason outside Autonomous mode, and the chip does not name it', async () => {
+  it('can only be switched off outside Autonomous mode, and the chip does not name it', async () => {
     mocks.config = { BIOROUTER_MODE: 'smart_approve' };
     serve(true);
+    const user = userEvent.setup();
     const { chip, toggle, plusRow } = await open();
     await waitFor(() => expect(plusRow).toHaveTextContent('true'));
-    expect(toggle).toBeDisabled();
     expect(toggle).toHaveAccessibleDescription(MODEL_COPY.multiplexNeedsAutonomous);
     expect(chip).not.toHaveTextContent('Multiplex');
+    await user.click(toggle);
+    await waitFor(() => expect(plusRow).toHaveTextContent('false'));
+    expect(toggle).toBeDisabled();
   });
 
   it('is disabled when the catalog lists no Multiplex', async () => {
