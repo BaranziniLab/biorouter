@@ -1,6 +1,6 @@
 # Subagents
 
-> **What this is.** A guide to subagents — the temporary biorouter instances the main agent spawns to run a task in isolation — covering how to invoke them in natural language, configure them with a workflow file, control their extensions and return mode, and what they are forbidden to do.
+> **What this is.** A guide to subagents — the temporary biorouter instances the main agent spawns to run a task in isolation — covering how to invoke them in natural language, configure them with a workflow file, control their extensions, how their answers come back, and what they are forbidden to do.
 > **Status:** Current.
 > **Audience:** end users
 
@@ -20,14 +20,14 @@ To use subagents, ask biorouter to delegate tasks using natural language. biorou
 4. **Delegate complex work**: "Research quantum computing developments and summarize findings"
 5. **Control extension access**: "Create a subagent with only the developer extension to refactor the code"
 
-You can run multiple subagents sequentially or in parallel.
+You can run multiple subagents sequentially or in parallel. For a large task the agent works in stages: it starts one subagent per piece, waits for all of them, and then starts the next stage or checks the results. [Multiplex](multiplex.md) describes how a stage runs, and [the playbook](multiplex-playbook.md) how to cut a task into good pieces.
 
 | Type | Description | Example phrasing | Example request |
 |------|-------------|------------------|---------|
 | **Sequential** (Default) | Tasks execute one after another | "first...then", "after" | `"First analyze the code, then generate documentation"` |
 | **Parallel** | Tasks execute simultaneously | "parallel", "simultaneously", "at the same time", "concurrently" | `"Create three HTML templates in parallel"` |
 
-> **Note.** If a subagent fails or times out (5-minute default), you will receive no output from that subagent. For parallel execution, if any subagent fails, you get results only from the successful ones.
+> **Note.** A subagent that fails does not go missing. Once all of them have ended, the agent gets one count that names each one and how it ended, for example answered, incomplete, error or stopped ([every ending](multiplex.md#how-a-run-can-end)). A subagent that a limit stopped reads as incomplete and keeps its last words. The agent is asked to start an unfinished piece again once, and to report it as not done if it fails again in the same turn.
 
 ## Watching a subagent work
 
@@ -50,13 +50,20 @@ Two things open a tab when the subagent starts, instead of leaving it in the bac
 - **You ask for one.** Ask the agent to let you watch a subagent in its own tab, and it passes a `placement` (`tab`, `split` or `window`) on the spawn.
 - Choose **Settings → Chats → Open tabs automatically → Always** to request a background tab for each new subagent (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default).
 
-Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **Never** choice for **Open tabs automatically** described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
+Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **Never** choice for **Open tabs automatically** described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told when a tab it asked for did not open, so it does not tell you one did.
 
 A background subagent still carries its `subagent` badge, so when you open it from the side panel or from History, its tab shows which chat it belongs to.
 
-### When the parent ends without collecting a result
+### How the answers come back
 
-The chat that started a subagent collects its result (with `workspace_watch` or `workspace_read_conversation`) before it gives its final answer. If its model ends a reply without doing that, the turn reminds it, at most twice a turn. After that the turn stops asking and collects the results itself: it shows "Waiting for 1 subagent this chat started ('…'). Its result is added here when ready; Stop stops it.", waits, adds each result to the chat as it arrives, and then asks the model once more with the results in front of it, so its final answer uses them. This needs no one at the keyboard, so a scheduled or command-line run still ends with its answer. A structured final output the model wrote before the results were collected is not shown, because it was written without them; the one it writes after is the turn's answer. A message you send while the turn waits ends the wait, is answered in the same turn, and starts the two reminders over. Stop ends the wait and stops the subagents. Only when the turn has nothing it can wait for (a subagent busy in a later turn of its own) does it end the way the action limit ends a turn, and that subagent's result is added to the chat when it arrives. Before this bound, a model that kept answering "Done." was reminded for as long as the turn lasted.
+The agent starts its subagents and ends its reply. The turn stays open: it shows "Waiting for 1 subagent this chat started ('…'). Its result is added here when ready; Stop stops it.", adds each answer to the chat when it is ready, and adds one count after the last. Then the agent goes on with the answers in front of it, so its final answer uses them. Waiting costs no model call.
+
+- **Nobody has to be at the keyboard.** A scheduled or command line run also ends with its answer.
+- **A message you send while the turn waits** ends the wait and is answered in the same turn. The agent first sees a count of what has come so far, if anything has. The other answers are added when it ends its reply again.
+- **Stop** ends the wait and stops the subagents. What they left stays in their own chats.
+- **A structured final output** that the model wrote before the answers were in is not shown, because it was written without them. The one it writes after is the turn's answer.
+- **A long answer** is shortened, and it ends with the call that returns it whole. Each answer may take about 15,000 bytes, and less when the answers of a stage would not fit together in the model's window.
+- **When a limit ends the turn itself**, such as the action limit, the turn still collects what its subagents return, but there is no further reply that uses it. Send a message to go on.
 
 ### The subagent tab
 
@@ -75,7 +82,7 @@ Three things you can do from that tab:
 
 - **Watch.** Read the transcript as it streams. You are not interrupting anything.
 - **Steer.** Type into the tab's ordinary composer. While the child's turn is running, the composer works as in any running chat: Enter queues your message for when the turn ends, and Cmd+Enter (Ctrl+Enter on Windows and Linux), or **Add now** on a queued message, injects it into the running turn as a mid-turn correction ("stop at step 3 and summarise"). Between turns Enter starts a new turn. Either way it is labelled in the transcript as a **direct user message**, permanently.
-- **Stop.** The line's Stop control cancels the child's turn. The parent's tool call then resolves promptly, carrying whatever the child had produced — it is not left hanging. What it resolves *as* depends on how far the child got: a child stopped mid-tool-call, with no text to show for it, comes back `incomplete`; a child that had already written a summary returns that summary and can still be labelled `completed`, because the envelope is classified from the transcript rather than from the fact of the cancellation. Do not read `completed` as proof the child finished on its own.
+- **Stop.** The line's Stop control ends the child's run. If the chat that started it is waiting, it gets what the child had produced, marked `incomplete`, and its count lists the child as stopped. The agent does not start a stopped subagent again unless you ask for it. A child that had finished before you pressed Stop stays `completed`.
 
 > **Watch is the only one of the three in a browser.** On a page served by `biorouter serve` the tab has no composer and no Stop: steering and stopping a subagent need proof that a person acted, which only the desktop application holds. The tab says so in place of both controls rather than refusing on click — see [Browser access](../deployment/browser-access.md#what-a-browser-can-and-cannot-do).
 
@@ -108,7 +115,7 @@ Stopping a chat stops its subagents. A plain Stop in the chat that started them 
 
 A sentence names a subagent by its role when it has one ('data loader'), as the side panel does, and by its task only when it has no role.
 
-Stop-and-Send in the parent (sending a correction while its turn runs) leaves the subagents running, because the next turn keeps supervising them, and so does cancelling a tool approval. After a monitor's stop, the parent's turn waits up to 30 seconds (`BIOROUTER_MONITOR_STOP_SETTLE_SECS`) for the subagents to stop, so it can collect what each had done, and names any that had not stopped by then. See [A stop stops the chat's subagents](decision-models.md#a-stop-stops-the-chats-subagents).
+Stop-and-Send in the parent (sending a correction while its turn runs) leaves the subagents running, because the next turn collects their answers, and so does cancelling a tool approval. After a monitor's stop, the parent's turn waits up to 30 seconds (`BIOROUTER_MONITOR_STOP_SETTLE_SECS`) for the subagents to stop, so it can collect what each had done, and names any that had not stopped by then. See [A stop stops the chat's subagents](decision-models.md#a-stop-stops-the-chats-subagents).
 
 ### When the child needs your permission
 
@@ -140,7 +147,7 @@ It is a cap on the burst, not a running total of open tabs. Each slot is release
 When you ask the agent to organise a larger piece of work into stages (plan, research, implementation, verification, testing and so on), it can declare a phase plan with the `workspace_orchestrate` tool and start each subagent inside a phase. Two spawn parameters carry this:
 
 - **`phase`** names the phase the subagent works in. A spawn into a phase the plan does not have, or one already completed or skipped, is refused before anything is created. Results handed off from earlier phases are added to the subagent's instructions, so a later phase starts from what an earlier one found.
-- **`role`** is a short label for what the subagent does ("reviewer", "data loader"), at most 40 characters. It is the subagent's title in the side panel and on its tab.
+- **`role`** names the piece the subagent owns ("paper 07", "check of table 2"), at most 40 characters. It is the subagent's title in the side panel, on its tab, and in the count the agent gets when a stage has ended.
 
 The side panel, `biorouter session subagents` and the terminal pane then show the plan with each phase's progress: how many of its subagents are done, running, quiet or failed. A phase may carry a decision gate, which holds every phase after it until a decision model is confident the phase met its goal, or until you pass or skip it; the agent cannot change, remove or skip a gate. A phase may also carry monitors that every subagent spawned into it starts with. See [Orchestration phases](orchestration-phases.md) for how phases are declared, gated, completed and handed off.
 
@@ -186,29 +193,18 @@ Prompt:
 "Use 2 subagents to create hello.html with 'Hello World' content and goodbye.html with 'Goodbye World' content in parallel"
 ```
 
-Illustrative tool output — an example of the shape you get back, not a recorded transcript:
+What the agent gets back, as an example of the shape and not a recorded transcript. Each call returns at once, one call per subagent:
 
-```json
-{
-  "execution_summary": {
-    "total_tasks": 2,
-    "successful_tasks": 2,
-    "failed_tasks": 0,
-    "execution_time_seconds": 16.2
-  },
-  "task_results": [
-    {
-      "task_id": "create_hello_html",
-      "status": "success",
-      "result": "Successfully created hello.html with Hello World content"
-    },
-    {
-      "task_id": "create_goodbye_html", 
-      "status": "success",
-      "result": "Successfully created goodbye.html with Goodbye World content"
-    }
-  ]
-}
+```text
+Subagent started in the background (session `20261102_7`). Its answer is added here after you
+end your reply, unless it is stopped or Biorouter restarts.
+```
+
+After the agent has ended its reply, each answer arrives with its status, its text and the files it names. One count closes the stage:
+
+```text
+2 subagents: 2 answered (hello.html, goodbye.html). Go on with the user's task: a piece an
+answer left undone, the next stage, or your final answer.
 ```
 
 ### Workflows
@@ -383,23 +379,24 @@ Subagents use the following pre-configured settings, but you can override any de
 
 | Parameter | Default | How to customize |
 |-----------|---------|------------------|
-| **Max turns** | 25 | Use natural language or set `BIOROUTER_SUBAGENT_MAX_TURNS` |
-| **Timeout** | 5 minutes | Request longer timeout in your prompt |
+| **Max turns** | 25 | Set `BIOROUTER_SUBAGENT_MAX_TURNS` for all subagents, or ask for another thinking effort for one |
+| **Thinking effort** | `normal` | Ask for `quick` or `deep`. `quick` also halves the max turns, `deep` doubles them |
+| **Time** | No limit on a whole run. A subagent that gives no sign of work for 65 minutes is stopped and reads as an error. The limit is longer when an extension or a coding agent allows longer calls. It does not apply to a model on this computer | Follows `BIOROUTER_CONFIRMATION_TIMEOUT_SECS`, because a subagent that waits for your approval is silent too. With `0`, approval cards wait for ever and there is no limit |
 | **Extensions and capabilities** | The chat's own, as they are when the subagent starts | Ask for one to be added or left out (see [Extension control](#extension-control)) |
 | **Skills and Contexts** | The chat's own, as they are when the subagent starts | Ask for one to be turned on or off for the subagent (see [Skills and Contexts](#skills-and-contexts)) |
 | **Model** | The default worker model, or the parent's model when none is set | Choose a default worker model in Settings, or name another chat model in your prompt (see [Model control](#model-control)) |
-| **Return mode** | All subagent information provided in main session | Specify how much detail you want in your prompt |
+| **What comes back** | The subagent's final message, with its status and the files it names | Say in your prompt what the answer should hold (see [What comes back](#what-comes-back)) |
 
 ### Customizing settings in prompts
 
 You can override any default by including the setting in your natural language request. For example:
 
 ```text
-"Use subagents to analyze code, limit each to 5 turns"
+"Use subagents with quick thinking effort to list every place that reads this setting"
 ```
 
 ```text
-"Use a research subagent with 30 turns and 20-minute timeout to investigate quantum computing trends"
+"Use a research subagent with deep thinking effort to investigate quantum computing trends"
 ```
 
 **Environment variable:** Set [`BIOROUTER_SUBAGENT_MAX_TURNS`](../configuration/environment-variables.md#session-management) to change the default max turns for all subagents.
@@ -474,7 +471,7 @@ The agent can change them for one subagent with `add_skills` and `remove_skills`
 
 Which model a subagent runs on is decided in this order:
 
-1. **A model the spawn names.** You can ask for another model in your prompt, and biorouter passes it to the subagent as a provider, model or temperature override. A named provider or model always wins. A provider named without a model runs on that provider's own default model. The agent is told which chat providers are set up on this computer, and a spawn that names one that is not set up is refused before the subagent is created, with the names of the ones that are.
+1. **A model the spawn names.** You can ask for another model in your prompt, and biorouter passes it to the subagent as a provider, model, temperature or thinking effort override. A named provider or model always wins. A provider named without a model runs on that provider's own default model. The agent is told which chat providers are set up on this computer, and a spawn that names one that is not set up is refused before the subagent is created, with the names of the ones that are.
 2. **The default worker model**, when one is set. It is optional and nothing is set by default. Choose it in **Models > In use > Default worker model**, or with `biorouter configure` (Settings, then Default Worker Model). It is the model a subagent runs on when the agent names none, typically a lighter or more token-efficient model than the chat's own. It is stored as `BIOROUTER_WORKER_PROVIDER` and `BIOROUTER_WORKER_MODEL`, and both must be set for it to apply.
 3. **The model of the chat that started it**, which is how every subagent ran before the default worker model existed.
 
@@ -484,20 +481,16 @@ The default worker model replaced lead/worker mode, in which a lead model answer
 
 The model must be a chat model. A [decision model](decision-models.md) (any `baseten_decision` or `ollama_decision` model) answers a yes/no, choice or score question about the text it is sent and cannot carry out a task, so a spawn that would run on one is refused before the subagent is created. The check is made on the provider the subagent would really run on, so it also covers one that would inherit a decision model, although a decision chat never runs tools and so never spawns one today. The refusal tells the agent to give the subagent a chat model, or to call `decisions__decide`, which asks a decision model its questions about each item and returns the answers.
 
-### Return mode control
+### What comes back
 
-Choose how much information biorouter provides from its subagents in your main session.
-
-**Full details (default):** See all tool executions and reasoning steps.
+The chat that started a subagent gets its final message, not its work. The whole run stays in the subagent's own chat, which you can open from the side panel. So say in your request what the answer should hold:
 
 ```text
-"Create a subagent to debug this issue - I want to see the full investigation process"
+"Create a subagent to debug this issue. Report every step you tried and what each one showed"
 ```
 
-**Summary only:** Get just the final result to keep your conversation clean.
-
 ```text
-"Use a subagent to research this topic and summarize the key findings"
+"Use a subagent to research this topic and give me the five key findings with their sources"
 ```
 
 ## `subagent_status` was removed
@@ -508,10 +501,10 @@ If a prompt, skill or workflow of yours names `subagent_status`, this section is
 |---|---|
 | list (no `handle`) | `workspace_list { scope: "all", include_subagents: true, parent_session_id: "<me>" }` |
 | poll one (`handle`) | `workspace_read_conversation { session_id, view: "summary" }` |
-| block (`wait: true`) | `workspace_watch { session_ids: [...], timeout_s }` |
+| block (`wait: true`) | Nothing to call. The agent ends its reply and the turn waits. For another chat's work, `workspace_watch { session_ids: [...], timeout_s }` |
 | cancel (`cancel: true`) | `workspace_close { session_id, scope: "turn" }` |
 
-The background *handle* mechanism itself is unchanged, and every spawn now uses it: a `subagent` call always returns the child's session id immediately instead of blocking the parent's turn, and the parent collects the result with the tools above. What changed is the identifier: the child's **session id** is now what every one of these tools takes, in place of the old handle id.
+The background *handle* mechanism itself is unchanged, and every spawn now uses it: a `subagent` call always returns the child's session id immediately instead of blocking the parent's turn, and the turn adds the answer after the parent ends its reply. What changed is the identifier: the child's **session id** is now what every one of these tools takes, in place of the old handle id.
 
 ## Security constraints
 
@@ -585,6 +578,8 @@ re-enabling the feature never revisits an existing row.
 
 ## Related documentation
 
+- [Multiplex](multiplex.md): how a stage of subagents runs, how runs can end, the limits and the code.
+- [The Multiplex playbook](multiplex-playbook.md): how to split a large task, write a brief, check the results and stop.
 - [Workspace Control capability](../extensions/built-in/workspace.md) — the extension that advertises the spawn tool, plus the cross-session tools this page's migration table points at.
 - [Orchestration phases](orchestration-phases.md): declaring a phase plan, spawning into phases, and handing results forward.
 - [Chat summary rail](../desktop-ui/chat-summary-rail.md): the side panel that lists a chat's subagents.

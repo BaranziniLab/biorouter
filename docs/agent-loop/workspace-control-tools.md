@@ -62,7 +62,7 @@ This page uses the bare names for readability.
 
 ## One worked sequence
 
-Every tool below is documented in isolation, but they are meant to compose. This is the common four-call shape — find the target, delegate, park, verify — with complete argument objects. Each argument is the one the corresponding section describes; nothing here is a shortcut the tools do not offer.
+Every tool below is documented in isolation, but they are meant to compose. This is the common shape (find the target, delegate, end the reply, verify) with complete argument objects. Each argument is the one the corresponding section describes; nothing here is a shortcut the tools do not offer.
 
 **1. Find out what is already running**, so the delegation does not duplicate work in flight:
 
@@ -83,17 +83,13 @@ Every tool below is documented in isolation, but they are meant to compose. This
 }
 ```
 
-Every spawn from the agent loop runs in the background and returns immediately with a handle message naming the child's **session id**. That is the id every subsequent call takes, not the handle id. Without `placement` (or `visible: true`) no tab opens: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always.
+Every spawn from the agent loop runs in the background and returns immediately with a message naming the child's **session id**. That is the id every subsequent call takes, not the handle id. Without `placement` no tab opens: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always.
 
-**3. Park until it finishes**, instead of polling:
+**3. End the reply.** There is nothing to call. The turn stays open, Biorouter waits for the child, adds its answer to the chat and then a count of what came back, and the model goes on in the same turn. [Multiplex](multiplex.md#how-one-stage-runs) describes the wait and the count.
 
-```json
-{ "session_ids": ["<child session id>"], "mode": "all", "timeout_s": 300 }
-```
+`workspace_watch` is for conversations this chat did not start as subagents. To look at a subagent while the model still has other work, use `workspace_read_conversation`.
 
-A timeout is not an error. If the reply says nothing finished, the child is still running and the same call can be repeated; if it adds the "no daemon attached" second line, the ids resolved as `Unknown` and it was never established that they had started.
-
-**4. Verify what the child actually did**, rather than trusting its summary:
+**4. Verify what the child actually did**, rather than trusting its answer:
 
 ```json
 { "session_id": "<child session id>", "view": "tool_calls", "last": 100, "max_chars": 60000 }
@@ -101,7 +97,7 @@ A timeout is not an error. If the reply says nothing finished, the child is stil
 
 `view: "tool_calls"` is the only view that shows the child's effects on the repo; `last` and `max_chars` are the two controls the clip message names when the projection is cut.
 
-A fan-out is the same sequence with step 2 issued several times in one assistant message and step 3 taking every child id at once.
+A stage of many children is the same sequence with step 2 issued once per piece, all in one assistant message. Step 3 waits for all of them, and the count names the ones that did not finish.
 
 ---
 
@@ -178,8 +174,10 @@ A single text block whose first line is `Session {id} ({name}, {SessionType})`, 
 
 - **`transcript`** — user-visible messages only (anything with `metadata.user_visible == false` is dropped). Each line is `[{Role}] `, then `(injected: {ProvenanceKind}) ` when the message carries provenance, then the content, with tool payloads collapsed to `<tool call: …>` and `<tool result: {id}>` stubs.
 - **`tool_calls`** — correlated pairs across the range: `→ [{id}] {readable request}` and `← [{id}] ok: {first 400 chars}` or `← [{id}] error: {e}`. Empty range yields `No tool calls in range.`
-- **`summary`** — `Working dir: …`, `Messages: N`, then `--- First ---` with the first three messages and `--- Last ---` with the last three, both rendered through the transcript projection.
+- **`summary`** — `Working dir: …`, `Messages: N`, then `--- First ---` with the first three messages and `--- Last ---` with the last three, both rendered through the transcript projection. For a finished subagent of this chat it holds the subagent's whole answer, and a read that returned all of it counts as collecting the answer, so it is not added again when the reply ends. After a restart the chat that started the subagent reads its last messages uncut, because they are then the only copy of the answer.
 - **`spawn_context`** — the text of the first message whose provenance kind is `SpawnContext`.
+
+Every view of a subagent of this chat that is still running ends with how long it has run, and with the note that its answer is added when this chat ends its reply.
 
 ### The `max_chars` cap is pagination, not the size mechanism
 
@@ -187,7 +185,7 @@ When the projection exceeds `max_chars` it is cut and the reply appends `… [cl
 
 ### When to reach for it
 
-`view: "tool_calls"` is the one that answers "what did that agent actually *do* to my repo", and it is what the extension's own instructions tell the model to use to verify a subagent — because the parent only ever receives the child's final summary. `view: "summary"` for a cheap digest, `spawn_context` to recover the instructions a child was started with.
+`view: "tool_calls"` is the one that answers "what did that agent actually *do* to my repo", and it is what the extension's own instructions tell the model to use to verify a subagent — because the parent only ever receives the child's final answer. `view: "summary"` for a cheap digest, `spawn_context` to recover the instructions a child was started with.
 
 ---
 
@@ -372,13 +370,13 @@ Requires the daemon. Calls `services.stop_agent` (cancel plus evict). The **sess
 
 ### When to reach for it
 
-`turn` is the one to reach for to stop a runaway — including a background subagent, whose own start message recommends exactly `workspace_close { scope: "turn" }`. `agent` only when the instance itself needs to go (a wedged agent, a provider change that must not wait for the next turn). `tab` is cosmetic.
+`turn` is the one to reach for to stop a runaway, including a background subagent: `workspace_close { scope: "turn" }` with the child's session id. `agent` only when the instance itself needs to go (a wedged agent, a provider change that must not wait for the next turn). `tab` is cosmetic.
 
 ---
 
 ## `workspace_watch`
 
-Parks until named conversations finish. This is the tool that replaces polling; the extension's instructions say so explicitly ("never poll workspace_read_conversation"). Read-only.
+Parks until named conversations finish. This is the tool that replaces polling; the extension's instructions say so explicitly ("never poll workspace_read_conversation"). Read-only. It is not how a chat collects the subagents it started: for those the model ends its reply, and the turn waits for them without a tool call ([Multiplex](multiplex.md)).
 
 ### Arguments
 
@@ -414,7 +412,7 @@ When the wait is shortened the reply says so, naming **both** numbers:
 ```text
 (Waited 50s of the 270s requested: this turn's transport ends a single tool call
 at 50s, so the wait was shortened to return this status instead of failing.
-Watch again to keep waiting — the completions above are not repeated.)
+Another watch does not repeat the completions above.)
 ```
 
 Repeated bounded watches are therefore the intended pattern for multi-minute
@@ -456,7 +454,7 @@ Terminal events are `TurnFinished` and `TurnError`; a lagged broadcast receiver 
 Nothing finished:
 
 ```text
-No conversation finished within 120s. Still running: a, b. They keep running — watch again or read them later.
+No conversation finished within 120s. Still running: a, b. They keep running.
 ```
 
 plus, when any id resolved as `Unknown`, a second line saying no daemon is attached so whether they had started could not be checked — "some of these may never have been running". That distinction between *still running* and *we could not tell* is deliberate; do not read the first form as evidence of work in progress.
@@ -471,11 +469,13 @@ Still running: {ids}
 Read a completed conversation with workspace_read_conversation (view:"summary" for its outcome, view:"tool_calls" for what it did).
 ```
 
+For a finished subagent of this chat the reply also carries its answer. An answer over 3,000 characters is cut there with `… [shortened]`, and the reply says that it is added again when the model ends its reply.
+
 A timeout is not an error in either form.
 
 ### When to reach for it
 
-After `workspace_send_prompt { mode: "turn" }` without a wait, whose result text names it. To collect the subagents it started, a chat ends its reply instead, and a watch that returns while one of them still runs says so. `mode: "all"` when you need every one of them; `mode: "any"` to react to the first result.
+After `workspace_send_prompt { mode: "turn" }` without a wait, whose result text names it, or for any other conversation whose end the model needs to know. To collect the subagents it started, a chat ends its reply instead, and a watch that returns while one of them still runs says so. `mode: "all"` when you need every one of them; `mode: "any"` to react to the first result.
 
 ---
 
@@ -614,7 +614,7 @@ The phase plan of a staged delegation. One tool with an `action`, because the pl
 
 - `plan`: a missing title on a new plan, no phases or more than 12, an id that is not a slug or appears twice, a dependency that is not an earlier phase or is the phase itself, a text over its bound, or a revision that drops a phase which already ran subagents. With `fresh:true`, a plan that still has an open phase, which the refusal names.
 - `start` on a completed or skipped phase.
-- `complete` on a phase that is already completed or skipped, and, as the barrier, on a phase with any subagent queued, running or being cancelled. That refusal lists the active subagents and the `workspace_watch` call (`mode: "all"`) that waits for them. It is also refused when a subagent was recorded into the phase after its subagents' states were read, and while a `subagent` call into the phase has not returned (a background child not yet registered, or a blocking child still running), or when one began while the call ran.
+- `complete` on a phase that is already completed or skipped, and, as the barrier, on a phase with any subagent queued, running or being cancelled. That refusal lists the active subagents and tells the agent to end its reply to collect them, or to stop them with `workspace_close`. It is also refused when a subagent was recorded into the phase after its subagents' states were read, and while a `subagent` call into the phase has not returned (a background child not yet registered, or a blocking child still running), or when one began while the call ran.
 - Any action but `plan` and `read` on a chat with no plan, and any unknown phase id, which is answered with the plan's phase ids.
 - Gates bind the agent, whoever set them ([Decision gates](orchestration-phases.md#decision-gates)). `plan` is refused when it changes or removes a stored gate ("Phase "build" already has a gate, and a revision cannot change or remove a gate. …"), drops an open gated phase, changes an open gated phase's title, goal or kind, moves a phase ahead of the open gate it waits for, or declares a gate below 0.50. `start`, a spawn and `complete` as `completed` are refused on a phase an earlier open gate holds, with the hold named. `complete` as `skipped` is refused on a gated phase unless the person's skip stands, as `completed` while it stands, and as `completed` after the gate failed every attempt ("Phase "build"'s gate failed all 3 attempts, so the phase cannot be completed through it. … Nothing was changed.").
 - A gate or phase monitor whose model this chat may not use: "Phase "build"'s gate cannot be answered in this chat: …. Declare it without that model, or ask the person to set a decision model this chat may use. Nothing was changed." and "Phase "build"'s monitor 'Off task' cannot run in this chat: …. Nothing was changed." A check that cannot be made just then is accepted with a note instead. A plan changed by the person while its additions were checked: "This chat's plan changed while its gates and monitors were being checked, so they were not checked against the plan as it is now. Call action "plan" again. Nothing was changed."
@@ -681,7 +681,7 @@ The one spawn tool, advertised by this extension under its pre-existing bare nam
 
 > **Advertised here, dispatched elsewhere.** The agent loop intercepts the call before it reaches the extension (`is_spawn_tool_call` in `agent.rs`), because dispatch needs the parent's `TaskConfig` — provider, extensions, working dir — which only `Agent::dispatch_tool_call` holds. The extension's own `call_tool` arm exists but returns `` `subagent` is dispatched by the agent loop, not by this extension ``, and is reachable only if that interception is ever removed. If you see that string in a transcript, the interception is broken.
 
-This is also why `subagent` works in a terminal `biorouter session` with no `workspace` extension enabled: `Agent::reply` → `prepare_tools_and_prompt` → `list_tools` → `ensure_spawn_extension` loads a restricted delegation surface for any session where delegation is permitted. That surface is `subagent`, `workspace_orchestrate`, `workspace_monitor`, `workspace_list`, `workspace_send_prompt`, `workspace_watch`, `workspace_read_conversation` and `workspace_close`, so the parent can plan phases, put decision-model monitors on its children, watch, collect and stop them, and find and write into other conversations it can see. It does not include tool mutation (`workspace_set_tools`), session creation (`workspace_open`) or the preview panel.
+This is also why `subagent` works in a terminal `biorouter session` with no `workspace` extension enabled: `Agent::reply` → `prepare_tools_and_prompt` → `list_tools` → `ensure_spawn_extension` loads a restricted delegation surface for any session where delegation is permitted. That surface is `subagent`, `workspace_orchestrate`, `workspace_monitor`, `workspace_list`, `workspace_send_prompt`, `workspace_watch`, `workspace_read_conversation` and `workspace_close`, so the parent can plan phases, put decision-model monitors on its children, read and stop them, and find, watch and write into other conversations it can see. Collecting needs no tool: the turn waits when the parent ends its reply. It does not include tool mutation (`workspace_set_tools`), session creation (`workspace_open`) or the preview panel.
 
 ### Arguments
 
@@ -695,38 +695,40 @@ This is also why `subagent` works in a terminal `biorouter session` with no `wor
 | `remove_extensions` | string[] | — | Extensions or capabilities to take away from this child. Always allowed; a name the child would not hold and Biorouter does not ship refuses the spawn and lists what it would hold. |
 | `add_skills` | string[] | — | Skills or Contexts (skill or bundle names) to turn on for this child. The child's `workspace_skills/v1` starts as a copy of the chat's, and these merge into it (an add beats a remove). |
 | `remove_skills` | string[] | — | Skills or Contexts to turn off for this child. An unknown skill name in either field refuses the spawn and lists the names that work. |
-| `settings` | object | — | `{ provider, model, temperature }` overrides. |
+| `settings` | object | — | `{ provider, model, temperature, effort }` for this one child. `effort` is the thinking effort. `quick` also halves the child's action limit and `deep` doubles it; left out, the child thinks at normal effort. The chat's own effort is not passed on. |
 | `visible` | bool | unset | Not offered to the model any more; a call that sends it still works. `true` asks for a tab. Unset means no tab: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`). `false` runs it with no tab and no badge. With Open tabs automatically set to Never, no tab opens even for `true`: the user gets a notification instead. |
 | `placement` | string | `"tab"` | `tab` \| `split` \| `window`, validated before a session is created. Passing it with `visible` unset asks for a tab. |
 | `phase` | string | — | A phase id from the chat's `workspace_orchestrate` plan. Checked before a child session exists; an unknown or closed phase is refused. In a chat with no plan it is not used, and the receipt says so. Checked again when the child is recorded into the phase, before it runs: a phase closed or dropped in between, or a plan that has meanwhile reached its 64 subagents, refuses the spawn and deletes the new child session. The child receives the hand-offs that phase depends on. See [Orchestration phases](orchestration-phases.md). |
-| `role` | string | — | A short label for what the child does, shown beside it on every surface. Control characters are dropped and it is cut at 40 characters. |
+| `role` | string | — | The piece the child owns ("paper 07", "check of table 2"). It names the child on every surface and in the count the parent gets when the stage has ended. Control characters are dropped and it is cut at 40 characters. |
 | `preset` | string | — | `no_tools`, `only_extensions` or `read_only`: fixes what the child can use for its whole run, and nothing can be added to it later (`subagent_presets.rs`). `no_tools` holds no tool at all (only the structured-output tool, when a sub-workflow declares a response); `only_extensions` holds exactly the extensions `extensions` names from this chat's live roster, and of Biorouter's `platform__*` tools only the one that reads back its own oversized results; `read_only` holds only tools graded read-only, Developer's `text_editor` for `view` alone, and loses Biorouter Copilot, the Biorouter Browser, Code Execution, app control, Crew and Workspace Control whole. Applied after the privacy filter, so it only takes away and never changes the tier. A contradiction is refused before anything is created and ends "Nothing was started.": `no_tools` with an `extensions` list that names anything, `add_extensions` or `add_skills`; `only_extensions` without `extensions`, with `add_extensions`, naming one this chat does not hold, naming Workspace Control or Crew, or with `add_skills` unless Skills is named in `extensions`. See [Presets](subagents.md#presets-a-reviewer-an-allowlist-a-verifier). |
 | `monitors` | object[] | — | At most 4 decision-model monitors the child starts with, as `workspace_monitor` takes them, stored as monitors this chat's agent set. Checked against this chat's tier before anything is created; a refusal names the monitor and ends "Nothing was started." The child also starts with copies of this chat's "also watch subagents" monitors, a sub-workflow's monitors and its phase's. A sub-workflow that declares an `orchestration_plan` cannot be spawned. |
 | `background` | bool | — | Kept for persisted workflows. A spawn from the agent loop is always background, whatever is passed. |
 
 ### Concurrency limits
 
-Three separate bounds, all env-tunable:
+Four separate bounds, all env-tunable:
 
 | Limit | Default | Variable | Effect at the limit |
 |---|---|---|---|
-| Total in flight (queued + running) | 64 | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` | The spawn is **refused** with `Subagent limit reached: …` |
+| Total in flight (queued + running) | 64 | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` | The spawn is **refused** with `Not started: 64 subagents are running or queued. …`, which tells the agent to end its reply and start it then, or, when none of them is this chat's, to do the piece itself or report it as not done |
 | Concurrently running | 8 | `BIOROUTER_SUBAGENT_MAX_CONCURRENT` | The spawn **queues** on a semaphore |
+| Waiting for a place to run | 56 | `BIOROUTER_SUBAGENT_MAX_PENDING` | The spawn has already answered, so the child **ends as an error** that reads `Subagent queue full: …`. At the defaults the total of 64 is reached first; raising that total alone does not make the queue longer |
 | Visible tabs per parent | 4 | `BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS` | The spawn is **downgraded to background**, never refused |
 
 The tab cap is claimed and checked under one lock (`VisibleChildGuard::try_claim`), because subagent dispatch is deliberately excluded from the tool-dispatch semaphore and a parallel fan-out would otherwise all read zero and all claim. The slot is released when the child's run ends, so a parent that spawns four, waits, and spawns four more gets tabs both times — it bounds the burst, not the total.
 
-A downgraded child is told to the parent through `ChildVisibility::parent_note`, appended to the tool result: `No tab was opened: 4 subagent tabs are open already, which is the limit.` The announce-only case, the background default and a child with no desktop window attached each get their own note in the same place. `visible: false` alone gets no note, because it is what the caller asked for.
+A downgraded child is told to the parent through `ChildVisibility::parent_note`, appended to the tool result: `No tab was opened: 4 subagent tabs are open already, which is the limit.` The announce-only case and a window that did not take the request each get their own note in the same place. Where nobody asked for a tab there is no note.
 
 ### Returns
 
-A spawn from the agent loop always takes the background path (`handle_subagent_tool` forces it), so it answers at once with a receipt that says how the answer arrives, plus `structured_content` carrying the handle snapshot. The blocking shape (the subagent result envelope, with the visibility note appended) remains only for a caller that does not force background.
+A spawn from the agent loop always takes the background path (`handle_subagent_tool` forces it), so it answers at once with a message naming the child's session, plus `structured_content` carrying the handle snapshot. The blocking shape (the subagent result envelope, with the visibility note appended) remains only for a caller that does not force background.
 
 ```text
-Subagent started in the background (session `…`). Its answer is added here after you end your reply, unless it is stopped or Biorouter restarts.
-
-No tab was opened: it is listed in the side panel.
+Subagent started in the background (session `…`). Its answer is added here after you end your
+reply, unless it is stopped or Biorouter restarts.
 ```
+
+The answer itself comes later, as a message in the parent's chat: the child's status, its final text, and the files it names. When the last one is in, a count names every child and how it ended ([How a run can end](multiplex.md#how-a-run-can-end)).
 
 Every workspace tool takes the child's **session id**, not the registry handle id.
 
@@ -742,7 +744,7 @@ A second, smaller point on the same path: the `annotate_tab` badge frame **is** 
 
 ### When to reach for it
 
-Delegation with a fresh context window. The parent receives only the final summary, which is why the instruction block pairs it with `workspace_read_conversation view: "tool_calls"` to verify what the child really did. For parallel work, issue several `subagent` calls in the same assistant message.
+Delegation with a fresh context window. The parent receives only the final answer, which is why the instruction block pairs it with `workspace_read_conversation view: "tool_calls"` to verify what the child really did. For parallel work, issue one `subagent` call per piece in the same assistant message and end the reply. [The Multiplex playbook](multiplex-playbook.md) has worked examples.
 
 ---
 
@@ -752,7 +754,7 @@ The renderer accepts **six** GUI commands, and `WorkspaceCommand.cmd` in `worksp
 
 > **`activate_tab` has no production emitter.** Its only occurrences in `crates/` are the `FOCUS_STEALING_CMDS` list it belongs to, a doc comment, and one unit test. `workspace_open` always sends `open_tab` and relies on the reducer's dedupe rule to focus an existing session, so nothing constructs an `activate_tab` frame. The renderer's handler is live and correct; it is simply never reached today. Treat it as reserved vocabulary, not as a capability — and do not document a "focus an existing tab" frame as something an agent can trigger.
 
-Two names are retired and pinned as such by `RETIRED_TOOL_NAMES`: `subagent_status` and `workspace_spawn_subagent`. Neither is a live tool; documentation or a prompt that mentions either is describing a surface that no longer exists. `subagent_status`'s list mode became `workspace_list`'s `parent_session_id` / `only_subagents` filters, and its wait mode became `workspace_watch`.
+Two names are retired and pinned as such by `RETIRED_TOOL_NAMES`: `subagent_status` and `workspace_spawn_subagent`. Neither is a live tool; documentation or a prompt that mentions either is describing a surface that no longer exists. `subagent_status`'s list mode became `workspace_list`'s `parent_session_id` / `only_subagents` filters, and its wait mode became `workspace_watch` for other conversations and the wait at the end of a reply for the chat's own subagents.
 
 `PENDING_TOOLS` is empty, which asserts the stronger claim that no tool is currently advertised ahead of its handler.
 
@@ -763,6 +765,7 @@ Two names are retired and pinned as such by `RETIRED_TOOL_NAMES`: `subagent_stat
 
 ## Related documentation
 
+- [Multiplex](multiplex.md): how a stage of subagents runs, what the model is told, and how a run can end.
 - [Session metadata contract](session-metadata-contract.md) — the ID, kind, parent and subagent-run identity every one of these tools resolves against.
 - [Orchestration phases](orchestration-phases.md): the plan `workspace_orchestrate` edits, the barrier, the hand-offs, and how each interface shows a plan.
 - [Workspace control](workspace-control.md) — the task-oriented guide: laying work out across tabs, panes and windows, and the caps you meet in practice.

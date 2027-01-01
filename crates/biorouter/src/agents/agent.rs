@@ -18394,15 +18394,13 @@ impl Agent {
                         .enter(crate::agents::loop_phase::LoopPhase::SupervisionWait);
                     let mut collected_any = false;
                     let mut steered = false;
-                    stage.room = boxed_off_frame(|| self.stage_room(
+                    stage.measured(boxed_off_frame(|| self.stage_room(
                         &session_config.id,
                         &conversation,
                         &system_prompt,
                         native_tools,
                     ))
-                    .await
-                    // Not measured: the start of each, with the call that gives it whole.
-                    .unwrap_or(0);
+                    .await);
                     // The wait adds to the chat, and a signature does not hold for that.
                     if signed_replay_context.take().is_some() {
                         conversation = crate::conversation::without_bedrock_reasoning(&conversation);

@@ -83,9 +83,9 @@ Closes a conversation down at one of three scopes. `tab` closes its GUI tab only
 
 ### `workspace_watch`
 
-Parks until one (or all) of the named conversations finishes its current turn, and reports why it ended. This is what the agent should use after starting background work — never a polling loop.
+Parks until one (or all) of the named conversations finishes its current turn, and reports why it ended. This is what the agent should use to wait for another conversation, never a polling loop. To collect the subagents it started, it ends its reply instead, and the turn waits for them.
 
-> "Tell me as soon as any of those three background jobs is done." → `workspace_watch { session_ids: ["…", "…", "…"], mode: "any" }`
+> "Tell me as soon as any of those three chats is done." → `workspace_watch { session_ids: ["…", "…", "…"], mode: "any" }`
 
 You can wait on up to 32 sessions per call. The default in-turn wait is 120 seconds and the maximum is 270 seconds. If it times out, the sessions keep running and the agent can watch again.
 
@@ -118,7 +118,9 @@ A tab opens at spawn only when one is asked for or the setting below is on:
 - **`placement`** (`tab`, `split` or `window`) asks for a tab in that place.
 - **Settings → Chats → Open tabs automatically → Always** requests a background tab for each new subagent. It is stored as `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` and is **off** by default.
 
-**Never** under **Open tabs automatically** ([Focus etiquette](#focus-etiquette)) wins over both: with it on you get a notification instead of a tab. The parent is told when no tab opened, so it never tells you about one that did not. The parent still receives only the child's final summary, which is why it will often follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md).
+**Never** under **Open tabs automatically** ([Focus etiquette](#focus-etiquette)) wins over both: with it on you get a notification instead of a tab. The parent is told when a tab that was asked for did not open, so it never tells you about one that did not.
+
+The child's answer needs no further call. The parent ends its reply, Biorouter waits, adds the child's final answer to the chat, and the parent goes on. With many children it also gets a count that names each one and how it ended. The parent receives the answer and not the work, which is why it may follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md), and for many children at once in [Multiplex](../../agent-loop/multiplex.md).
 
 ### `workspace_orchestrate`
 
@@ -172,7 +174,7 @@ Mutations are also announced live: the target tab gets a toast when another agen
 
 Tabs the agent opens, including a subagent's tab when one opens at spawn, open **in the background**: they never steal the composer you are typing into. A subagent opens no tab at all unless one was asked for or Open tabs automatically is set to Always; see [`subagent`](#subagent).
 
-If you would rather not have tabs appear at all, choose **Settings → Chats → Open tabs automatically → Never**. With it on, the daemon downgrades every focus-stealing frame (`open_tab`, `open_window`, `activate_tab`) to a notification naming the conversation, and tells the model no tab was opened so it cannot claim otherwise. The work still runs; open it from the chat's side panel or from History when you want it. It also overrides a spawn's explicit `visible: true` or `placement`. The setting is stored as `WORKSPACE_ANNOUNCE_ONLY` and is **off** by default.
+If you would rather not have tabs appear at all, choose **Settings → Chats → Open tabs automatically → Never**. With it on, the daemon downgrades every focus-stealing frame (`open_tab`, `open_window`, `activate_tab`) to a notification naming the conversation, and tells the model no tab was opened so it cannot claim otherwise. The work still runs; open it from the chat's side panel or from History when you want it. It also overrides a spawn's explicit `placement`. The setting is stored as `WORKSPACE_ANNOUNCE_ONLY` and is **off** by default.
 
 When subagents do open tabs at spawn, there is a second limit: at most **4** children *running at once* get a tab from the same parent (`BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS` to change it). A fan-out of ten spawns with tabs asked for is not a tab storm: the fifth child onward runs in the background, is listed in the chat's side panel and in History under its parent, and is readable with `workspace_read_conversation`. A spawn is never refused for this reason, and the parent is told which children did not get a tab.
 
@@ -211,6 +213,8 @@ Workspace Control operates the live workspace. [Chat Recall](chat-recall.md) sea
 
 ## Related documentation
 
+- [Multiplex](../../agent-loop/multiplex.md): how a chat runs many subagents in stages.
+- [The Multiplex playbook](../../agent-loop/multiplex-playbook.md): how to split a large task, with six worked examples.
 - [Workspace control](../../agent-loop/workspace-control.md) — the how-to companion to this page: arranging tabs, panes and windows, delegating, the caps you will meet, and the terminal path.
 - [Workspace Control tool reference](../../agent-loop/workspace-control-tools.md) — the developer-facing contract for these tools: exact arguments, defaults and clamps, every refusal string, and the two places a tool reports success it did not earn.
 - [Subagents](../../agent-loop/subagents.md) — the side panel and the subagent tab, steering a child, the fan-out cap, and the `subagent_status` migration note.

@@ -311,7 +311,6 @@ mod tests {
             .build();
 
         assert!(prompt.contains("your first action is `todo__todo` (action: \"write\")"));
-        assert!(prompt.contains("Use `workspace__workspace` (action: \"watch\") to wait"));
         assert!(!prompt.contains("`todo__todo_write`"));
         assert!(!prompt.contains("`workspace_watch`"));
     }

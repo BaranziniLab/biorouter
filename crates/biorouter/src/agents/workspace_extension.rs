@@ -1031,16 +1031,6 @@ fn read_conversation_summary(
             collection: Some(collection),
         };
     }
-    if background_generation_is_pending(&handle) {
-        summary.push_str(&format!(
-            "\n\nBackground subagent is still running ({}s elapsed). {OWN_ANSWER_NOTE}",
-            handle.elapsed().as_secs()
-        ));
-        return ConversationProjection {
-            body: summary,
-            collection: None,
-        };
-    }
     ConversationProjection {
         body: summary,
         collection: None,
@@ -2254,6 +2244,10 @@ impl WorkspaceClient {
         } else {
             None
         };
+        // Asked before the transcript loads, so that a run which ends in between is not
+        // called running beside its result.
+        let working = background_subagent_for(caller_session_id, &args.session_id)
+            .filter(|child| background_generation_is_pending(child));
         let session = self
             .context
             .session_manager
@@ -2294,6 +2288,13 @@ impl WorkspaceClient {
             "Session {} ({}, {:?})\n\n{}",
             session.id, session.name, session.session_type, body
         );
+        // In every view, and never clipped.
+        if let Some(child) = working.filter(|_| projection.collection.is_none()) {
+            rendered.push_str(&format!(
+                "\n\nBackground subagent is still running ({}s elapsed). {OWN_ANSWER_NOTE}",
+                child.elapsed().as_secs()
+            ));
+        }
         // A result too long for one reply still counts: the large-response handler
         // saves all of it to a file and names the file in the reply.
         if let Some(collection) = projection.collection.filter(|_| body_fully_returned) {
@@ -5171,7 +5172,7 @@ impl WorkspaceClient {
         if completed.is_empty() {
             report.push_str(&format!(
                 "No conversation finished within {}s. Still running: {}. \
-                 They keep running; watch again or read them later.\n",
+                 They keep running.\n",
                 timeout.as_secs(),
                 bounded_session_id_list(still_running)
             ));
@@ -5229,14 +5230,12 @@ impl WorkspaceClient {
         // #110: say when the wait was shorter than the one asked for, and why.
         // A caller that is not told will read "still running" after 60 s as the
         // answer to the 270-second question it asked, and either give up on a
-        // subagent that is working fine or start polling transcripts. Naming the
-        // effective wait is what makes "watch again" the obvious next move.
+        // subagent that is working fine or start polling transcripts.
         if let Some(requested) = clamped_from {
             report.push_str(&format!(
                 "\n(Waited {}s of the {}s requested: this turn's transport ends a single \
                  tool call at {}s, so the wait was shortened to return this status instead \
-                 of failing. Watch again to keep waiting — the completions above are not \
-                 repeated.)",
+                 of failing. Another watch does not repeat the completions above.)",
                 timeout.as_secs(),
                 requested.as_secs(),
                 timeout.as_secs(),
@@ -5257,8 +5256,7 @@ struct ParkOutcome {
     steered: bool,
 }
 
-/// Said to a chat that looks at a subagent of its own which still runs. In a watch it
-/// stands under "watch again or read them later", which is for other conversations.
+/// Said to a chat that looks at a subagent of its own which still runs.
 const OWN_ANSWER_NOTE: &str = "For the answer of a subagent you started, end your reply \
                                instead of watching or reading again: it is added here.";
 
@@ -7963,8 +7961,8 @@ pub(crate) mod tests {
         assert!(report.contains("50s"), "the effective wait: {report}");
         assert!(report.contains("600s"), "and the one asked for: {report}");
         assert!(
-            report.to_lowercase().contains("watch again"),
-            "and the move that follows from it: {report}"
+            report.contains("Another watch"),
+            "and that one more is possible: {report}"
         );
         assert!(
             !report.to_lowercase().contains("timed out")
@@ -14720,9 +14718,26 @@ pub(crate) mod tests {
         // The chat that started it is told here, and where it reads it, how to get
         // the answer. One that was not read its subagents again and again.
         assert!(text.contains(OWN_ANSWER_NOTE), "got: {text}");
-        let session = c.context.session_manager.get_session(&child, true).await;
-        let read = read_conversation_summary("caller", &child, &session.unwrap(), &[]).body;
-        assert!(read.contains(OWN_ANSWER_NOTE), "got: {read}");
+        for view in [None, Some("summary"), Some("tool_calls")] {
+            let args = serde_json::json!({"session_id": child, "view": view});
+            let read = c
+                .call_tool(
+                    "workspace_read_conversation",
+                    args.as_object().cloned(),
+                    test_meta(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let read = read.content[0].as_text().unwrap().text.clone();
+            assert!(read.contains(OWN_ANSWER_NOTE), "{view:?}: {read}");
+        }
+        // And nothing beside it says the opposite.
+        let steered = watch_note("caller", &[&child], true);
+        assert!(steered.contains(STEERED_WATCH_NOTE), "{steered}");
+        for said in [text, steered] {
+            assert!(!said.to_lowercase().contains("watch again"), "{said}");
+        }
     }
 
     /// The SAME regression in the DAEMON configuration, which is the normal
@@ -18603,18 +18618,18 @@ pub(crate) mod tests {
     /// tab: subagents run in the background and show in the side panel.
     #[test]
     fn no_text_here_claims_a_spawned_subagent_opens_a_tab() {
+        let spawn = crate::agents::subagent_tool::create_subagent_tool(&[]);
         for text in [
             INSTRUCTIONS,
             DELEGATION_IS_NOT_THIS_TOOL,
             ORCHESTRATE_DESCRIPTION,
+            spawn.description.as_deref().unwrap(),
         ] {
             for claim in ["opens a tab the user can watch", "is a visible tab"] {
                 assert!(!text.contains(claim), "{claim:?} in {text}");
             }
         }
         assert!(DELEGATION_IS_NOT_THIS_TOOL.contains("side panel"));
-        let spawn = crate::agents::subagent_tool::create_subagent_tool(&[]);
-        assert!(spawn.description.unwrap().contains("side panel"));
     }
 
     // ---------------------------------------------------------------------

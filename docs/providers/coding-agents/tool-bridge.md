@@ -354,7 +354,7 @@ Stop, without the hooks manager a `PreToolUse` rewrite cannot be collected, and 
 | `PreToolUse` hook rewrites | Applied and then **re-judged**. The hooks have already run inside the inspector pass, so their `updatedInput` is collected and applied, and every inspector except the hook one re-runs on the rewritten arguments — otherwise a hook would be a hole straight through the security and permission gates, which only ever saw what the child's model asked for. The rewrite is taken scoped to this call's own request id, because the staging buffer is per session and bridged calls run concurrently. |
 | Host file containment | The built-in policy and admitted extension configuration determine the surface. ⚠ The bridge no longer adds a Developer-specific working-directory jail: the editor used to be confined to the session working directory here and nowhere else, which stopped nothing once `developer__shell` was bridged beside it (a child holding a shell reads the same path by typing `cat`) and only made the editor stricter under these two providers than under every other one. Containment is therefore what it is on the ordinary path — `.biorouterignore`, the secret guard, the inspectors and the permission mode — not a second jail on one tool. Granting an ordinary extension is not an OS sandbox for that extension's process. There is no process-global Auto-mode relaxation for another route or session to inherit. |
 | `.biorouterignore`, vault, session working directory | Whatever BioRouter's dispatcher and inspectors already enforce, because BioRouter is the process executing the tool. A `{{vault:NAME}}` in the arguments is resolved on the leaf dispatch path, after the call has been judged and immediately before it runs — the same position the agent's own path uses, so the inspectors and the user's hooks never see the decrypted secret. |
-| Cancellation | The grant passes its request-scoped child token to `dispatch_tool_call`. Both Stop and lease revocation therefore reach parking Workspace/Knowledge calls; delegated background children have their own visible session and cancellation route so they can survive one provider invocation while the parent continues supervising them. |
+| Cancellation | The grant passes its request-scoped child token to `dispatch_tool_call`. Both Stop and lease revocation therefore reach parking Workspace/Knowledge calls; delegated background children have their own visible session and cancellation route so they can survive one provider invocation while the parent's turn waits for them. |
 
 ⚠ **The inspector pass is why this is not a thin proxy onto `ExtensionManager`.**
 `POST /agent/call_tool` *is* that thin proxy, and its own comment records the cost: it bypasses the
@@ -704,15 +704,15 @@ in a task-local for the duration of the call, readable as
 nothing is holding a socket open. `workspace_watch` reads it, shortens its wait,
 and **says both numbers** — the effective wait and the one that was asked for —
 because a caller told only "still running" after 50 s will read that as the answer
-to its 270-second question, and either abandon a subagent that is working fine or
+to its 270-second question, and either abandon a conversation that is working fine or
 fall back to polling transcripts, which is the behaviour the tool exists to
 replace. Coding-agent subagent delegation returns a visible background child
-session immediately. The outer BioRouter agent has an exit gate: while any such
-child is running it injects a supervision continuation instead of accepting a
-final answer. Claude Code or Codex must call `workspace_watch` and
-`workspace_read_conversation` until the child finishes. This crosses provider
-invocation timeouts without detaching the work from the parent lifecycle, and a
-user can steer or stop the child from its tab or the CLI throughout.
+session immediately. When the reply ends, the outer Biorouter agent waits for
+those children, adds their answers, and asks Claude Code or Codex to go on with
+them in front of it. The coding agent calls nothing to collect them. This crosses
+provider invocation timeouts without detaching the work from the parent
+lifecycle, and a user can steer or stop the child from its tab or the CLI
+throughout.
 
 **And a parked tool must be cancellable.** With the deadline raised, a
 `workspace_watch` can legitimately hold the child's request for 270 seconds, so

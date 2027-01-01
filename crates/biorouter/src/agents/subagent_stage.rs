@@ -19,10 +19,11 @@ const ARTIFACTS_MAX: usize = 20;
 
 const RETRY: &str = " Start each unfinished one again, once. Make it smaller if a limit stopped \
                      it. Skip it if another has done its piece.";
-/// How a run can end, in the order of the count, and what to do about it.
+/// How a run can end, in the order of the count, and what to do about it. An answer may
+/// say that its piece is not done, so a run that gave one is not called completed.
 #[rustfmt::skip]
 const ENDS: [(&str, &str); 6] = [
-    ("completed", ""),
+    ("answered", ""),
     ("incomplete", RETRY),
     ("error", RETRY),
     ("failed again", " Report what failed again as not done."),
@@ -39,7 +40,7 @@ pub(super) struct Stage {
     /// The titles a count has named as not finished.
     failed: HashSet<String>,
     /// The bytes the answers still to come may take together.
-    pub(super) room: usize,
+    room: usize,
     shortened: bool,
 }
 
@@ -86,6 +87,12 @@ impl Stage {
         (stage, Some(note))
     }
 
+    /// As a wait begins: the room this chat has now. One that could not be measured
+    /// leaves what there was, and no answer is cut for it.
+    pub(super) fn measured(&mut self, room: anyhow::Result<usize>) {
+        self.room = room.unwrap_or(self.room);
+    }
+
     fn open(&self) -> Vec<Arc<BackgroundSubagent>> {
         let mut children = list_for_session(&self.parent);
         children.retain(|child| !self.counted.contains(&run(child)));
@@ -94,7 +101,7 @@ impl Stage {
 
     /// Whether a run ended without its answer and no count has said so.
     pub(super) fn has_gap(&self) -> bool {
-        let gap = |child: &Arc<_>| how_it_ended(child).is_some_and(|end| end != "completed");
+        let gap = |child: &Arc<_>| how_it_ended(child).is_some_and(|end| end != "answered");
         self.open().iter().any(gap)
     }
 
@@ -178,7 +185,10 @@ impl Stage {
             parts.push(format!("{working} still running"));
             advice.push_str(" The rest are added when you end your reply.");
         } else {
-            advice.push_str(" Go on with the user's task: the next stage, or your final answer.");
+            advice.push_str(
+                " Go on with the user's task: a piece an answer left undone, the next stage, or \
+                 your final answer.",
+            );
         }
         let (total, parts) = (open.len(), parts.join(", "));
         let plural = if total == 1 { "" } else { "s" };
@@ -200,7 +210,7 @@ fn how_it_ended(child: &Arc<BackgroundSubagent>) -> Option<&'static str> {
     let settled = |_: &TerminalGeneration| !child.has_unsettled_generation();
     let result = child.terminal_generation().filter(settled)?.result;
     Some(match result.status {
-        SubagentStatus::Completed => "completed",
+        SubagentStatus::Completed => "answered",
         _ if result.cancelled || result.stopped_by_monitor.is_some() => "stopped",
         status => status.as_str(),
     })

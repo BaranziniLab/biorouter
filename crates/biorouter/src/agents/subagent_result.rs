@@ -57,9 +57,8 @@ impl SubagentStatus {
 /// The word a child opens its final message with when it stopped to ask.
 ///
 /// A subagent's only return channel is its last text message, so the status has
-/// to be read back out of it. The contract is stated in two places the child
-/// actually reads (`prompts/subagent_system.md` and the `SUMMARY_INSTRUCTIONS`
-/// block appended to every ad-hoc spawn) and parsed by [`blocked_question`].
+/// to be read back out of it. The contract is stated in the prompt every child reads
+/// (`prompts/subagent_system.md`) and parsed by [`blocked_question`].
 pub const BLOCKED_MARKER: &str = "BLOCKED";
 
 /// Leading/trailing ornament a model wraps an opening marker in: `**BLOCKED:**`,
@@ -757,7 +756,11 @@ pub fn result_line(message: &Message) -> Option<String> {
         _ => ("finished", "error"),
     };
     let title = from.from_session_name.as_deref().unwrap_or_default();
-    let why = result[why].as_str().unwrap_or_default();
+    // A limit's stop has no error: what stopped the run opens its summary.
+    let opening = (result["summary"].as_str())
+        .filter(|_| ended == "stopped early")
+        .and_then(|summary| summary.lines().next());
+    let why = result[why].as_str().or(opening).unwrap_or_default();
     Some(
         format!("Subagent {ended}: {title}\n{why}")
             .trim_end()
@@ -909,7 +912,7 @@ mod tests {
             "{text}"
         );
     }
-    use crate::conversation::message::Message;
+    use crate::conversation::message::{Message, MessageProvenance};
     use rmcp::model::CallToolRequestParams;
     use serde_json::json;
 
@@ -974,6 +977,28 @@ mod tests {
             assert!(r.summary.contains("Found 3 of the 5 files."), "{code}");
             assert!(!r.summary.contains("Shall I continue?"), "{code}");
         }
+    }
+
+    /// A surface that prints text has no row to open, so its line says what stopped the run.
+    #[test]
+    fn the_printed_line_names_the_limit_that_stopped_a_run() {
+        let c = conv(vec![
+            Message::assistant().with_text("Found 3 of the 5 files."),
+            Message::assistant().with_text("I've reached my limit. Shall I continue?"),
+        ]);
+        let result = SubagentResult::from_run(&c, None, stopped(TurnStopReason::TurnLimit));
+        let json = serde_json::to_string_pretty(&result).unwrap();
+        let mut message = Message::user().with_text(format!("Delegated subagent part 1:\n{json}"));
+        message.metadata.provenance = Some(MessageProvenance {
+            kind: ProvenanceKind::AgentInjection,
+            from_session_id: Some("child".into()),
+            from_session_name: Some("part 1".into()),
+        });
+        assert_eq!(
+            result_line(&message).unwrap(),
+            "Subagent stopped early: part 1\nStopped by a limit (turn_limit) after 25 actions, \
+             before it finished."
+        );
     }
 
     /// A usage limit speaks in a notice only the person sees, so the last

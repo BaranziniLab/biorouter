@@ -21,6 +21,7 @@
 //! | `held:<name>` | waits for a permit of [`ChildLedger::gate`], then answers |
 //! | `tells:<name>:<chars>:<word>` | answers in prose of about `<chars>`, `<word>` in its middle |
 //! | `table:<name>:<chars>:<word>` | the same as rows of figures, which hold more tokens |
+//! | `asks:<name>` | says whether its run has somebody to ask |
 //! | `fail:<name>` | the provider returns an execution error |
 //! | `silent:<name>` | ends on a tool call, never emitting text |
 //! | `nest:<name>` | tries to spawn a subagent of its own, then reports back |
@@ -222,6 +223,13 @@ impl ScriptedSubagentProvider {
                 Ok(Message::assistant().with_text(format!(
                     "child {name} done. {half}The word is {word}. {half}"
                 )))
+            }
+            "asks" => {
+                let who = match biorouter::user_surface::no_human_surface() {
+                    true => "nobody",
+                    false => "somebody",
+                };
+                Ok(Message::assistant().with_text(format!("child {name} has {who} to ask")))
             }
             "fail" => Err(ProviderError::ExecutionError(format!(
                 "scripted provider failure for child {name}"

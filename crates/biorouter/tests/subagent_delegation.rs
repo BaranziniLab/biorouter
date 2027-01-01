@@ -492,6 +492,27 @@ async fn a_single_subagent_runs_and_returns_its_own_summary() {
     assert_eq!(h.ledger.distinct_started(), vec!["ok:solo".to_string()]);
 }
 
+/// SUB: a parent that runs where nobody can be asked starts a subagent that has nobody to
+/// ask either. It waited there on a card that no one would ever see.
+#[tokio::test]
+#[serial_test::parallel(subagent_queue)]
+async fn a_subagent_has_nobody_to_ask_where_its_parent_has_nobody() {
+    for (watched, said) in [(true, "somebody to ask"), (false, "nobody to ask")] {
+        let h = harness(vec![call("one", Call::piece("one", "asks:one"))]).await;
+        let turn = drain(&h.agent, &h.session_id);
+        let turn = match watched {
+            true => turn.await,
+            false => biorouter::user_surface::without_human_surface(turn).await,
+        };
+        turn.expect("turn completes");
+        let answer = child_named(&h, "one")
+            .result()
+            .expect("it answered")
+            .summary;
+        assert_eq!(answer, format!("child one has {said}"));
+    }
+}
+
 /// The side panel's source of truth, end to end: once a batch has finished, the
 /// roster lists every child with the status its run ended in, each child's row
 /// carries its durable spawn and outcome records (so the status survives a
@@ -1378,11 +1399,11 @@ async fn assert_the_answer_came_to_the_parent(
     assert_eq!(
         stored_counts(h).await,
         [
-            "1 subagent: 1 completed (lone). Go on with the user's task: the next stage, or \
-             your final answer."
+            "1 subagent: 1 answered (lone). Go on with the user's task: a piece an answer \
+             left undone, the next stage, or your final answer."
         ]
     );
-    assert!(last.contains("1 subagent: 1 completed (lone)."), "{last}");
+    assert!(last.contains("1 subagent: 1 answered (lone)."), "{last}");
     assert!(
         stored_texts(h)
             .await
@@ -1476,14 +1497,14 @@ async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
     let counts = stored_counts(&h).await;
     assert_eq!(counts.len(), 1, "{counts:#?}");
     let count = &counts[0];
-    assert!(count.starts_with("12 subagents: 10 completed ("), "{count}");
+    assert!(count.starts_with("12 subagents: 10 answered ("), "{count}");
     assert!(
         count.ends_with(
             "), 1 incomplete (paper 07), 1 error (paper 11). Start each unfinished one \
              again, once. Make it smaller if a limit stopped it. Skip it if another has done \
              its piece. An answer marked Shortened is whole in its own chat: make the call in \
-             it only if you need the part that was cut. Go on with the \
-             user's task: the next stage, or your final answer."
+             it only if you need the part that was cut. Go on with the user's task: a piece an \
+             answer left undone, the next stage, or your final answer."
         ),
         "{count}"
     );
@@ -1538,9 +1559,7 @@ async fn a_steer_during_the_wait_is_answered_and_the_rest_still_come() {
     await_supervision_wait(&h, &parent, 3, 5).await;
 
     let request = parent.request_words(2);
-    let count = request
-        .find("12 subagents: 5 completed (")
-        .expect("a count");
+    let count = request.find("12 subagents: 5 answered (").expect("a count");
     let steer = request.find(STAGE_STEER).expect("the steer");
     assert!(count < steer, "the person's words stay last: {request}");
     assert!(request.contains("), 7 still running. The rest are added when you end your reply."));
@@ -1551,10 +1570,11 @@ async fn a_steer_during_the_wait_is_answered_and_the_rest_still_come() {
     assert_eq!(answers_in(&parent.request_words(3)), 12);
     let counts = stored_counts(&h).await;
     assert_eq!(counts.len(), 2, "{counts:#?}");
-    assert!(counts[1].starts_with("7 subagents: 7 completed ("));
-    assert!(
-        counts[1].ends_with("). Go on with the user's task: the next stage, or your final answer.")
-    );
+    assert!(counts[1].starts_with("7 subagents: 7 answered ("));
+    assert!(counts[1].ends_with(
+        "). Go on with the user's task: a piece an answer left undone, \
+                             the next stage, or your final answer."
+    ));
 }
 
 /// SUB: a steer typed while the model writes the reply that ends with its subagent out is
@@ -1670,9 +1690,9 @@ async fn a_subagent_stopped_by_itself_is_counted_as_stopped() {
     assert_eq!(
         stored_counts(&h).await,
         [
-            "2 subagents: 1 completed (kept), 1 stopped (ended). Leave a stopped one, unless \
-             the user asks for it. Go on with the user's task: the next stage, or your final \
-             answer."
+            "2 subagents: 1 answered (kept), 1 stopped (ended). Leave a stopped one, unless \
+             the user asks for it. Go on with the user's task: a piece an answer left undone, \
+             the next stage, or your final answer."
         ]
     );
 }
@@ -1739,7 +1759,7 @@ async fn one_brief_for_many_pieces_is_no_loop() {
     }
     let counts = stored_counts(&h).await;
     assert!(
-        counts[0].starts_with("24 subagents: 24 completed ("),
+        counts[0].starts_with("24 subagents: 24 answered ("),
         "{counts:#?}"
     );
 }
@@ -1772,8 +1792,8 @@ async fn pieces_a_full_queue_refused_start_after_the_wait() {
     assert_eq!(parent.requests(), 5);
     let counts = stored_counts(&h).await;
     assert_eq!(counts.len(), 2, "{counts:#?}");
-    assert!(counts[0].starts_with("64 subagents: 64 completed ("));
-    assert!(counts[1].starts_with("6 subagents: 6 completed ("));
+    assert!(counts[0].starts_with("64 subagents: 64 answered ("));
+    assert!(counts[1].starts_with("6 subagents: 6 answered ("));
 }
 
 /// SUB: a window that can hold half of a stage. The answers are shortened to fit
@@ -1859,5 +1879,5 @@ async fn a_coding_agents_stage_leaves_no_call_open() {
     assert_eq!(parent.requests(), 2);
     let request = parent.request_words(1);
     assert!(request.contains("child one done") && request.contains("child two done"));
-    assert!(stored_counts(&h).await[0].starts_with("2 subagents: 2 completed ("));
+    assert!(stored_counts(&h).await[0].starts_with("2 subagents: 2 answered ("));
 }

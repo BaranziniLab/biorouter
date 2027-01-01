@@ -41,6 +41,12 @@ pub fn no_human_surface() -> bool {
     NO_HUMAN_SURFACE.try_with(|flag| *flag).unwrap_or(false)
 }
 
+/// Capture before spawning, as [`crate::native_client::carry`] does: a detached run has nobody to
+/// ask where the code that starts it has nobody.
+pub fn carry<F: std::future::Future>(f: F) -> impl std::future::Future<Output = F::Output> {
+    NO_HUMAN_SURFACE.scope(no_human_surface(), f)
+}
+
 /// Can a question raised here reach a person and bring the answer back?
 ///
 /// Both halves are needed: someone to show it to, and a process that can tell a person from a

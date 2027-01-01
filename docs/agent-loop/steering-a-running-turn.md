@@ -20,7 +20,7 @@ The loop records what it is awaiting in a phase on the `Agent` (never in the rep
 | `gating`, `tool_batch` | The tool is never killed. The renderer is told once (`SteerWaiting { reason: "tool", tool_name }`) and the steer lands at the next boundary. `workspace_watch`, `wait_for` and script waits can return early when the person steers. In a script, that steer also spends the remaining wait budget. |
 | `approval_wait` | A steer never answers a card — free text is not a permission decision. The renderer shows "Your message will be added after you answer the card", with no clock. |
 | `exit_gates` — done gate, self-critique, Stop hooks | Accepted. The queue closes only at the commit point immediately before the loop really ends; a steer found there keeps the turn going. |
-| `supervision_wait` — a forced exit collecting children | Accepted. See the exit table. |
+| `supervision_wait`: the wait for subagents after a reply ends, and a forced exit collecting children | Accepted. See the exit table. |
 | `settling` — after the commit point | Refused with `409 {"reason":"turn_closing"}`; clients send the text as a new turn at the terminal frame. |
 
 An answer in the page of an application takes no steer, in any phase: neither the one of the main agent nor the one of a profile, asked by the page or by the main agent. It keeps the model it started on ([privacy levels](../security/privacy-tiers.md#applications-one-conversation-is-one-place)), and the person may have given the chat another one since. `POST /interrupt` answers `409 {"reason":"no_turn"}` before anything is queued or stored, and `workspace_send_prompt` with `mode: "steer"` is refused with a sentence, so the words stay with whoever wrote them.
@@ -31,7 +31,7 @@ An answer in the page of an application takes no steer, in any phase: neither th
 |---|---|
 | Normal completion | Drained at the commit point; the turn continues and answers it. |
 | `max_turns`, `max_tool_calls`, stall stop | A steer the person typed restarts the count ("actions without user input") and is answered. One typed after the loop broke, while it waits for children, ends that wait and the runner continues the same turn with it — same turn id, one `TurnFinished`. |
-| Spent supervision reminders ([subagents](subagents.md#when-the-parent-ends-without-collecting-a-result)) | The loop does not end: it waits for the subagents itself, inside the turn. A steer the person typed restarts the two reminders and is answered; one typed during that wait ends the wait and the same loop answers it (no runner continuation is needed). |
+| A reply that ends with subagents out ([how the answers come back](subagents.md#how-the-answers-come-back)) | The loop does not end: it waits for the subagents itself, inside the turn. A steer the person typed ends the wait. The loop first adds a count of what has come so far, if anything has, then the steer, so the person's words stay last, and the same loop answers it (no runner continuation is needed). When that reply ends, the loop waits for the other subagents. Another chat's injection does not end the wait. It is read at the loop's next step. |
 | A decision-model monitor's `stop` (or a `pause` monitor's error) | Monitors are still checked while a steer the person typed waits. A check already running gets up to 3 seconds (`MONITOR_STEER_GRACE`) to answer, and a slower one gives way and is made at the next point. A stop that check makes is held: the steer is answered first, and the monitor's next check stops the turn if its answer still holds. The stop itself ends the loop like the limits above, never through the commit point: another chat's injection waiting there is stored unanswered rather than continuing the turn. A stop also stores a model-only note in a `<decision-monitor-stop>` frame telling the next turn's model why it stopped, and stops the chat's subagents; a steer typed after the stop, while the turn waits for them, ends that wait and continues the turn. See "A stop held back" in [Decision models](decision-models.md#monitors-a-decision-model-watching-the-chat). |
 | Spend cap, provider abort, stream error, structured final output | Stored with `steerOutcome: "unanswered"`, after any prose the reply had streamed. |
 | Stop | Stored unanswered, between the partial reply and the "Stopped." notice. A plain Stop also stops every subagent the chat started that still has work in flight; Stop-and-Send, which carries the steer into the next turn, leaves them running. |
@@ -59,6 +59,7 @@ Chromium allows six connections per host across every window. Observers are capp
 
 ## Related documentation
 
+- [Multiplex](multiplex.md): the wait for a stage of subagents, and the count that follows it.
 - [Workspace control](workspace-control.md) — steering from the terminal, and what a daemon without a user-action key refuses.
 - [Turn cancellation and process reaping](turn-cancellation-and-process-reaping.md) — the Stop half of turn control.
 - [Subagents](subagents.md) — steering a delegated child from its tab.

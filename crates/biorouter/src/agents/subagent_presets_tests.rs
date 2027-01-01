@@ -814,18 +814,32 @@ async fn every_preset_holds_on_the_background_path() {
     }
 }
 
-/// Models write the name of their stage into `phase` although the chat has no plan,
-/// and send the fields they do not use empty. Neither stops an ordinary subagent.
+/// Models write the name of their stage into `phase` although the chat has no plan, and
+/// fill in the two fields of a subworkflow although it has none. Neither stops an
+/// ordinary subagent, and a call with no task is told the one field it needs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(workspace_services)]
-async fn a_phase_without_a_plan_and_empty_fields_do_not_stop_a_subagent() {
+async fn fields_this_chat_has_no_use_for_do_not_stop_a_subagent() {
     let working = tempfile::TempDir::new().unwrap();
-    let body = json!({
-        "instructions": "Check notes.md.",
-        "phase": "Stage 1",
-        "subworkflow": " ",
-        "parameters": {},
-    });
+    for (subworkflow, parameters) in [
+        (json!(" "), json!({})),
+        (json!("nope"), json!({"a": "b"})),
+        (json!(""), json!([])),
+        (json!(null), json!("{}")),
+    ] {
+        let body = json!({
+            "instructions": "Check notes.md.",
+            "subworkflow": subworkflow,
+            "parameters": parameters,
+        });
+        let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
+        spawned.result.as_ref().expect("the subagent starts");
+    }
+    let empty = json!({"subworkflow": "nope"});
+    let spawned = spawn(Arc::new(ScriptedChild::default()), empty, working.path()).await;
+    assert_eq!(spawned.result.unwrap_err().message, "Pass instructions.");
+
+    let body = json!({ "instructions": "Check notes.md.", "phase": "Stage 1" });
     let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
     let receipt = text_of(spawned.result.as_ref().expect("the subagent starts"));
     assert!(

@@ -353,21 +353,15 @@ impl ChildVisibility {
 
     /// One sentence for the parent's tool result.
     ///
-    /// ⚠ **Every outcome that is not a tab says so.** `OptedOut` is the single
-    /// silent case, and only because the caller asked for it. The empty string
-    /// used to be the answer for `Headless` too, which is precisely how a
-    /// transient socket blip became invisible behaviour: a `visible: true`
-    /// spawn resolved to `Headless`, said nothing, and the model went on
-    /// believing the user could watch a tab that was never opened. If a spawn
-    /// asked for a tab and did not get one, the parent is told, whatever the
-    /// reason.
+    /// ⚠ **Every outcome that is not the tab somebody asked for says so**, or the
+    /// model goes on believing that the user can watch one. Where nobody asked for a
+    /// tab ([`Self::Headless`], [`Self::Background`], [`Self::OptedOut`]) there is
+    /// nothing to say: a stage puts one of these into the chat for every subagent.
     ///
-    /// Only that, and short: a stage puts one of these into the chat for every
-    /// subagent. It names no tool to read the subagent with. The receipt above it
-    /// says how the answer arrives, and a model that was told both read on.
+    /// It names no tool to read the subagent with. The receipt above it says how the
+    /// answer arrives, and a model that was told both read on.
     pub fn parent_note(&self) -> String {
         let why = match self {
-            ChildVisibility::Headless => "no desktop window is attached".to_string(),
             ChildVisibility::TabUndelivered { reason } => {
                 format!("the desktop window did not take the request ({reason})")
             }
@@ -377,8 +371,10 @@ impl ChildVisibility {
             ChildVisibility::AnnounceOnly => {
                 "the user turned on \"never open tabs automatically\"".to_string()
             }
-            ChildVisibility::Background => "it is listed in the side panel".to_string(),
-            ChildVisibility::Visible | ChildVisibility::OptedOut => return String::new(),
+            ChildVisibility::Visible
+            | ChildVisibility::OptedOut
+            | ChildVisibility::Headless
+            | ChildVisibility::Background => return String::new(),
         };
         format!("No tab was opened: {why}.")
     }
@@ -845,29 +841,20 @@ async fn announce_open_frame(
         .map(|_| ())
 }
 
-/// Appended to every spawn's instructions ([`build_workflow`]).
+/// Appended to a spawn's instructions ([`build_workflow`]).
 ///
-/// The last two items are load-bearing, not padding. A subagent given an
-/// ambiguous task ("fix it and make sure it's consistent with the other one")
-/// once inferred a target, rewrote two files, and reported success; the parent
-/// had no way to tell a guess from a resolution, because the summary this
-/// prompt asks for had nowhere to put one. The child-side rule that it should
-/// stop rather than guess lives in `prompts/subagent_system.md`; this is the
-/// channel that rule returns through, and the ordering instruction exists
-/// because a parent reads this summary as a report of finished work, so a
-/// question buried under four sections of completed steps reads as done.
+/// The last item is load-bearing, not padding. A subagent given an ambiguous
+/// task ("fix it and make sure it's consistent with the other one") once
+/// inferred a target, rewrote two files, and reported success; the parent had no
+/// way to tell a guess from a resolution, because the summary this prompt asks
+/// for had nowhere to put one. That it should stop rather than guess, and how it
+/// then asks, is in `prompts/subagent_system.md`, which every child reads.
 const SUMMARY_INSTRUCTIONS: &str = r#"
 Important: Your parent agent receives only your final message.
-Start that message with the answer, in the form the task asks for. Then say:
+Start that message with the answer, in the form the task asks for, or with `BLOCKED:` if you stopped to ask. Then say:
 - What it rests on: the files, sources or data you used, and the path of anything you wrote
 - What you did not check or did not finish
 - Anything you had to guess, and anything you could not resolve at all
-
-If the task was ambiguous and you stopped rather than guess, your opening line must begin with the word `BLOCKED:`
-and then ask the one question your parent needs to answer; name the candidates you found on the lines after it. Only
-a run that stops to ask writes that word: it tells your parent that the run is blocked, and without it your question
-is filed as a report of completed work. If you had to guess to finish something you could not undo, say that in the
-opening line too. Do not leave either of those for the end.
 "#;
 
 /// Appended to EVERY spawned child's instructions — ad-hoc and subworkflow
@@ -1210,7 +1197,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
                     "provider": {"type": "string", "description": provider_description},
                     "model": {"type": "string", "description": model_description},
                     "temperature": {"type": "number", "description": "Override temperature"},
-                    "effort": {"type": "string", "enum": ["quick", "normal", "deep"], "description": "Thinking effort. quick also halves the subagent's action limit; deep doubles it."}
+                    "effort": {"type": "string", "enum": ["quick", "deep"], "description": "Leave this out for normal effort. quick thinks less and halves the subagent's action limit; deep thinks more and doubles it."}
                 },
                 "description": "The model and thinking effort of this one subagent: for example a light model to read, a strong one for a hard piece, another maker's for a check."
             },
@@ -1231,7 +1218,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "preset": {
                 "type": "string",
                 "enum": SpawnPreset::NAMES,
-                "description": "Leave this out for an ordinary subagent. It limits what the subagent can use, for its whole run. \"read_only\": a checker that can only read: it cannot run a command or code, and it cannot write. \"no_tools\": a reviewer of text you put in instructions; it cannot read a file. \"only_extensions\": the extensions you name in extensions, from this chat's own, and nothing else; not with add_extensions, and with add_skills name Skills there too."
+                "description": "Leave this out unless the subagent must be held back. \"read_only\": it can open and read, and nothing else: no command, no code, no writing. \"no_tools\": it has only the text in instructions. \"only_extensions\": only the extensions you name in extensions."
             },
             "monitors": monitors_schema()
         }
@@ -1327,34 +1314,26 @@ mod delegation_restraint_tests {
             "the explicit request must be stated as outranking the judgement, not \
              as one consideration among several"
         );
-        // The specific failure from the report: repeated delegation after a
-        // dispatch failure.
-        assert!(
-            desc.contains("do not re-delegate a task that already failed to dispatch"),
-            "the report was three consecutive failed delegations of one task"
-        );
     }
 }
 
 fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     let mut desc = String::from(
-        "Start a subagent. It runs in the background, is listed in the side panel, \
-         starts with this chat's setup (the other fields change that) and has NO view of \
-         this conversation.\n\n\
+        "Start a subagent. It runs in the background, starts with this chat's setup and \
+         has NO view of this conversation.\n\n\
          WHEN THE USER ASKS FOR A SUBAGENT OR TO MULTIPLEX, DELEGATE. This outranks the \
          rest. Otherwise delegate when work splits into independent pieces, is more \
          reading than this chat should hold, or needs a check by someone who did not do \
-         it. Do one small job yourself, and do not re-delegate a task that already failed \
-         to dispatch.\n\n\
+         it. Do one small job yourself.\n\n\
          Work in stages (Multiplex):\n\
          1. Look first. Say in a line which stages you plan, and list every piece of the \
          next one.\n\
          2. Start one subagent per piece, all in one message, with the piece's name in \
          role. Only one may change a given file. If all could fail for the same reason, \
          run one first.\n\
-         3. End your reply. Biorouter waits, then adds every answer here with a count of \
-         what is missing.\n\
-         4. Start a missing piece again once. If it fails again, report it as not done.\n\
+         3. End your reply. Biorouter waits, then adds every answer here.\n\
+         4. Start a piece again once if its run failed or its answer says it is not done. \
+         If it fails again, report it as not done.\n\
          5. Have other subagents check what matters against the sources, then start the \
          next stage.\n\n\
          Status `blocked` is a question: answer it in a new call that repeats the whole \
@@ -1508,13 +1487,18 @@ fn held_keys<'a>(
 #[allow(clippy::too_many_arguments)]
 fn handle_subagent_tool_inner(
     config: &AgentConfig,
-    params: Value,
+    mut params: Value,
     mut task_config: TaskConfig,
     sub_workflows: HashMap<String, SubWorkflow>,
     working_dir: PathBuf,
     cancellation_token: Option<CancellationToken>,
     supervised_background: Option<bool>,
 ) -> ToolCallResult {
+    // A chat with no subworkflow is not offered these two. Some models still fill them in.
+    if let Some(fields) = params.as_object_mut().filter(|_| sub_workflows.is_empty()) {
+        fields.remove("subworkflow");
+        fields.remove("parameters");
+    }
     let mut parsed_params: SubagentParams = match serde_json::from_value(params) {
         Ok(p) => p,
         Err(e) => {
@@ -1531,9 +1515,13 @@ fn handle_subagent_tool_inner(
     parsed_params.parameters = (parsed_params.parameters).filter(|values| !values.is_empty());
 
     if parsed_params.instructions.is_none() && parsed_params.subworkflow.is_none() {
+        let missing = match sub_workflows.is_empty() {
+            true => "Pass instructions.",
+            false => "Pass instructions, subworkflow or both.",
+        };
         return ToolCallResult::from(Err(ErrorData {
             code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from("Must provide 'instructions' or 'subworkflow' (or both)"),
+            message: Cow::from(missing),
             data: None,
         }));
     }
@@ -3091,7 +3079,8 @@ async fn spawn_background_subagent(
     let completion_session_manager = config.session_manager.clone();
     let completion_child_session_id = child_session_id.clone();
     let task_handle = handle.clone();
-    tokio::spawn(crate::native_client::carry(async move {
+    // Boxed, because two wrappers by value would not fit beside the reply loop's own state.
+    let run = Box::pin(async move {
         let completion_handle = task_handle.clone();
         let outcome = std::panic::AssertUnwindSafe(async move {
             // Held for the child's whole life, exactly as on the blocking path.
@@ -3131,7 +3120,8 @@ async fn spawn_background_subagent(
             outcome,
         )
         .await;
-    }));
+    });
+    tokio::spawn(crate::native_client::carry(crate::user_surface::carry(run)));
 
     let mut text = background_started_message(&handle.child_session_id, &visibility.parent_note());
     // Issue #56: same disclosure as the blocking path. It has to ride this
@@ -3313,9 +3303,14 @@ fn build_workflow(
     // AFTER `build_adhoc_workflow`'s `check_for_security_warnings`, which scans
     // caller-supplied text: this is ours, and running the scanner over our own
     // instruction block would let a heuristic aimed at hostile task text veto
-    // every spawn.
+    // every spawn. A subworkflow with a response schema reports through its own tool,
+    // which says so; a second form for the same message would contradict it.
+    let report = match workflow.response {
+        Some(_) => "",
+        None => SUMMARY_INSTRUCTIONS,
+    };
     workflow.instructions = Some(format!(
-        "{}\n{SUMMARY_INSTRUCTIONS}\n{}",
+        "{}\n{report}\n{}",
         workflow.instructions.unwrap_or_default(),
         supervisory_steer_instructions()
     ));
@@ -5664,14 +5659,11 @@ mod tests {
     }
 
     /// The defect D5 is really about: a spawn that asked for a tab, got none,
-    /// and was told NOTHING. Every non-tab outcome except the one the caller
-    /// asked for (`OptedOut`) has to explain itself.
+    /// and was told NOTHING. Where nobody asked for one there is nothing to tell.
     #[test]
-    fn every_outcome_that_is_not_a_tab_tells_the_parent_so() {
+    fn a_tab_that_was_asked_for_and_did_not_open_is_explained() {
         for v in [
-            ChildVisibility::Headless,
             ChildVisibility::AnnounceOnly,
-            ChildVisibility::Background,
             ChildVisibility::BackgroundCapped { cap: 4 },
             ChildVisibility::TabUndelivered {
                 reason: "no GUI attached".to_string(),
@@ -5684,10 +5676,14 @@ mod tests {
             let receipt = background_started_message("child-42", &note);
             assert!(!receipt.contains("workspace_"), "{v:?}: {receipt}");
         }
-        // The two that need no explanation: a real tab, and one the caller
-        // explicitly declined.
-        assert_eq!(ChildVisibility::Visible.parent_note(), "");
-        assert_eq!(ChildVisibility::OptedOut.parent_note(), "");
+        for v in [
+            ChildVisibility::Visible,
+            ChildVisibility::OptedOut,
+            ChildVisibility::Headless,
+            ChildVisibility::Background,
+        ] {
+            assert_eq!(v.parent_note(), "", "{v:?}");
+        }
     }
 
     /// Decisions 7 × 26 must not collide. With announce-only ON, no tab is ever
@@ -6142,7 +6138,6 @@ mod tests {
         assert_eq!(visibility, ChildVisibility::Background);
         assert!(guard.is_none(), "a background child holds no tab slot");
         assert_eq!(visible_children_of(parent), 0);
-        assert!(visibility.parent_note().contains("side panel"));
 
         let frames = gui.settle(1).await;
         assert_eq!(gui.cmds(), vec!["annotate_tab"], "no tab may open");
@@ -6367,9 +6362,6 @@ mod tests {
         assert_eq!(visibility, ChildVisibility::Headless);
         assert!(guard.is_none());
         assert_eq!(visible_children_of("announce-headless-parent"), 0);
-        // …but it is not SILENT. Nothing went to a GUI; the parent is still
-        // told there is no tab, so it cannot report one to the user.
-        assert!(!visibility.parent_note().is_empty());
         crate::workspace_services::clear_test_override();
     }
 
@@ -6500,7 +6492,6 @@ mod tests {
             desc.contains("it runs in the background"),
             "the top-level description must state the norm: {desc}"
         );
-        assert!(desc.contains("side panel"), "got: {desc}");
         assert!(
             !desc.contains("watchable by default"),
             "the old tab-per-child promise is back: {desc}"
@@ -6745,6 +6736,38 @@ mod tests {
         );
     }
 
+    /// A subworkflow with a response schema ends on its own tool, so it is not also told
+    /// to write a report. It keeps the channel its parent may correct it through.
+    #[test]
+    fn a_subworkflow_with_a_response_schema_is_told_one_way_to_report() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for (response, reports) in [
+            ("", true),
+            ("response:\n  json_schema: {type: object}\n", false),
+        ] {
+            let path = dir.path().join("lookup.yaml");
+            let content = format!(
+                "version: 1.0.0\ntitle: Lookup\ndescription: d\ninstructions: Look it up.\n{response}"
+            );
+            std::fs::write(&path, content).unwrap();
+            let lookup = SubWorkflow {
+                name: "lookup".to_string(),
+                path: path.to_string_lossy().to_string(),
+                values: None,
+                sequential_when_repeated: false,
+                description: None,
+            };
+            let params = serde_json::from_value(json!({"subworkflow": "lookup"})).unwrap();
+            let workflows = HashMap::from([("lookup".to_string(), lookup)]);
+            let told = build_workflow(&params, &workflows).unwrap();
+            let told = insert_task_context(&told.instructions.unwrap(), "From an earlier phase.");
+            assert_eq!(told.contains(SUMMARY_INSTRUCTIONS), reports, "{told}");
+            let handoff = told.find("From an earlier phase.").unwrap();
+            let steer = told.find(&supervisory_steer_instructions()).unwrap();
+            assert!(handoff < steer, "{told}");
+        }
+    }
+
     /// The pre-commitment must AUTHORIZE one channel without retracting the
     /// untrusted envelope that guards every other one.
     ///
@@ -6790,9 +6813,8 @@ mod tests {
     }
 
     /// The RETURN channel. A rule telling the child to come back is worth
-    /// nothing if the report it comes back in has no slot for a question, and
-    /// worth little if the slot is at the bottom: the parent reads this summary
-    /// as an account of finished work.
+    /// nothing if the report it comes back in has no slot for a question: the
+    /// parent reads this summary as an account of finished work.
     #[test]
     fn the_summary_contract_has_a_slot_for_what_could_not_be_resolved() {
         let summary = flatten_prose(SUMMARY_INSTRUCTIONS);
@@ -6804,26 +6826,12 @@ mod tests {
             summary.contains("had to guess"),
             "a guess the child did make must be reported too, or the parent cannot tell: {summary}"
         );
+        // A question opens the message, under the token the envelope parses. How to ask
+        // one is in `prompts/subagent_system.md`.
+        let marker = crate::agents::subagent_result::BLOCKED_MARKER.to_lowercase();
         assert!(
-            summary.contains("opening line"),
-            "the question must be placed where a reader of a completion report will see it: \
-             {summary}"
-        );
-        assert!(
-            summary.contains("ask the one question"),
-            "the child must be told to ask, not merely to note the ambiguity: {summary}"
-        );
-        // The channel only carries a *status* if the child marks it. This block
-        // and `prompts/subagent_system.md` are the two places the child reads,
-        // and they have to name the same token the envelope parses.
-        assert!(
-            summary.contains("must begin with the word `blocked:`"),
-            "the summary contract must name the marker that makes the question a status: \
-             {summary}"
-        );
-        assert!(
-            summary.contains(&crate::agents::subagent_result::BLOCKED_MARKER.to_lowercase()),
-            "the token here must be the one the parser looks for: {summary}"
+            summary.contains(&format!("or with `{marker}:` if you stopped to ask")),
+            "{summary}"
         );
     }
 
@@ -6846,8 +6854,8 @@ mod tests {
     fn the_preset_field_starts_with_leaving_it_out() {
         let tool = create_subagent_tool(&[]);
         let preset = (tool.input_schema["properties"]["preset"]["description"].as_str()).unwrap();
-        assert!(preset.starts_with("Leave this out for an ordinary subagent."));
-        assert!(preset.contains("it cannot run a command or code, and it cannot write"));
+        assert!(preset.starts_with("Leave this out unless the subagent must be held back."));
+        assert!(preset.contains("nothing else: no command, no code, no writing"));
     }
 
     #[test]
@@ -7013,8 +7021,8 @@ mod tests {
         for step in [
             "1. look first. say in a line which stages you plan, and list every piece of the next one.",
             "2. start one subagent per piece, all in one message, with the piece's name in role.",
-            "3. end your reply. biorouter waits, then adds every answer here with a count of what is missing.",
-            "4. start a missing piece again once. if it fails again, report it as not done.",
+            "3. end your reply. biorouter waits, then adds every answer here.",
+            "4. start a piece again once if its run failed or its answer says it is not done. if it fails again, report it as not done.",
             "5. have other subagents check what matters against the sources, then start the next stage.",
         ] {
             assert!(desc.contains(step), "{step}\n{desc}");
@@ -7043,25 +7051,8 @@ mod tests {
             .collect();
         assert_eq!(
             read,
-            [
-                Some(ReasoningEffort::Quick),
-                Some(ReasoningEffort::Normal),
-                Some(ReasoningEffort::Deep)
-            ]
+            [Some(ReasoningEffort::Quick), Some(ReasoningEffort::Deep)]
         );
-    }
-
-    /// Decision 26: when a child goes to the background because the 4-tab cap
-    /// was full, the PARENT must be told why. The background path returns
-    /// before any `SubagentResult` exists, so the note has to ride on this
-    /// message or it is never delivered.
-    #[test]
-    fn a_capped_background_start_tells_the_parent_why() {
-        let note = "child-session-id is running in the background (you already have \
-                    4 subagent tabs open, which is the limit). Find it in History.";
-        let text = background_started_message("child-session-id", note);
-        assert!(text.contains("background"));
-        assert!(text.contains("History"));
     }
 
     /// BR-71: the child's `parent_session_id` is durable from BIRTH, not from

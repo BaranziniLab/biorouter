@@ -265,7 +265,6 @@ struct SystemPromptContext {
     /// the "Working on Tasks" section then states exactly what it enforces.
     checklist_enforcement: bool,
     checklist_start_call: String,
-    workspace_watch_call: Option<String>,
     /// The workhorse tools carry the checklist `todo` field this turn
     /// (`reply_parts::add_todo_sidecar`), so the prompt may tell the model to
     /// use it. False on a coding-agent bridge surface and on a roster without
@@ -472,9 +471,6 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
                 projection.direct_call_label(crate::agents::todo_extension::TODO_WRITE_TOOL_NAME)
             {
                 context.checklist_start_call = call;
-            }
-            if let Some(call) = projection.direct_call_label("workspace__workspace_watch") {
-                context.workspace_watch_call = Some(call);
             }
         }
         context.privacy_withheld_note =
@@ -897,7 +893,6 @@ fn build_system_prompt_context(
         code_execution_mode,
         checklist_enforcement: false,
         checklist_start_call: "`todo__todo_write`".into(),
-        workspace_watch_call: None,
         todo_sidecar: false,
         privacy_withheld_note: None,
         // Half of the answer: the builder adds whether the model is private.
@@ -3997,7 +3992,6 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
                 "the next step\n  depends on its result",
                 "call `code_execution__wait_for` once with a short timeout",
                 "Status checks default to every 30 seconds",
-                "Use `workspace_watch` to wait for other conversations",
                 "use `sleep()` for up to 270 seconds per call",
                 "Sleep and in-script waits share",
                 "a total budget of 270 seconds per script",

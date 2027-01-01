@@ -27,6 +27,7 @@ Two kinds of document live here, and the difference matters more than any other 
 | Understand a cross-institution warning you just saw | [Institutional affiliation](security/institutional-affiliation.md) |
 | Resume, export or prune your past work | [Managing sessions](getting-started/managing-sessions.md) |
 | Run several conversations at once, or delegate to a subagent you can watch | [Workspace control](agent-loop/workspace-control.md) |
+| Have many subagents work through a large task in stages | [The Multiplex playbook](agent-loop/multiplex-playbook.md) for how to split the work, and [Multiplex](agent-loop/multiplex.md) for what happens in a staged run |
 | Work with your lab in Crew: chat, files and agents on a shared server | [Crew user manual](crew/README.md) |
 | Use Biorouter in a web browser, on your own machine or a shared host | [Reaching Biorouter from a browser](deployment/browser-access.md) — then [Headless Linux deployment](deployment/headless-linux.md) if it should run as a server |
 | Read or follow a **private** chat from a script, a dashboard or CI | [Reaching a private chat from a script](deployment/programmatic-session-access.md) — the `X-Caller-Provider` header, and which routes honour it |
@@ -39,7 +40,7 @@ Two kinds of document live here, and the difference matters more than any other 
 |---|---|
 | [getting-started](getting-started/README.md) | The end-user on-ramp: installing the app and CLI, connecting a provider, running a first biomedical task, managing sessions, and day-to-day usage habits. |
 | [architecture](architecture/README.md) | The orientation-level map of the three layers and the crate and process boundaries, plus the agentic system explorer's account of how one request becomes context, tool work and a verified answer. |
-| [agent-loop](agent-loop/README.md) | The reasoning loop itself — durable context, subagents, lifecycle hooks, tool routing — plus the designs behind its guardrails: command policy, sandboxing, checkpoints, session branching. |
+| [agent-loop](agent-loop/README.md) | The reasoning loop itself — durable context, subagents and [Multiplex](agent-loop/multiplex.md) (many subagents in stages), lifecycle hooks, tool routing — plus the designs behind its guardrails: command policy, sandboxing, checkpoints, session branching. |
 | [agent-drafter](agent-drafter/README.md) | Application Drafter, the built-in extension that builds Biorouter applications (the folder keeps its legacy key, `agent_drafter`), and the frozen 100-spec corpus and runbook used to stress-test it. |
 | [apps-sdk](apps-sdk/README.md) | The contract behind Biorouter applications in three layers: the shipped reference, the v2 design of record, and the phase roadmap. |
 | [extensions](extensions/README.md) | Built-in capabilities, user-installed MCP extensions, and skills, with a reference page for each capability plus an open investigation into Slack posting. |

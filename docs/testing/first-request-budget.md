@@ -58,22 +58,22 @@ The default request includes brief figure routing. The model can ask for a speci
 
 | Roster | OS | Total | System | Tools | Tool count |
 | --- | --- | --- | --- | --- | --- |
-| `cli-default` | macOS | 27,701 | 9,803 | 17,898 | 21 |
-| `cli-default` | Linux | 27,700 | 9,802 | 17,898 | 21 |
-| `cli-default` | Windows | 27,655 | 9,757 | 17,898 | 21 |
-| `cli-small-local` | macOS | 28,156 | 10,415 | 17,741 | 20 |
-| `cli-small-local` | Linux | 28,155 | 10,414 | 17,741 | 20 |
-| `cli-small-local` | Windows | 28,110 | 10,369 | 17,741 | 20 |
-| `cli-code-execution-off` | macOS | 46,328 | 9,256 | 37,072 | 82 |
-| `cli-code-execution-off` | Linux | 46,327 | 9,255 | 37,072 | 82 |
-| `cli-code-execution-off` | Windows | 46,282 | 9,210 | 37,072 | 82 |
-| `desktop` | macOS | 38,686 | 13,105 | 25,581 | 60 |
-| `desktop` | Linux | 38,685 | 13,104 | 25,581 | 60 |
-| `desktop` | Windows | 38,639 | 13,058 | 25,581 | 60 |
-| `desktop-copilot-not-allowed` | macOS | 35,514 | 12,602 | 22,912 | 47 |
-| `desktop-copilot-not-allowed` | Linux | 35,513 | 12,601 | 22,912 | 47 |
-| `desktop-copilot-not-allowed` | Windows | 35,467 | 12,555 | 22,912 | 47 |
-| `subagent` | all three | 15,438 | 2,202 | 13,236 | 32 |
+| `cli-default` | macOS | 27,614 | 9,776 | 17,838 | 21 |
+| `cli-default` | Linux | 27,613 | 9,775 | 17,838 | 21 |
+| `cli-default` | Windows | 27,568 | 9,730 | 17,838 | 21 |
+| `cli-small-local` | macOS | 28,069 | 10,388 | 17,681 | 20 |
+| `cli-small-local` | Linux | 28,068 | 10,387 | 17,681 | 20 |
+| `cli-small-local` | Windows | 28,023 | 10,342 | 17,681 | 20 |
+| `cli-code-execution-off` | macOS | 46,241 | 9,229 | 37,012 | 82 |
+| `cli-code-execution-off` | Linux | 46,240 | 9,228 | 37,012 | 82 |
+| `cli-code-execution-off` | Windows | 46,195 | 9,183 | 37,012 | 82 |
+| `desktop` | macOS | 38,599 | 13,078 | 25,521 | 60 |
+| `desktop` | Linux | 38,598 | 13,077 | 25,521 | 60 |
+| `desktop` | Windows | 38,552 | 13,031 | 25,521 | 60 |
+| `desktop-copilot-not-allowed` | macOS | 35,427 | 12,575 | 22,852 | 47 |
+| `desktop-copilot-not-allowed` | Linux | 35,426 | 12,574 | 22,852 | 47 |
+| `desktop-copilot-not-allowed` | Windows | 35,380 | 12,528 | 22,852 | 47 |
+| `subagent` | all three | 15,233 | 1,997 | 13,236 | 32 |
 
 The small-local variant intentionally omits the `context` tool. It keeps extra instructions for finding project guidance and handling large outputs. The CLI and the desktop without a Copilot grant carry the guidance for an unavailable Biorouter Copilot. On an authorized desktop, browser instructions depend on the effective tool list. Code Execution changes which tools are available directly. Tool families combine related operations after permission filtering.
 

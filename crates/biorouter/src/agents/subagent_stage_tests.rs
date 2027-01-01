@@ -5,7 +5,9 @@ use super::*;
 use crate::agents::subagent_handle::{begin_child_turn, record_child_turn_terminal};
 use tokio_util::sync::CancellationToken;
 
-const GO_ON: &str = " Go on with the user's task: the next stage, or your final answer.";
+const GO_ON: &str =
+    " Go on with the user's task: a piece an answer left undone, the next stage, or \
+                     your final answer.";
 
 fn a_parent() -> String {
     format!("stage-parent-{}", uuid::Uuid::new_v4())
@@ -98,7 +100,7 @@ fn a_short_answer_is_added_as_it_is() {
     );
     assert_eq!(
         stage.note().unwrap(),
-        format!("1 subagent: 1 completed (short).{GO_ON}")
+        format!("1 subagent: 1 answered (short).{GO_ON}")
     );
 }
 
@@ -124,19 +126,17 @@ fn many_files_and_a_long_error_are_cut_too() {
 /// and what a short one leaves goes to the others.
 #[test]
 fn the_answers_of_a_stage_share_its_room() {
-    // The last one is the end of a turn that a limit stopped: nobody measures its room.
+    // The last one could not be measured. No answer is cut to its first words for that.
     for (count, measured) in [
         (1, Some(9_000)),
         (12, Some(64_000)),
         (64, Some(64_000)),
-        (64, None),
+        (12, None),
     ] {
         let parent = a_parent();
         let mut stage = Stage::new(&parent);
         let room = measured.unwrap_or(100_000);
-        if measured.is_some() {
-            stage.room = room;
-        }
+        stage.measured(measured.ok_or_else(|| anyhow::anyhow!("no session")));
         let children: Vec<_> = (0..count)
             .map(|n| start(&parent, &format!("part {n:02}")))
             .collect();
@@ -200,7 +200,7 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
         child.complete(ended(status, secret));
         add(&mut stage, child);
     }
-    let completed: Vec<String> = (1..=12)
+    let answered: Vec<String> = (1..=12)
         .filter(|n| ![7, 11].contains(n))
         .map(|n| format!("paper {n:02}"))
         .collect();
@@ -208,10 +208,10 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
     assert_eq!(
         count,
         format!(
-            "12 subagents: 10 completed ({}), 1 incomplete (paper 07), 1 error (paper 11). \
+            "12 subagents: 10 answered ({}), 1 incomplete (paper 07), 1 error (paper 11). \
              Start each unfinished one again, once. Make it smaller if a limit stopped it. \
              Skip it if another has done its piece.{GO_ON}",
-            completed.join(", ")
+            answered.join(", ")
         )
     );
     assert!(!count.contains(secret) && !count.contains("the reason"));
@@ -229,7 +229,7 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
     assert_eq!(
         stage.note().unwrap(),
         format!(
-            "2 subagents: 1 completed (paper 07), 1 failed again (paper 11). Report what \
+            "2 subagents: 1 answered (paper 07), 1 failed again (paper 11). Report what \
              failed again as not done.{GO_ON}"
         )
     );
@@ -267,7 +267,7 @@ fn a_shortened_answer_is_said_to_be_one() {
         let shortened = if said { shortened } else { "" };
         assert_eq!(
             stage.note().unwrap(),
-            format!("1 subagent: 1 completed ({title}).{shortened}{GO_ON}")
+            format!("1 subagent: 1 answered ({title}).{shortened}{GO_ON}")
         );
     }
 }
@@ -290,7 +290,7 @@ fn a_gap_a_watch_collected_is_named_once() {
     }
     let count = stage.note().unwrap();
     assert!(
-        count.starts_with("2 subagents: 1 completed (fine), 1 error (broken)."),
+        count.starts_with("2 subagents: 1 answered (fine), 1 error (broken)."),
         "{count}"
     );
     assert!(!stage.has_gap());
@@ -330,7 +330,7 @@ fn a_reply_leaves_out_what_was_read_or_stopped_before_it() {
     add(&mut stage, &waiting);
     assert_eq!(
         stage.note().unwrap(),
-        format!("2 subagents: 2 completed (finished, waiting).{GO_ON}")
+        format!("2 subagents: 2 answered (finished, waiting).{GO_ON}")
     );
 
     // A later turn of a counted subagent is a new run.
