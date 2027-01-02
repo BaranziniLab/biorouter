@@ -17,7 +17,7 @@ const UNMEASURED_ROOM: usize = 100_000;
 const FIELD_MAX_CHARS: usize = 1_000;
 const ARTIFACTS_MAX: usize = 20;
 
-const RETRY: &str = " Start each unfinished one again, once. Make it smaller if a limit stopped \
+const RETRY: &str = " Start each unfinished one again. Make it smaller if a limit stopped \
                      it. Skip it if another has done its piece.";
 /// How a run can end, in the order of the count, and what to do about it. An answer may
 /// say that its piece is not done, so a run that gave one is not called completed.
@@ -26,7 +26,8 @@ const ENDS: [(&str, &str); 6] = [
     ("answered", ""),
     ("incomplete", RETRY),
     ("error", RETRY),
-    ("failed again", " Report what failed again as not done, unless it got further."),
+    ("failed again", " Start what failed again once more only if it got further. Otherwise report it \
+                     as not done."),
     ("blocked", " Answer a blocked one in a new call with the whole brief, or ask the user, \
                  unless you have done so."),
     ("stopped", " Leave a stopped one, unless the user asks for it."),

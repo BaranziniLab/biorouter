@@ -1457,6 +1457,14 @@ async fn a_call_written_as_text_is_asked_for_once() {
         .contains("Nothing ran: your reply ended on a tool call written as text"));
     assert!(parent.request_words(3).contains("1 subagent: 1 answered"));
 
+    // While a subagent is out, the note goes with its answer.
+    let mut busy = EndingParent::new(one_lone_child());
+    busy.written = 1..2;
+    let (_, busy, _) = run_parent(busy).await;
+    assert_eq!(busy.requests(), 3, "started, written, answered");
+    let last = busy.request_words(2);
+    assert!(last.contains("Nothing ran: ") && last.contains("1 subagent: 1 answered"));
+
     let mut stubborn = EndingParent::new(Vec::new());
     stubborn.batches.clear();
     stubborn.written = 0..GIVE_UP_AFTER;
@@ -1532,7 +1540,7 @@ async fn a_stage_of_twelve_loses_no_answer_and_counts_what_is_missing() {
     assert!(
         count.ends_with(
             "), 1 incomplete (paper 07), 1 error (paper 11). Start each unfinished one \
-             again, once. Make it smaller if a limit stopped it. Skip it if another has done \
+             again. Make it smaller if a limit stopped it. Skip it if another has done \
              its piece. An answer marked Shortened is whole in its own chat: make the call in \
              it only if you need the part that was cut. Go on with the user's task: a piece an \
              answer left undone, the next stage, or your final answer. No subagent is running \

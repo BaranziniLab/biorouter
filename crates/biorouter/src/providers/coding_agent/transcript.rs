@@ -72,7 +72,8 @@ const CALLED_TOOL: &str = "[called tool: ";
 /// model that has read many such lines can write its next call the same way, and nothing runs.
 pub(crate) fn ends_on_a_written_call(reply: &str) -> bool {
     let reply = reply.trim_end();
-    reply.ends_with(']')
+    // The arguments are an object, or `null` for a call without any.
+    (reply.ends_with("}]") || reply.ends_with("null]"))
         && reply
             .rsplit_once(CALLED_TOOL)
             .is_some_and(|(before, call)| {
@@ -292,6 +293,7 @@ mod tests {
             "The list is [1, 2]",
             "The transcript writes [called tool: shell, Args: {}]",
             "[called tool: shell, Args: {}]\n\nThat is how the transcript shows a call.",
+            "[called tool: shell, Args: {}]\n\nThat is how the transcript shows a call [1]",
         ] {
             assert!(!ends_on_a_written_call(reply), "{reply}");
         }

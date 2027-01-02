@@ -14,7 +14,7 @@ Do the task in stages, with one `subagent` per piece, even where you could do it
 1. **Look first.** Settle what counts as done. Say in a line which stages you plan, and list every piece of the next one from the source, not from memory.
 2. **Start one subagent per piece, all in one message.** Give it a role (the piece's name) and instructions, nothing else unless needed. Only one may change a given file. If all could fail for the same reason, run one first, then the rest together.
 3. **End your reply.** Biorouter waits, then adds every answer here.
-4. **Close the gaps.** Compare the answers with your list. Start a piece again, under the same role, if it has no answer, its run failed or its answer says it is not done, and say where the last one stopped. Go on like this while each gets further. Report the piece as not done once one gets no further.
+4. **Close the gaps.** Compare the answers with your list. Start a piece again, under the same role, if it has no answer, its run failed or its answer says it is not done, and say where the last run stopped. If a run gets no further than the one before, or five runs were not enough, report the piece as not done.
 5. **Check.** Put the answers together. Have other subagents check your draft against the sources, and correct what they show to be wrong. Then start the next stage, or finish.
 
 ## Pieces and briefs

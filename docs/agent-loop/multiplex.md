@@ -36,15 +36,15 @@ With the command, the steps and your task go to the model in one message, with a
 
    ```text
    12 subagents: 10 answered (paper 01, …), 1 incomplete (paper 07), 1 error (paper 11).
-   Start each unfinished one again, once. Make it smaller if a limit stopped it. Skip it if
+   Start each unfinished one again. Make it smaller if a limit stopped it. Skip it if
    another has done its piece. Go on with the user's task: a piece an answer left undone, the
    next stage, or your final answer. No subagent is running now, so a reply that starts none
    ends your work.
    ```
 
-5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each try gets further, and has other subagents check the result. Then it starts the next stage, or answers.
+5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each run gets further and at most five times, and has other subagents check the result. Then it starts the next stage, or answers.
 
-Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist, and asks once for a call that the model only wrote as text.
+Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist. When a coding agent ends its reply on a call it only wrote as text, Biorouter tells it that nothing ran.
 
 What a message, Stop or a limit does during the wait, and how a long answer is shortened, is in [How the answers come back](subagents.md#how-the-answers-come-back). A restart of Biorouter ends the wait, and the answers that had not come are not added.
 
@@ -52,10 +52,10 @@ What a message, Stop or a limit does during the wait, and how a long answer is s
 
 | In the count | What happened | What the model is asked to do |
 |---|---|---|
-| answered | It ended by itself. That does not say the piece is done: the answer may name a part that is not | Read the answer, and start what is left again while each try gets further |
-| incomplete | A limit stopped it, or it ended without a closing answer. What it had is kept | Start it again once, and smaller |
-| error | It failed, or gave no sign of work for too long | Start it again once |
-| failed again | A piece with the same name had already ended unfinished earlier in this turn, and none has answered since | Report it as not done, unless it got further |
+| answered | It ended by itself. That does not say the piece is done: the answer may name a part that is not | Read the answer, and go on with what it left undone |
+| incomplete | A limit stopped it, or it ended without a closing answer. What it had is kept | Start it again, and smaller |
+| error | It failed, or gave no sign of work for too long | Start it again |
+| failed again | A piece with the same name had already ended unfinished earlier in this turn, and none has answered since | Start it once more only if it got further. Otherwise report it as not done |
 | blocked | It returned a question | Answer it in a new call, or ask the user |
 | stopped | It was stopped: by a person, a monitor, or the chat's agent | Leave it, unless the user asks for it |
 

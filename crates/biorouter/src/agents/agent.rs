@@ -20800,11 +20800,18 @@ impl Agent {
                         "turn ended with no tool call; finish_reason={:?}",
                         last_finish_reason
                     );
+                    let written_call = !is_token_cancelled(&cancel_token)
+                        && stall_deadline.is_none()
+                        && budget_deadline.is_none()
+                        && needs_written_call_note(&messages_to_add, &conversation);
                     if !outstanding_delegated_work(&session_config.id).is_empty()
                         || stage.has_gap()
                     {
                         // Collected at the loop top, once this reply is stored.
                         hand_over_supervision = true;
+                        if written_call {
+                            messages_to_add.push(named(model_only_user_text(WRITTEN_CALL_NOTE)));
+                        }
                     } else {
                         let final_output_state =
                             boxed_off_frame(|| self.take_final_output(&messages_to_add)).await;
@@ -20865,9 +20872,7 @@ impl Agent {
                                 EMPTY_REPLY_STOP_NOTICE.to_string(),
                             ));
                         }
-                        } else if !is_token_cancelled(&cancel_token)
-                            && needs_written_call_note(&messages_to_add, &conversation)
-                        {
+                        } else if written_call {
                         warn!("The reply ended on a tool call written as text; asking for the call");
                         messages_to_add.push(named(model_only_user_text(WRITTEN_CALL_NOTE)));
                         } else {

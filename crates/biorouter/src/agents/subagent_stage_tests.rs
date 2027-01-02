@@ -210,7 +210,7 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
         count,
         format!(
             "12 subagents: 10 answered ({}), 1 incomplete (paper 07), 1 error (paper 11). \
-             Start each unfinished one again, once. Make it smaller if a limit stopped it. \
+             Start each unfinished one again. Make it smaller if a limit stopped it. \
              Skip it if another has done its piece.{GO_ON}",
             answered.join(", ")
         )
@@ -230,8 +230,8 @@ fn the_count_names_every_subagent_once_and_says_what_to_do() {
     assert_eq!(
         stage.note().unwrap(),
         format!(
-            "2 subagents: 1 answered (paper 07), 1 failed again (paper 11). Report what \
-             failed again as not done, unless it got further.{GO_ON}"
+            "2 subagents: 1 answered (paper 07), 1 failed again (paper 11). Start what \
+             failed again once more only if it got further. Otherwise report it as not done.{GO_ON}"
         )
     );
 

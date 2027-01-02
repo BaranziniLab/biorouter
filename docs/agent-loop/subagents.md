@@ -27,7 +27,7 @@ You can run multiple subagents sequentially or in parallel, and no command is ne
 | **Sequential** (Default) | Tasks execute one after another | "first...then", "after" | `"First analyze the code, then generate documentation"` |
 | **Parallel** | Tasks execute simultaneously | "parallel", "simultaneously", "at the same time", "concurrently" | `"Create three HTML templates in parallel"` |
 
-> **Note.** A subagent that fails does not go missing. Once all of them have ended, the agent gets one count that names each one and how it ended, for example answered, incomplete, error or stopped ([every ending](multiplex.md#how-a-run-can-end)). A subagent that a limit stopped reads as incomplete and keeps its last words. The agent is asked to start an unfinished piece again once, and to report it as not done if it fails again in the same turn without getting further.
+> **Note.** A subagent that fails does not go missing. Once all of them have ended, the agent gets one count that names each one and how it ended, for example answered, incomplete, error or stopped ([every ending](multiplex.md#how-a-run-can-end)). A subagent that a limit stopped reads as incomplete and keeps its last words. The agent is asked to start an unfinished piece again, and to report it as not done if it fails again in the same turn without getting further.
 
 ## Watching a subagent work
 
