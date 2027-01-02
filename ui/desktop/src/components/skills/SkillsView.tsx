@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useState, useRef } fr
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { LibraryPage, useLibraryRegistry, type LibraryItem, type LibrarySection } from '../library';
 import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
-import { contextConfigKey } from '../settings/contexts/contexts';
+import { contextConfigKey, contextIsOn } from '../settings/contexts/contexts';
 import { useConfig } from '../ConfigContext';
 import { installRegistrySkill, type InstallResult } from '../baam/installSkill';
 import { marketplaceDetails } from './MarketplaceSkillDetails';
@@ -681,8 +681,6 @@ export default function SkillsView() {
   const contexts: LibraryItem[] = reviewOnly
     ? []
     : catalog.contexts.map(({ context, entry }) => {
-        const key = contextConfigKey(context.id);
-        const value = (config as Record<string, unknown> | null)?.[key];
         const item =
           entry &&
           sourceOf(entry).kind === 'biorouter' &&
@@ -699,10 +697,10 @@ export default function SkillsView() {
           description: context.description,
           rowAttributes: item ? { 'data-skill-row': 'context' } : undefined,
           toggleLabel: context.label,
-          enabled: typeof value === 'boolean' ? value : true,
+          enabled: contextIsOn(config, context),
           onToggle: async (enabled) => {
             try {
-              await upsert(key, enabled, false);
+              await upsert(contextConfigKey(context.id), enabled, false);
             } catch (error) {
               toastError({ title: context.label, msg: SKILLS_COPY.notSaved(errorText(error)) });
             }

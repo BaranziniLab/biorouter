@@ -831,6 +831,7 @@ async fn d2_a_steer_during_a_long_tool_reports_what_it_waits_behind() {
 // running, is ACCEPTED and continues the turn.
 // ---------------------------------------------------------------------------
 
+/// Spends the one action a turn is allowed on a call, then answers.
 struct AnswersProvider {
     calls: AtomicUsize,
     seen: Mutex<Vec<Vec<String>>>,
@@ -844,8 +845,18 @@ impl Provider for AnswersProvider {
         messages: &[Message],
         _tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
         self.seen.lock().unwrap().push(texts(messages));
+        if first {
+            let call = rmcp::model::CallToolRequestParams {
+                task: None,
+                meta: None,
+                name: "unknown_tool".into(),
+                arguments: None,
+            };
+            let reply = Message::assistant().with_tool_request("one-action", Ok(call));
+            return Ok((reply, usage()));
+        }
         Ok((Message::assistant().with_text("an answer"), usage()))
     }
 

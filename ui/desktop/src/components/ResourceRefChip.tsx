@@ -24,7 +24,7 @@ import type { QuoteReference } from '../utils/quotedText';
 import { QuotedTextChip } from './QuotedTextChip';
 import { COMPOSER_COPY } from './composer/copy';
 import { Bug, X } from './icons/app-icons';
-import { ENTITY_ICONS, type EntityKind } from './icons/entity-icons';
+import { ENTITY_ICONS, type EntityIcon, type EntityKind } from './icons/entity-icons';
 import { Badge } from './ui/badge';
 import { type RefKind, type RefSpan } from '../utils/resourceRefs';
 import './composer/composer.css';
@@ -131,8 +131,9 @@ export function ResourceRefChip({ refSpan, onRemove, className }: ResourceRefChi
 
 // The glyph a chip command is drawn with. Lucide's own mark for the thing, as
 // the entity chips use theirs.
-const COMMAND_ICONS: Record<ChipCommand, typeof Bug> = {
+const COMMAND_ICONS: Record<ChipCommand, EntityIcon> = {
   bug: Bug,
+  multiplex: ENTITY_ICONS.agent,
 };
 
 interface CommandChipProps {

@@ -68,8 +68,7 @@ const INSTRUCTIONS: &str = indoc! {r#"
     - workspace_open: focus or create a user-owned conversation
       (new.kind:"user"; background by default). Only subagent can delegate.
     - workspace_read_conversation: use the narrowest view (summary,
-      transcript, tool_calls or spawn_context). A fully read summary collects
-      a terminal subagent result through a bounded completion receipt.
+      transcript, tool_calls or spawn_context).
     - workspace_send_prompt: send to any visible conversation. turn starts
       it, steer redirects it, note adds context without running it.
       wait:"final_message" returns the answer and verdict. A decline means
@@ -79,18 +78,15 @@ const INSTRUCTIONS: &str = indoc! {r#"
     - workspace_close: close the tab, cancel the turn or stop the agent.
     - workspace_monitor: add, list or remove monitors that stop or steer
       this chat or your subagents.
-    - workspace_watch: wait for background conversations without polling.
-      A clipped completed result is still uncollected. Follow the exact
-      read call in the reply.
+    - workspace_watch: wait for other conversations without polling. To
+      collect subagents you started, end your reply instead.
     - workspace_read_panel: with a window holding the chat, read the front
       tab or one by ID. rendered:true reads guest-reported text and layout.
       capture:true takes a PNG. Keep generation, capture and review separate.
       Declare only inputs used.
     - workspace_show_in_panel: with a window holding this chat, show a file,
       folder, address or figure, navigate within it, or front, close or reload it.
-    - subagent: the only delegation tool. Spawn one background agent per
-      call, in parallel when useful. They appear in the chat's side panel.
-      You receive their summaries. Check tool_calls to verify their work.
+    - subagent: the only delegation tool, one background agent per call.
     - workspace_orchestrate: plan phases for a staged run the user requests.
     Only the workspace tools offered in this chat are available.
     Use chatrecall to search past conversations, Memory for durable facts,
@@ -521,8 +517,7 @@ const MONITOR_DESCRIPTION: &str = concat!(
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct WorkspaceWatchParams {
-    /// The conversations to watch (1-32). Typically the ids of subagents you
-    /// spawned with `background: true`, or of sessions you started a turn in.
+    /// The conversations to watch (1-32), for example ones you started a turn in.
     session_ids: Vec<String>,
     /// "any" (default): return as soon as ONE finishes. "all": wait for all of
     /// them (or the timeout).
@@ -611,8 +606,8 @@ const ORCHESTRATE_DESCRIPTION: &str = concat!(
     "It is optional: a simple delegation never needs it. Kinds include plan, research, ",
     "execution, implementation, verification, testing, auditing, review, meeting and synthesis. ",
     "Plan or revise phases with dependencies on earlier phases. Spawn using subagent's ",
-    "`phase` and `role`; the first spawn starts the phase, or use start. Watch with ",
-    "mode \"all\" before complete; completion is refused while a subagent is working. ",
+    "`phase` and `role`; the first spawn starts the phase, or use start. End your reply to ",
+    "collect a phase's subagents before complete, which is refused while one is working. ",
     "A handoff or completion summary carries results to later dependent subagents. ",
     "Without a summary, completion uses their results. Read shows progress. ",
     "A decision gate on a phase checks each question against its P(yes) threshold ",
@@ -817,7 +812,7 @@ fn bounded_watch_reason(reason: String) -> RenderedWatchReason {
         };
     }
     let mut bounded: String = reason.chars().take(WATCH_RESULT_MAX_CHARS).collect();
-    bounded.push_str("\n… result shortened in this watch and remains uncollected");
+    bounded.push_str("\n… [shortened]");
     RenderedWatchReason {
         text: bounded,
         complete: false,
@@ -932,14 +927,12 @@ struct ConversationProjection {
     collection: Option<CollectionClaim>,
 }
 
-fn compact_summary_section(text: String, label: &str) -> String {
+fn compact_summary_section(text: String) -> String {
     if text.chars().count() <= SUMMARY_SECTION_MAX_CHARS {
         return text;
     }
-    let notice = format!(
-        "\n… [{label} shortened in this summary view; the complete conversation remains \
-         available through view:\"transcript\"] …\n"
-    );
+    let notice = "\n… [conversation projection shortened in this summary view; the complete \
+                  conversation remains available through view:\"transcript\"] …\n";
     let available = SUMMARY_SECTION_MAX_CHARS.saturating_sub(notice.chars().count());
     let head_chars = available / 2;
     let tail_chars = available - head_chars;
@@ -1011,35 +1004,31 @@ fn read_conversation_summary(
     session: &crate::session::session_manager::Session,
     messages: &[crate::conversation::message::Message],
 ) -> ConversationProjection {
-    let mut summary = compact_summary_section(
-        project_summary(session, messages),
-        "conversation projection",
-    );
+    let projection = project_summary(session, messages);
     let Some(handle) = background_subagent_for(caller_session_id, target_session_id) else {
+        // A restart loses the handle and the result it held, so for the chat that
+        // started the subagent its last messages are then the answer and stay whole.
+        let started_here = session.session_type
+            == crate::session::session_manager::SessionType::SubAgent
+            && session.parent_session_id.as_deref() == Some(caller_session_id);
         return ConversationProjection {
-            body: summary,
+            body: if started_here {
+                projection
+            } else {
+                compact_summary_section(projection)
+            },
             collection: None,
         };
     };
+    let mut summary = compact_summary_section(projection);
     if let Some((result, collection)) = current_background_result(&handle) {
         summary.push_str("\n\n--- Background result ---\n");
-        summary.push_str(&compact_summary_section(
-            result.to_agent_text(),
-            "background completion receipt",
-        ));
+        // Never cut here. `max_chars` bounds the whole reply and says so when it
+        // cuts, and a cut reply collects nothing.
+        summary.push_str(&result.to_agent_text());
         return ConversationProjection {
             body: summary,
             collection: Some(collection),
-        };
-    }
-    if background_generation_is_pending(&handle) {
-        summary.push_str(&format!(
-            "\n\nBackground subagent is still running ({}s elapsed).",
-            handle.elapsed().as_secs()
-        ));
-        return ConversationProjection {
-            body: summary,
-            collection: None,
         };
     }
     ConversationProjection {
@@ -1099,12 +1088,7 @@ impl WatchedCompletion {
     ) -> Self {
         let mut reason = background_watch_reason(result);
         if !reason.complete {
-            reason.text.push_str(&format!(
-                "\nDo not watch this completed result again. Collect its final answer with \
-                 workspace_read_conversation {{\"session_id\":\"{id}\",\"view\":\"summary\",\
-                 \"max_chars\":20000}}. This returns a bounded completion receipt for every \
-                 terminal status and records collection only if that receipt is delivered."
-            ));
+            (reason.text).push_str("\nIt is added again when you end your reply.");
         }
         Self {
             id,
@@ -1620,9 +1604,9 @@ impl WorkspaceClient {
                 "workspace_read_conversation",
                 "Structured read of any conversation. view: transcript (prose), \
                  tool_calls (exactly what its agent did), summary (head/tail), \
-                 spawn_context (how a subagent was started). A fully returned \
-                 summary collects any terminal subagent result through a bounded \
-                 completion receipt. Refuses hidden sessions.",
+                 spawn_context (how a subagent was started). For a finished \
+                 subagent of yours, summary holds its whole answer and counts as \
+                 collecting it. Refuses hidden sessions.",
                 serde_json::to_value(schema_for!(WorkspaceReadParams)).unwrap(),
                 true,
             ),
@@ -1669,13 +1653,11 @@ impl WorkspaceClient {
             Self::tool(
                 "workspace_watch",
                 "Wait until one (or all) of the named conversations finishes its \
-                 current turn, and report why it ended. Use after spawning \
-                 background subagents or injecting turns instead of polling. A \
+                 current turn, and report why it ended. Use after injecting turns \
+                 instead of polling. To collect subagents you started, end your \
+                 reply instead. A \
                  timeout is NEVER an error: the reply lists whatever finished and \
                  whatever is still running, so call it again to keep waiting. The \
-                 reply explicitly says when a completed result was shortened and \
-                 remains uncollected; follow its exact workspace_read_conversation \
-                 call instead of watching that completed result again. The \
                  wait may be shortened to fit the transport carrying this turn — \
                  when it is, the reply says the effective wait and the one you \
                  asked for.",
@@ -2262,6 +2244,10 @@ impl WorkspaceClient {
         } else {
             None
         };
+        // Asked before the transcript loads, so that a run which ends in between is not
+        // called running beside its result.
+        let working = background_subagent_for(caller_session_id, &args.session_id)
+            .filter(|child| background_generation_is_pending(child));
         let session = self
             .context
             .session_manager
@@ -2302,17 +2288,18 @@ impl WorkspaceClient {
             "Session {} ({}, {:?})\n\n{}",
             session.id, session.name, session.session_type, body
         );
-        if body_fully_returned {
-            if let Some(collection) = projection.collection {
-                if crate::agents::large_response_handler::text_will_remain_inline_for_tool(
-                    &rendered,
-                    "workspace__workspace_read_conversation",
-                )
-                .await
-                {
-                    collection.commit();
-                }
-            }
+        // In every view, and never clipped.
+        if let Some(child) = working.filter(|_| projection.collection.is_none()) {
+            rendered.push_str(&format!(
+                "\n\nBackground subagent is still running ({}s elapsed). {OWN_ANSWER_NOTE}",
+                child.elapsed().as_secs()
+            ));
+        }
+        // A result too long for one reply still counts: the large-response handler
+        // saves all of it to a file and names the file in the reply, and a coding
+        // agent is sent it whole.
+        if let Some(collection) = projection.collection.filter(|_| body_fully_returned) {
+            collection.commit();
         }
         if let Some(incarnation) = incarnation.filter(|_| body_fully_returned) {
             let tail = conversation_range(&args, &messages)?;
@@ -5009,9 +4996,8 @@ impl WorkspaceClient {
             unknown_liveness,
             parked.cancelled,
         );
-        if parked.steered {
-            report.text.push_str(STEERED_WATCH_NOTE);
-        }
+        let note = watch_note(caller_session_id, &still_running, parked.steered);
+        report.text.push_str(&note);
         if !report.collections.is_empty() {
             let remains_inline =
                 crate::agents::large_response_handler::text_will_remain_inline_for_tool(
@@ -5187,7 +5173,7 @@ impl WorkspaceClient {
         if completed.is_empty() {
             report.push_str(&format!(
                 "No conversation finished within {}s. Still running: {}. \
-                 They keep running; watch again or read them later.\n",
+                 They keep running.\n",
                 timeout.as_secs(),
                 bounded_session_id_list(still_running)
             ));
@@ -5245,14 +5231,12 @@ impl WorkspaceClient {
         // #110: say when the wait was shorter than the one asked for, and why.
         // A caller that is not told will read "still running" after 60 s as the
         // answer to the 270-second question it asked, and either give up on a
-        // subagent that is working fine or start polling transcripts. Naming the
-        // effective wait is what makes "watch again" the obvious next move.
+        // subagent that is working fine or start polling transcripts.
         if let Some(requested) = clamped_from {
             report.push_str(&format!(
                 "\n(Waited {}s of the {}s requested: this turn's transport ends a single \
                  tool call at {}s, so the wait was shortened to return this status instead \
-                 of failing. Watch again to keep waiting — the completions above are not \
-                 repeated.)",
+                 of failing. Another watch does not repeat the completions above.)",
                 timeout.as_secs(),
                 requested.as_secs(),
                 timeout.as_secs(),
@@ -5273,11 +5257,27 @@ struct ParkOutcome {
     steered: bool,
 }
 
+/// Said to a chat that looks at a subagent of its own which still runs.
+const OWN_ANSWER_NOTE: &str = "For the answer of a subagent you started, end your reply \
+                               instead of watching or reading again: it is added here.";
+
 /// Appended to a `workspace_watch` that returned because the person steered.
 const STEERED_WATCH_NOTE: &str =
     "\n(Returned early: the user added a message to this turn. The conversations above were \
-     not affected and keep running; read the user's message, then watch again if you still \
-     need to.)";
+     not affected and keep running. Read the user's message first.)";
+
+/// What a `workspace_watch` report ends with, after the list.
+fn watch_note(caller_session_id: &str, still_running: &[&String], steered: bool) -> String {
+    let own = |id: &&String| background_subagent_for(caller_session_id, id).is_some();
+    let mut note = String::new();
+    if still_running.iter().any(own) {
+        note = format!("\n{OWN_ANSWER_NOTE}");
+    }
+    if steered {
+        note.push_str(STEERED_WATCH_NOTE);
+    }
+    note
+}
 
 struct RenderedWatchReport<'a> {
     text: String,
@@ -7962,8 +7962,8 @@ pub(crate) mod tests {
         assert!(report.contains("50s"), "the effective wait: {report}");
         assert!(report.contains("600s"), "and the one asked for: {report}");
         assert!(
-            report.to_lowercase().contains("watch again"),
-            "and the move that follows from it: {report}"
+            report.contains("Another watch"),
+            "and that one more is possible: {report}"
         );
         assert!(
             !report.to_lowercase().contains("timed out")
@@ -8297,19 +8297,12 @@ pub(crate) mod tests {
             .find(|t| t.name == "subagent")
             .expect("the merged spawn tool keeps its name (decision 22)");
         // Every pre-merge parameter survives …
+        // (`subworkflow` and `parameters` come back in a chat that has some).
         let props = spawn.input_schema.get("properties").unwrap();
-        for field in [
-            "instructions",
-            "subworkflow",
-            "parameters",
-            "extensions",
-            "settings",
-            "summary",
-        ] {
+        for field in ["instructions", "extensions", "settings"] {
             assert!(props.get(field).is_some(), "lost parameter {field}");
         }
-        // … plus the BR-71 additions.
-        assert!(props.get("visible").is_some());
+        // … plus the BR-71 addition.
         assert!(props.get("placement").is_some());
     }
 
@@ -14722,6 +14715,30 @@ pub(crate) mod tests {
             "a running child must never be reported idle: {text}"
         );
         assert!(text.contains("Still running"), "got: {text}");
+
+        // The chat that started it is told here, and where it reads it, how to get
+        // the answer. One that was not read its subagents again and again.
+        assert!(text.contains(OWN_ANSWER_NOTE), "got: {text}");
+        for view in [None, Some("summary"), Some("tool_calls")] {
+            let args = serde_json::json!({"session_id": child, "view": view});
+            let read = c
+                .call_tool(
+                    "workspace_read_conversation",
+                    args.as_object().cloned(),
+                    test_meta(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let read = read.content[0].as_text().unwrap().text.clone();
+            assert!(read.contains(OWN_ANSWER_NOTE), "{view:?}: {read}");
+        }
+        // And nothing beside it says the opposite.
+        let steered = watch_note("caller", &[&child], true);
+        assert!(steered.contains(STEERED_WATCH_NOTE), "{steered}");
+        for said in [text, steered] {
+            assert!(!said.to_lowercase().contains("watch again"), "{said}");
+        }
     }
 
     /// The SAME regression in the DAEMON configuration, which is the normal
@@ -15154,7 +15171,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_shortened_summary_false_result_collects_from_a_bounded_summary_receipt() {
+    async fn a_result_too_long_for_a_watch_is_read_and_collected_whole() {
         use crate::agents::subagent_handle::BackgroundSubagent;
         use crate::agents::subagent_result::SubagentResult;
         use crate::conversation::message::{Message, MessageProvenance, ProvenanceKind};
@@ -15164,7 +15181,7 @@ pub(crate) mod tests {
         let handle = BackgroundSubagent::register(
             "caller",
             &child,
-            "large summary:false result",
+            "large result",
             CancellationToken::new(),
         );
         let mut injection = Message::user()
@@ -15174,31 +15191,20 @@ pub(crate) mod tests {
                 from_session_id: Some("caller".into()),
                 from_session_name: Some("parent".into()),
             });
-        let mut large_tool_result = Message::user().with_tool_response(
-            "large-tool-result",
-            Ok(rmcp::model::CallToolResult::success(vec![Content::text(
-                "x".repeat(WATCH_RESULT_MAX_CHARS + 10_000),
-            )])),
-        );
-        let mut final_answer = Message::assistant()
-            .with_text("FINAL CHILD ANSWER: Soul and both OKF skills verified.");
-        for message in [&mut injection, &mut large_tool_result, &mut final_answer] {
+        let mut final_answer = Message::assistant().with_text(format!(
+            "FINAL CHILD ANSWER: {}",
+            "x".repeat(WATCH_RESULT_MAX_CHARS + 10_000)
+        ));
+        for message in [&mut injection, &mut final_answer] {
             c.context
                 .session_manager
                 .add_message_adopting_uid(&child, message)
                 .await
                 .expect("persist the child transcript");
         }
-        let conversation = crate::conversation::Conversation::new_unvalidated([
-            injection,
-            large_tool_result,
-            final_answer,
-        ]);
-        handle.complete(SubagentResult::from_conversation(
-            &conversation,
-            None,
-            false,
-        ));
+        let conversation =
+            crate::conversation::Conversation::new_unvalidated([injection, final_answer]);
+        handle.complete(SubagentResult::from_conversation(&conversation, None));
 
         let watch_args = || {
             serde_json::from_value::<rmcp::model::JsonObject>(serde_json::json!({
@@ -15217,12 +15223,10 @@ pub(crate) mod tests {
             .await
             .expect("watch the completed child");
         let shortened = text_of(&shortened);
-        assert!(shortened.contains("remains uncollected"), "{shortened}");
+        assert!(shortened.contains("[shortened]"), "{shortened}");
         assert!(
-            shortened.contains(&format!(
-                "workspace_read_conversation {{\"session_id\":\"{child}\",\"view\":\"summary\",\"max_chars\":20000}}"
-            )),
-            "the shortened result must provide one exact recovery call: {shortened}"
+            shortened.contains("It is added again when you end your reply."),
+            "the shortened result says how the rest arrives: {shortened}"
         );
         assert!(!handle.latest_generation_collected());
 
@@ -15233,7 +15237,7 @@ pub(crate) mod tests {
                     serde_json::from_value(serde_json::json!({
                         "session_id": child.as_str(),
                         "view": "summary",
-                        "max_chars": 20_000
+                        "max_chars": 200_000
                     }))
                     .expect("summary arguments"),
                 ),
@@ -15241,15 +15245,16 @@ pub(crate) mod tests {
                 CancellationToken::new(),
             )
             .await
-            .expect("read the bounded summary receipt");
+            .expect("read the whole result");
+        let summary_receipt = text_of(&summary_receipt);
         assert!(
-            text_of(&summary_receipt).contains("FINAL CHILD ANSWER"),
-            "the receipt must retain the completed result's useful tail"
+            summary_receipt.contains(&"x".repeat(WATCH_RESULT_MAX_CHARS + 10_000)),
+            "the middle of the result is not cut out"
         );
-        assert!(!text_of(&summary_receipt).contains("clipped at 20000 chars"));
+        assert!(summary_receipt.contains("FINAL CHILD ANSWER"));
         assert!(
             handle.latest_generation_collected(),
-            "a fully returned bounded summary receipt must release supervision"
+            "a result returned whole must release supervision"
         );
 
         let settled = c
@@ -15267,18 +15272,22 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn bounded_summary_receipts_collect_every_shortened_terminal_status() {
+    async fn a_long_result_is_collected_whole_or_not_at_all_whatever_its_status() {
         use crate::agents::subagent_handle::BackgroundSubagent;
         use crate::agents::subagent_result::{SubagentResult, SubagentStatus};
 
-        for status in [
-            SubagentStatus::Completed,
-            SubagentStatus::Blocked,
-            SubagentStatus::Incomplete,
-            SubagentStatus::Error,
+        // Past the 20,000 characters a read returns when none are asked for, and
+        // once past the 10,000 tokens a reply may hold.
+        for (status, words) in [
+            (SubagentStatus::Completed, 3_000),
+            (SubagentStatus::Blocked, 3_000),
+            (SubagentStatus::Incomplete, 3_000),
+            (SubagentStatus::Error, 3_000),
+            (SubagentStatus::Completed, 20_000),
         ] {
             let c = client();
-            let child = seeded_target(&c, &format!("large-terminal-{status:?}")).await;
+            let child = seeded_target(&c, &format!("large-terminal-{status:?}-{words}")).await;
+            let summary = format!("head\n{}\ntail", "counted ".repeat(words));
             let handle = BackgroundSubagent::register(
                 "caller",
                 &child,
@@ -15287,7 +15296,7 @@ pub(crate) mod tests {
             );
             handle.complete(SubagentResult {
                 status,
-                summary: format!("{status:?} head\n{}\n{status:?} tail", "z".repeat(30_000)),
+                summary: summary.clone(),
                 error: (status == SubagentStatus::Error).then(|| "synthetic failure".into()),
                 question: (status == SubagentStatus::Blocked)
                     .then(|| "Which source should I use?".into()),
@@ -15298,6 +15307,7 @@ pub(crate) mod tests {
                 stopped_by_monitor: None,
                 decisions: None,
                 folder_check: None,
+                cancelled: false,
             });
 
             let watched = c
@@ -15315,37 +15325,124 @@ pub(crate) mod tests {
                 )
                 .await
                 .expect("watch the terminal child");
-            assert!(text_of(&watched).contains("remains uncollected"));
+            assert!(text_of(&watched).contains("[shortened]"));
             assert!(!handle.latest_generation_collected());
 
-            let receipt = c
+            let read = async |max_chars: usize| {
+                let read = c
+                    .call_tool(
+                        "workspace_read_conversation",
+                        Some(
+                            serde_json::from_value(serde_json::json!({
+                                "session_id": child.as_str(),
+                                "view": "summary",
+                                "max_chars": max_chars
+                            }))
+                            .expect("summary arguments"),
+                        ),
+                        test_meta(),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .expect("read the terminal result");
+                text_of(&read)
+            };
+            let cut = read(20_000).await;
+            assert!(cut.contains("clipped at 20000 chars"), "{cut}");
+            assert!(
+                !handle.latest_generation_collected(),
+                "{status:?}: a cut result is not collected"
+            );
+
+            let whole = read(200_000).await;
+            assert!(whole.contains(&summary), "{status:?}: {whole}");
+            assert!(
+                handle.latest_generation_collected(),
+                "{status:?}, {words} words"
+            );
+
+            // What the model gets: the reply, or a file the reply names.
+            let folder = tempfile::tempdir().unwrap();
+            let delivered = crate::agents::large_response_handler::process_tool_response(
+                Ok(CallToolResult::success(vec![Content::text(whole.clone())])),
+                &crate::agents::large_response_handler::LargeResponseContext {
+                    session_id: "caller".into(),
+                    working_dir: folder.path().to_path_buf(),
+                    tool_name: "workspace__workspace_read_conversation".into(),
+                },
+            )
+            .await
+            .expect("deliver the read");
+            let delivered = text_of(&delivered);
+            if words == 3_000 {
+                assert_eq!(delivered, whole);
+                continue;
+            }
+            let saved = std::fs::read_dir(folder.path().join(".biorouter/tool-output"))
+                .expect("the folder the reply names")
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .find(|path| path.extension().is_some_and(|kind| kind == "txt"))
+                .expect("the file the reply names");
+            assert!(
+                delivered.contains(&*saved.file_name().unwrap().to_string_lossy()),
+                "{delivered}"
+            );
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), whole);
+        }
+    }
+
+    /// A restart loses the result a handle held. What the subagent's chat kept
+    /// is then its answer, so the chat that started it reads it uncut. Any other
+    /// chat, and any other reader, gets the digest.
+    #[tokio::test]
+    async fn the_summary_of_a_subagent_whose_result_is_lost_is_not_shortened() {
+        use crate::conversation::message::Message;
+        use crate::session::session_manager::SessionType;
+
+        let c = client();
+        let sessions = &c.context.session_manager;
+        let answer = format!("FIRST WORD {} LAST WORD", "counted ".repeat(800));
+        for (kind, parent, whole) in [
+            (SessionType::SubAgent, Some("caller"), true),
+            (SessionType::SubAgent, Some("another-chat"), false),
+            (SessionType::SubAgent, None, false),
+            (SessionType::User, None, false),
+        ] {
+            let chat = sessions
+                .create_session(std::env::temp_dir(), format!("{kind:?}-digest"), kind)
+                .await
+                .unwrap()
+                .id;
+            on_a_public_model(sessions, &chat).await;
+            sessions
+                .update(&chat)
+                .parent_session_id(parent.map(String::from))
+                .apply()
+                .await
+                .expect("name the chat that started it");
+            sessions
+                .add_message_adopting_uid(&chat, &mut Message::assistant().with_text(&answer))
+                .await
+                .expect("persist the answer");
+
+            let read = c
                 .call_tool(
                     "workspace_read_conversation",
                     Some(
                         serde_json::from_value(serde_json::json!({
-                            "session_id": child.as_str(),
-                            "view": "summary",
-                            "max_chars": 20_000
+                            "session_id": chat,
+                            "view": "summary"
                         }))
-                        .expect("summary arguments"),
+                        .unwrap(),
                     ),
                     test_meta(),
                     CancellationToken::new(),
                 )
                 .await
-                .expect("read the terminal receipt");
-            let receipt = text_of(&receipt);
-            assert!(receipt.contains(&format!("{status:?} head")), "{receipt}");
-            assert!(receipt.contains(&format!("{status:?} tail")), "{receipt}");
-            assert!(
-                receipt.contains("completion receipt shortened"),
-                "{receipt}"
-            );
-            assert!(!receipt.contains("clipped at 20000 chars"), "{receipt}");
-            assert!(
-                handle.latest_generation_collected(),
-                "{status:?} must be collectable without replaying its full envelope"
-            );
+                .unwrap();
+            let read = text_of(&read);
+            assert_eq!(read.contains(&answer), whole, "{kind:?} {parent:?}: {read}");
+            assert!(read.contains("LAST WORD"), "{kind:?} {parent:?}: {read}");
         }
     }
 
@@ -15429,10 +15526,10 @@ pub(crate) mod tests {
             false,
         );
 
-        assert!(report.text.contains("result shortened in this watch"));
-        assert!(report.text.contains("remains uncollected"));
-        assert!(report.text.contains("view\":\"summary"));
-        assert!(report.text.contains("max_chars\":20000"));
+        assert!(report.text.contains("[shortened]"));
+        assert!(report
+            .text
+            .contains("It is added again when you end your reply."));
         report.commit_collections();
         assert!(
             !handle.latest_generation_collected(),
@@ -15975,6 +16072,7 @@ pub(crate) mod tests {
             !text.contains("already idle"),
             "an UNKNOWN session must never be reported idle: {text}"
         );
+        assert!(!text.contains(OWN_ANSWER_NOTE), "not its own: {text}");
         assert!(text.contains("Still running"), "got: {text}");
         assert!(
             text.contains("No BioRouter daemon is attached"),
@@ -18208,7 +18306,7 @@ pub(crate) mod tests {
         let text = result_text(&refused);
         assert!(text.contains("cannot be completed yet"), "{text}");
         assert!(text.contains(&running_child), "{text}");
-        assert!(text.contains("workspace_watch"), "{text}");
+        assert!(text.contains("End your reply to collect them"), "{text}");
         assert!(!text.contains(&format!("{finished_child} (")), "{text}");
         // …and nothing was written.
         let read = orchestrate(&c, &parent, json!({ "action": "read" })).await;
@@ -18385,7 +18483,10 @@ pub(crate) mod tests {
             "{moim}"
         );
         assert!(moim.contains("- fix (implementation): pending"), "{moim}");
-        assert!(moim.contains("workspace_watch mode:\"all\""), "{moim}");
+        assert!(
+            moim.contains("end your reply to collect a phase's subagents before you complete it"),
+            "{moim}"
+        );
     }
 
     /// A chat's entry decides which parts of the per-turn context it gets: the
@@ -18482,8 +18583,8 @@ pub(crate) mod tests {
             "when the user asks for a multi-phase or workflow-style run",
             "It is optional: a simple delegation never needs it",
             "`phase` and `role`",
-            "mode \"all\" before complete",
-            "completion is refused while a subagent is working",
+            "End your reply to collect a phase's subagents before complete",
+            "which is refused while one is working",
             "carries results to later dependent subagents",
             "run in the background",
         ] {
@@ -18518,16 +18619,17 @@ pub(crate) mod tests {
     /// tab: subagents run in the background and show in the side panel.
     #[test]
     fn no_text_here_claims_a_spawned_subagent_opens_a_tab() {
+        let spawn = crate::agents::subagent_tool::create_subagent_tool(&[]);
         for text in [
             INSTRUCTIONS,
             DELEGATION_IS_NOT_THIS_TOOL,
             ORCHESTRATE_DESCRIPTION,
+            spawn.description.as_deref().unwrap(),
         ] {
             for claim in ["opens a tab the user can watch", "is a visible tab"] {
                 assert!(!text.contains(claim), "{claim:?} in {text}");
             }
         }
-        assert!(INSTRUCTIONS.contains("side panel"));
         assert!(DELEGATION_IS_NOT_THIS_TOOL.contains("side panel"));
     }
 

@@ -42,6 +42,7 @@ import { toastError } from '../toasts';
 import { startChatFailureNotice } from '../utils/startChatFailure';
 import { useConfirmNewChatModel } from './privacy/useConfirmNewChatModel';
 import { HOME_COMPOSER_DRAFT_KEY } from '../utils/composerDrafts';
+import { adoptMultiplexDraft, getMultiplexDraft } from './bottom_menu/multiplexSwitch';
 import { useModelAndProvider } from './ModelAndProviderContext';
 import { DraftMonitorsDialog } from './decisions/DraftMonitorsDialog';
 import {
@@ -121,6 +122,7 @@ export default function Hub({
     if ((combinedTextFromInput.trim() || hasAttachments) && !isCreatingSession) {
       const effortScope = draftReasoningScope(HOME_COMPOSER_DRAFT_KEY);
       const submittedEffort = getReasoningEffort(effortScope);
+      const submittedMultiplex = getMultiplexDraft(effortScope);
       // F3. Before anything is consumed — the extension overrides below are
       // cleared as they are read — so a refused send leaves nothing behind but
       // the text, which `ChatInput` puts back when this resolves `false`.
@@ -142,6 +144,7 @@ export default function Hub({
         // The draft started with the chat; the next chat from Home starts with none.
         setDraftDecisions(null);
         adoptDraftReasoningEffort(effortScope, session.id, submittedEffort);
+        await adoptMultiplexDraft(effortScope, session.id, submittedMultiplex);
         customEvent.detail?.onAcceptedSession?.(session.id);
         // Before the chat is shown, so its first frame has the tabs opened here.
         panelStore.adopt(HOME_PANEL, session.id);

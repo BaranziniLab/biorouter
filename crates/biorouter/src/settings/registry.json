@@ -1979,6 +1979,22 @@
       "ui": {"section": "contexts"}
     },
     {
+      "id": "contexts.multiplex",
+      "area": "contexts",
+      "label": "Multiplex",
+      "help": "Use Multiplex for large tasks in every chat. When off, it starts only when asked for, or with /multiplex.",
+      "words": ["multiplex", "subagents", "stages", "parallel", "context", "contexts"],
+      "type": {"kind": "bool", "on": "On", "off": "Off"},
+      "default": false,
+      "store": {"kind": "config", "key": "context_multiplex"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"],
+      "ui": {"section": "contexts"}
+    },
+    {
       "id": "contexts.knowledge_bases",
       "area": "contexts",
       "label": "Knowledge",

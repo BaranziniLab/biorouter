@@ -360,6 +360,7 @@ async fn a_no_tools_child_is_offered_no_tool_at_all() {
         system.contains("You were started with no tools (the no_tools preset)"),
         "the child is told why: {system}"
     );
+    assert!(!system.contains("Open the real source"), "{system}");
     let told = format!("{:?}", finished.content);
     assert!(
         told.contains("Preset no_tools"),
@@ -814,6 +815,95 @@ async fn every_preset_holds_on_the_background_path() {
     }
 }
 
+/// Models write the name of their stage into `phase` although the chat has no plan, and
+/// fill in the two fields of a subworkflow although it has none. Neither stops an
+/// ordinary subagent, and a call with no task is told the one field it needs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(workspace_services)]
+async fn fields_this_chat_has_no_use_for_do_not_stop_a_subagent() {
+    let working = tempfile::TempDir::new().unwrap();
+    for (subworkflow, parameters) in [
+        (json!(" "), json!({})),
+        (json!("nope"), json!({"a": "b"})),
+        (json!(""), json!([])),
+        (json!(null), json!("{}")),
+    ] {
+        let body = json!({
+            "instructions": "Check notes.md.",
+            "subworkflow": subworkflow,
+            "parameters": parameters,
+        });
+        let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
+        spawned.result.as_ref().expect("the subagent starts");
+    }
+    let empty = json!({"subworkflow": "nope"});
+    let spawned = spawn(Arc::new(ScriptedChild::default()), empty, working.path()).await;
+    assert_eq!(spawned.result.unwrap_err().message, "Pass instructions.");
+
+    // What stands in a field this call does not have would never reach the subagent.
+    let lost = json!({
+        "instructions": "Run one chain, the one named below.",
+        "question": "Run the south chain.",
+    });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), lost, working.path()).await;
+    let refusal = spawned.result.unwrap_err().message;
+    assert!(
+        refusal.starts_with("Nothing was started: unknown field `question`")
+            && refusal.ends_with("What the subagent must know goes in instructions."),
+        "{refusal}"
+    );
+    // A field that older calls carry is no mistake.
+    let old = json!({ "instructions": "Check notes.md.", "summary": true });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), old, working.path()).await;
+    spawned.result.as_ref().expect("the subagent starts");
+
+    let body = json!({ "instructions": "Check notes.md.", "phase": "Stage 1" });
+    let spawned = spawn(Arc::new(ScriptedChild::default()), body, working.path()).await;
+    let receipt = text_of(spawned.result.as_ref().expect("the subagent starts"));
+    assert!(
+        receipt.contains("This chat has no plan, so phase was not used."),
+        "{receipt}"
+    );
+    let record =
+        crate::agents::subagent_roster::read_spawn_record(&spawned.child().await.extension_data);
+    assert_eq!(record.expect("the spawn record").phase_id, None);
+}
+
+/// The effort a spawn names doubles the action limit, so the subagent is told the
+/// doubled number, and a later turn of it, on a new agent, still has that effort.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(workspace_services)]
+async fn a_subagent_is_told_its_scaled_limit_and_keeps_its_effort() {
+    use crate::agents::{effort::ReasoningEffort, subagent_task_config};
+    let working = tempfile::TempDir::new().unwrap();
+    let child = Arc::new(ScriptedChild::default());
+    let body = json!({ "instructions": "Check notes.md.", "settings": { "effort": "deep" } });
+    let spawned = spawn(child.clone(), body, working.path()).await;
+    spawned.result.as_ref().expect("the subagent runs");
+    let system = child.systems.lock().unwrap()[0].clone();
+    let limit = subagent_task_config::DEFAULT_SUBAGENT_MAX_TURNS * 2;
+    assert!(
+        system.contains(&format!("number of turns to respond is {limit}.")),
+        "{system}"
+    );
+
+    let stored = spawned.child().await;
+    let cold = Arc::new(crate::agents::Agent::with_config(AgentConfig::new(
+        spawned.sm.clone(),
+        crate::config::permission::PermissionManager::instance(),
+        None,
+        crate::config::BioRouterMode::Auto,
+    )));
+    assert!(cold
+        .restore_subagent_runtime_profile(&stored)
+        .await
+        .unwrap());
+    assert_eq!(
+        cold.reasoning_effort(&stored.id).await,
+        ReasoningEffort::Deep
+    );
+}
+
 /// Removes a probe extension's config entry on every exit.
 struct RemoveEntry(String);
 impl Drop for RemoveEntry {
@@ -1118,7 +1208,12 @@ async fn a_cold_preset_child_with_extensions_is_restored_with_its_clamp() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(workspace_services)]
 async fn a_contradictory_preset_is_refused_before_anything_exists() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
     for (body, expected) in [
+        (
+            json!({ "instructions": format!("Read `{file}`."), "preset": "no_tools" }),
+            "use read_only",
+        ),
         (
             json!({ "instructions": "x", "preset": "no_tools", "add_extensions": ["Chat Recall"] }),
             "no_tools",
@@ -1208,6 +1303,13 @@ fn no_tools_accepts_an_empty_extensions_list() {
     }))
     .unwrap();
     assert!(spawn_preset_refusal(&params, &[bundled("chatrecall")]).is_none());
+    // Nor is a text to judge that talks about folders and about files that are not here.
+    let params: SubagentParams = serde_json::from_value(json!({
+        "instructions": "Judge this text: results go to / or /tmp, see /no/such/file.txt.",
+        "preset": "no_tools",
+    }))
+    .unwrap();
+    assert!(spawn_preset_refusal(&params, &[]).is_none());
 }
 
 /// `only_extensions` with `add_skills` passes the preset check once Skills is

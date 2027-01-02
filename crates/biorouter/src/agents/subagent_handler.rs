@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info};
 
@@ -79,6 +80,61 @@ struct ChildRun {
     /// transcript alone cannot show it: a stopped run often ends on ordinary
     /// text, which would read as `completed`.
     monitor_stop: Option<MonitorStopReport>,
+    /// How the reply loop ended. A limit's stop also ends on ordinary text, so
+    /// the transcript alone would read as `completed`.
+    stop: Option<crate::agents::turn_stop_record::TurnStopRecord>,
+}
+
+/// How long a child may give no sign of work before its run is stopped, or
+/// `None` when a healthy silence has no end. A child that waits for its card is as
+/// silent as one that is stuck, and cards may wait for ever. So may a child that waits
+/// its turn for a model on this computer (`runs_here`), which can serve one at a time.
+///
+/// Two silences are healthy, and the longer one counts. A card that waits for
+/// the person is followed by the call it let run, which ends at its
+/// extension's own limit. And a coding agent may sit in one call of its own.
+fn quiet_limit(
+    runs_here: bool,
+    extensions: &[crate::agents::extension::ExtensionConfig],
+) -> Option<Duration> {
+    if runs_here {
+        return None;
+    }
+    let card = super::tool_execution::confirmation_timeout()?;
+    let call = extensions
+        .iter()
+        .filter_map(|extension| extension.timeout())
+        .fold(crate::config::DEFAULT_EXTENSION_TIMEOUT, u64::max);
+    let of_a_coding_agent = crate::providers::coding_agent::bridge::child_tool_call_timeout();
+    Some(
+        card.saturating_add(Duration::from_secs(call))
+            .max(of_a_coding_agent.saturating_add(Duration::from_secs(5 * 60))),
+    )
+}
+
+/// The next event of a child's run, `None` at its end, or why the run ends
+/// without one. A child that is silent for `quiet` is stopped: cancelling
+/// `quiet_stop` also ends what it started.
+async fn next_event<T>(
+    stream: &mut (impl futures::Stream<Item = Result<T>> + Unpin),
+    quiet: Option<Duration>,
+    quiet_stop: &CancellationToken,
+) -> Option<std::result::Result<T, (&'static str, anyhow::Error)>> {
+    let next = match quiet {
+        Some(quiet) => tokio::time::timeout(quiet, stream.next()).await,
+        None => Ok(stream.next().await),
+    };
+    match next {
+        Ok(event) => event.map(|event| event.map_err(|error| ("stream_error", error))),
+        Err(_) => {
+            quiet_stop.cancel();
+            let minutes = quiet.unwrap_or_default().as_secs() / 60;
+            Some(Err((
+                "time_limit",
+                anyhow!("It gave no sign of work for {minutes} minutes, so Biorouter stopped it."),
+            )))
+        }
+    }
 }
 
 type AgentMessagesFuture = Pin<Box<dyn Future<Output = Result<ChildRun>> + Send>>;
@@ -526,7 +582,6 @@ pub async fn run_complete_subagent_task(
     config: AgentConfig,
     workflow: Workflow,
     task_config: TaskConfig,
-    return_last_only: bool,
     session_id: String,
     cancellation_token: Option<CancellationToken>,
 ) -> SubagentResult {
@@ -534,7 +589,6 @@ pub async fn run_complete_subagent_task(
         config,
         workflow,
         task_config,
-        return_last_only,
         session_id,
         cancellation_token,
     )
@@ -549,7 +603,6 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     config: AgentConfig,
     workflow: Workflow,
     task_config: TaskConfig,
-    return_last_only: bool,
     session_id: String,
     cancellation_token: Option<CancellationToken>,
 ) -> SubagentRunOutcome {
@@ -623,6 +676,7 @@ pub(crate) async fn run_complete_subagent_task_outcome(
         final_output,
         aborted,
         monitor_stop,
+        stop,
     } = match get_agent_messages(
         config,
         workflow,
@@ -671,7 +725,7 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     let transcript = without_user_only_notices(&messages);
     let mut result = match aborted {
         Some((code, message)) => SubagentResult::from_aborted_turn(&transcript, &code, message),
-        None => SubagentResult::from_conversation(&transcript, final_output, return_last_only),
+        None => SubagentResult::from_run(&transcript, final_output, stop),
     };
     let cancelled = run_token.is_cancelled();
     if cancelled {
@@ -1001,6 +1055,9 @@ fn get_agent_messages(
             );
         }
 
+        let runs_here = crate::privacy::affiliation::runs_on_this_computer(
+            task_config.provider.affiliation().as_ref(),
+        );
         agent
             .update_provider(task_config.provider, &session_id)
             .await
@@ -1043,6 +1100,8 @@ fn get_agent_messages(
             None => (loaded, None),
         };
 
+        let quiet = quiet_limit(runs_here, &loaded);
+
         // Consumed by `persist_spawn_context` further down; bound here because
         // the record is written after several other preparation steps.
         let extension_names: Vec<String> = loaded.iter().map(|e| e.name().to_string()).collect();
@@ -1066,10 +1125,12 @@ fn get_agent_messages(
             Some(bridged) => bridged,
             None => tools.iter().map(|tool| tool.name.to_string()).collect(),
         };
+        let max_turns = task_config
+            .max_turns
+            .expect("TaskConfig always sets max_turns");
         let subagent_prompt = render_subagent_prompt(
-            task_config
-                .max_turns
-                .expect("TaskConfig always sets max_turns"),
+            // The number the reply loop holds it to.
+            (task_config.effort.unwrap_or_default()).scale_turns(max_turns as u32) as usize,
             session_id.clone(),
             system_instructions,
             &prompt_tools,
@@ -1186,6 +1247,7 @@ fn get_agent_messages(
             &session_id,
             &skill_names,
             &knowledge_bases,
+            task_config.effort,
         )
         .await
         {
@@ -1235,13 +1297,16 @@ fn get_agent_messages(
             max_tool_calls: None,
             budget: None,
             retry_config: workflow.retry,
-            // Subagents run at the model's default depth; a parent turn's effort
+            // Only the effort the spawn named; a parent turn's effort
             // is not inherited (its exploration caps are the parent's, not this
             // task's). BR-63.
-            reasoning_effort: None,
+            reasoning_effort: task_config.effort,
         };
 
         let mut aborted: Option<TurnAbort> = None;
+        // The quiet limit cancels this one and never the run's own token, which
+        // says that somebody stopped the child.
+        let quiet_stop = cancellation_token.unwrap_or_default().child_token();
         // `?` is safe again here: `bus_bracket`'s `Drop` publishes the terminal
         // for this exit (and picks `cancelled` over `error` when the run's token
         // was tripped, which a hand-written publish on this one path could not
@@ -1249,7 +1314,7 @@ fn get_agent_messages(
         let mut stream =
             match crate::session_context::with_session_id(Some(session_id.clone()), async {
                 agent
-                    .reply(user_message, session_config, cancellation_token)
+                    .reply(user_message, session_config, Some(quiet_stop.clone()))
                     .await
             })
             .await
@@ -1358,7 +1423,7 @@ fn get_agent_messages(
                     return Err(anyhow!("Failed to get reply from agent: {error}"));
                 }
             };
-        while let Some(message_result) = stream.next().await {
+        while let Some(message_result) = next_event(&mut stream, quiet, &quiet_stop).await {
             match message_result {
                 Ok(event) => {
                     // BR-71: glass-box — every child event is observable.
@@ -1429,12 +1494,15 @@ fn get_agent_messages(
                         }
                     }
                 }
-                Err(e) => {
+                Err((code, e)) => {
+                    // A silent stream may hold a lock or a transaction that the
+                    // writes below wait for.
+                    drop(stream);
                     tracing::error!(
                         "Error receiving message from subagent: {}",
                         crate::logging::error_kind(&e)
                     );
-                    aborted = Some(("stream_error".to_string(), e.to_string()));
+                    aborted = Some((code.to_string(), e.to_string()));
                     // D19: keep the half-answer the child had streamed, BEFORE
                     // the steers settled below, so its transcript reads in the
                     // order things happened. The same helper the detached runner
@@ -1533,6 +1601,7 @@ fn get_agent_messages(
             final_output,
             aborted,
             monitor_stop,
+            stop: agent.last_turn_stop(),
         })
     })
 }
@@ -2163,6 +2232,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),
@@ -2195,8 +2265,7 @@ mod tests {
             .register_agent(child.id.clone(), sentinel.clone())
             .await;
 
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.id.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.id.clone(), None);
 
         // The provider fails, so the envelope reports an error/incomplete run.
         // Assert its SHAPE — `SubagentResult` always carries a status and a
@@ -2287,7 +2356,7 @@ mod tests {
         let cached = manager.get_or_create_agent(child.clone()).await.unwrap();
 
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let _ = run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let _ = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
 
         // `Deregister::drop` releases on a spawned task, so poll until the pin
         // stops answering — `peek_agent` reports the run's live child until then,
@@ -2673,8 +2742,7 @@ mod tests {
 
         let spy = LeaseSpy::new().watching_for(sentinel.clone()).install();
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         assert_eq!(
@@ -2760,7 +2828,7 @@ mod tests {
             .install();
         let (config, mut workflow, task_config) = bracket_fixture(&temp, &sm);
         workflow.skills = Some(vec!["single-cell".to_string()]);
-        let _ = run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let _ = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         let session = sm.get_session(&child, false).await.unwrap();
@@ -2818,7 +2886,6 @@ mod tests {
             config,
             workflow,
             task_config,
-            true,
             child.clone(),
             Some(parent_token.clone()),
         );
@@ -2865,8 +2932,7 @@ mod tests {
             .refusing("turn-77 is already running")
             .install();
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, child.clone(), None);
         crate::workspace_services::clear_test_override();
 
         assert_eq!(
@@ -2963,6 +3029,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),
@@ -2974,8 +3041,7 @@ mod tests {
             preset: None,
         };
 
-        let _result =
-            run_subagent_bounded!(config, workflow, task_config, true, child.id.clone(), None);
+        let _result = run_subagent_bounded!(config, workflow, task_config, child.id.clone(), None);
 
         // Drain the whole ring into a Vec, because every property this task is
         // about is a property of the SEQUENCE, not of set membership. The
@@ -3171,6 +3237,7 @@ mod tests {
             parent_working_dir: temp.path().to_path_buf(),
             extensions: vec![],
             max_turns: Some(3),
+            effort: None,
             privacy_tier: crate::privacy::SessionClassification::Public,
             dropped_private_extensions: Vec::new(),
             dropped_cross_affiliation_extensions: Vec::new(),
@@ -3222,8 +3289,7 @@ mod tests {
         let mut rx = session_events::subscribe(&ghost);
         let (config, workflow, task_config) = bracket_fixture(&temp, &sm);
 
-        let result =
-            run_subagent_bounded!(config, workflow, task_config, true, ghost.clone(), None);
+        let result = run_subagent_bounded!(config, workflow, task_config, ghost.clone(), None);
         assert_eq!(
             result.status,
             crate::agents::subagent_result::SubagentStatus::Error,
@@ -3281,7 +3347,6 @@ mod tests {
             config,
             workflow,
             task_config,
-            true,
             ghost.clone(),
             Some(parent_token),
         );
@@ -3329,7 +3394,7 @@ mod tests {
         // Spawned so the panic is contained here instead of failing the test:
         // it is the subject, not an accident.
         let joined = tokio::spawn(async move {
-            run_subagent_bounded!(config, workflow, task_config, true, ghost, None)
+            run_subagent_bounded!(config, workflow, task_config, ghost, None)
         })
         .await;
         assert!(
@@ -3590,14 +3655,7 @@ mod tests {
             vec![],
         )
         .with_decision_service(Some(service));
-        run_subagent_bounded!(
-            config,
-            workflow,
-            task_config,
-            true,
-            child_id.to_string(),
-            None
-        )
+        run_subagent_bounded!(config, workflow, task_config, child_id.to_string(), None)
     }
 
     /// A monitor on the child that stops its run: the run ends on ordinary
@@ -3719,7 +3777,7 @@ mod tests {
 
         let transcript = without_user_only_notices(&conversation);
         assert_eq!(transcript.len(), 3, "only the two notices go");
-        let result = SubagentResult::from_conversation(&transcript, None, true);
+        let result = SubagentResult::from_conversation(&transcript, None);
         assert_eq!(result.status, SubagentStatus::Completed, "{result:?}");
         assert_eq!(result.summary, "Done. The notes are summarised.");
     }
@@ -3756,7 +3814,7 @@ mod tests {
         ]);
 
         let transcript = without_user_only_notices(&conversation);
-        let result = SubagentResult::from_conversation(&transcript, None, true);
+        let result = SubagentResult::from_conversation(&transcript, None);
         assert_eq!(result.status, SubagentStatus::Incomplete, "{result:?}");
         assert!(
             result
@@ -3777,8 +3835,7 @@ mod tests {
                 )
                 .user_only(),
         ]);
-        let result =
-            SubagentResult::from_conversation(&without_user_only_notices(&prose), None, true);
+        let result = SubagentResult::from_conversation(&without_user_only_notices(&prose), None);
         assert_eq!(result.status, SubagentStatus::Completed, "{result:?}");
     }
 
@@ -3839,3 +3896,7 @@ mod tests {
 #[cfg(test)]
 #[path = "subagent_handler_coding_agent_tests.rs"]
 mod coding_agent_tests;
+
+#[cfg(test)]
+#[path = "subagent_handler_ending_tests.rs"]
+mod ending_tests;

@@ -115,7 +115,7 @@ export function drawsNoBlock(message: Message): boolean {
 }
 
 /** A message the transcript shows nothing for, on either side. */
-function isBlank(message: Message, user: boolean): boolean {
+export function isBlank(message: Message, user: boolean): boolean {
   return user ? isToolResponseOnly(message) : drawsNoBlock(message);
 }
 

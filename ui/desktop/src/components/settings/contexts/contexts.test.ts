@@ -5,6 +5,7 @@ import {
   CONTEXTS,
   CONTEXT_IDS,
   contextConfigKey,
+  contextIsOn,
   isContextBundle,
   isContextSkill,
 } from './contexts';
@@ -34,6 +35,7 @@ describe('contexts', () => {
       'develop-biorouter-extension',
       'develop-biorouter-skill',
       'knowledge-bases',
+      'multiplex',
       'office-excel',
       'office-pdf',
       'office-powerpoint',
@@ -92,6 +94,15 @@ describe('contexts', () => {
     expect(contextConfigKey('knowledge-bases')).toBe('context_knowledge_bases');
     for (const c of CONTEXTS) {
       expect(contextConfigKey(c.id)).toMatch(/^context_[a-z0-9_]+$/);
+    }
+  });
+
+  it('has every context on until a stored value says otherwise, except Multiplex', () => {
+    expect(CONTEXTS.filter((c) => !contextIsOn({}, c)).map((c) => c.id)).toEqual(['multiplex']);
+    expect(CONTEXTS.filter((c) => !contextIsOn(undefined, c))).toHaveLength(1);
+    for (const c of CONTEXTS) {
+      expect(contextIsOn({ [contextConfigKey(c.id)]: true }, c)).toBe(true);
+      expect(contextIsOn({ [contextConfigKey(c.id)]: false }, c)).toBe(false);
     }
   });
 

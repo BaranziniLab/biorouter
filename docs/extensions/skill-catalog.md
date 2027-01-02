@@ -297,7 +297,12 @@ per-chat grant could not put a Context back, and the per-chat switch moved
 without changing anything. A Context switched off in Settings stays loadable by
 exact name either way (see [built-in/skills.md](built-in/skills.md)); one a chat
 switched off is refused to that chat's `loadSkill`, like any skill a chat
-switched off.
+switched off. The `multiplex` Context differs in three ways
+([Multiplex](../agent-loop/multiplex.md)). It is off until a person switches it
+on. Switched off, in the chat too, it still loads by name, and a search for
+exactly that name finds it, because a person may ask for it in words. And it is no row of the prompt's list: a chat that can start
+subagents gets its steps beside the message while it is on, and one line in the
+prompt while it is off.
 
 ⚠ Steps 3 and 4 are why a per-chat bundle toggle persists the **bundle's** name
 rather than expanding its members at click time: a bundle that later gains a

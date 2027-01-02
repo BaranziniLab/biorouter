@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../api';
@@ -95,6 +96,18 @@ describe('readSubagentResult', () => {
     const result = readSubagentResult(supervisionMessage(FAILED));
     expect(result?.outcome).toBe('error');
     expect(result?.error).toBe('Provider content filter failed');
+  });
+
+  it('tells the person that an answer was cut, not the call the model makes', () => {
+    const rust = readFileSync('../../crates/biorouter/src/agents/subagent_stage.rs', 'utf8');
+    expect(rust).toContain(String.raw`\n\n[Shortened. The whole answer, or a file that holds it: `);
+    const note =
+      '[Shortened. The whole answer, or a file that holds it: workspace_read_conversation ' +
+      `{"session_id":"${CHILD_ID}","view":"summary","max_chars":200000}]`;
+    const body = pretty({ status: 'completed', summary: `The start [1].\n\n${note}` });
+    expect(readSubagentResult(supervisionMessage(body))?.summary).toBe(
+      `The start [1].\n\n${copy.shortened}`
+    );
   });
 
   it('reads the title from the header when the provenance names none', () => {
@@ -222,7 +235,9 @@ describe('a subagent result in the transcript', () => {
         onOpenArtifact={vi.fn()}
       />
     );
-    expect(screen.getByTestId('subagent-result-row')).toBeInTheDocument();
+    const row = screen.getByTestId('subagent-result-row');
+    // The whole column: shrunk to its text, the room for an answer's actions cut the label.
+    expect(row.parentElement).toHaveClass('w-full');
     expect(screen.queryByTestId('markdown')).toBeNull();
     expect(container.textContent).not.toContain('Delegated subagent');
     expect(container.textContent).not.toContain(CHILD_ID);

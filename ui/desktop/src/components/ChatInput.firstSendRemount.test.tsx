@@ -165,6 +165,9 @@ vi.mock('../api', async (importOriginal) => ({
       privacy_tier: 'public',
     },
   })),
+  skillCatalogHandler: vi.fn(async () => ({
+    data: { generation: 1, roots: [], skills: [], bundles: [] },
+  })),
   llamacppStatus: vi.fn(async () => ({ data: {} })),
   updateWorkingDir: vi.fn(async () => ({ data: {} })),
   getPrivacyDisclosure: vi.fn(async () => ({

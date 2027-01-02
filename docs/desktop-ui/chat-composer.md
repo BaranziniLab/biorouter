@@ -55,10 +55,11 @@ A `/` at the start of the text or after a space opens the command list, and an `
 
 ## Built-in capabilities and contexts, per chat
 
-The shipped capabilities (Developer, Biorouter Copilot, Web & Documents, A2UI, Memory, Knowledge, Application Drafter and the other defaults in Settings → Advanced → New chats start with and its linked pages) and the shipped Contexts (Word, PowerPoint, Excel, PDF, Biorouter overview, the Develop Biorouter guides, Knowledge) follow Settings for every new chat. Each one can also be switched for one chat:
+The shipped capabilities (Developer, Biorouter Copilot, Web & Documents, A2UI, Memory, Knowledge, Application Drafter and the other defaults in Settings → Advanced → New chats start with and its linked pages) and the shipped Contexts (Word, PowerPoint, Excel, PDF, Biorouter overview, Multiplex, the Develop Biorouter guides, Knowledge) follow Settings for every new chat. Each one can also be switched for one chat:
 
 - The Extensions list ends with a folded **Built-in capabilities** group. A switch there adds or removes that capability for this chat only, through the same per-chat path as an installed extension, and the change is saved with the chat.
 - The Skills list ends with a folded **Built-in contexts** group. A switch there writes the chat's own skill override (`workspace_skills/v1`).
+- [Multiplex](../agent-loop/multiplex.md) has the same switch a second time, under **Effort** in the model menu, and the chip names it while it is on. It starts off, unless Settings has it on. On Home it holds for the chat you are about to start, and does not change the default for new chats.
 
 Both groups are collapsed by default (owner, 2026-11-13), so the lists show only what the person added. A group opens on a click, or while a search matches one of its rows, and folds again every time the popover closes (`useBuiltInDisclosure` in `bottom_menu/PickerPanel.tsx`, pinned by `PickerPanel.test.tsx`).
 

@@ -97,7 +97,7 @@ fn the_registry_round_trips_through_its_types() {
     );
 }
 
-/// The nine Contexts switches are exactly the shipped contexts, under the key the switch
+/// The Contexts switches are exactly the shipped contexts, under the key the switch
 /// writes.
 #[test]
 fn the_contexts_entries_are_the_shipped_contexts() {

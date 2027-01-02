@@ -104,8 +104,10 @@ describe('MessageQueue actions', () => {
  * it mirrors the moment either side gained a rule.
  */
 describe('MessageQueue steer eligibility', () => {
-  it('is text-only, and says so to any caller', () => {
+  it('is plain words only, and says so to any caller', () => {
     expect(canSteerMessage({})).toBe(true);
+    expect(canSteerMessage({ content: 'see /multiplex later' })).toBe(true);
+    expect(canSteerMessage({ content: '/multiplex check the tables' })).toBe(false);
     expect(canSteerMessage({ attachments: [] })).toBe(true);
     expect(canSteerMessage({ attachments: [{ path: '/tmp/image.png', kind: 'image' }] })).toBe(
       false

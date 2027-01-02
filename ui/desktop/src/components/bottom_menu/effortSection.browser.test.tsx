@@ -90,6 +90,8 @@ function App() {
     () => getReasoningEffort(SCOPE)
   );
   const control = React.useRef<HTMLDivElement>(null);
+  const [multiplex, setMultiplex] = React.useState(false);
+  const withMultiplex = (window as unknown as { __withMultiplex?: boolean }).__withMultiplex;
   (window as unknown as { __effort: () => string }).__effort = () => getReasoningEffort(SCOPE);
   return (
     <div style={{ position: 'fixed', left: 40, bottom: 40 }}>
@@ -114,7 +116,12 @@ function App() {
               dense
             />
           </div>
-          <EffortSection scope={SCOPE} effort={effort} controlRef={control} />
+          <EffortSection
+            scope={SCOPE}
+            effort={effort}
+            multiplex={withMultiplex ? { on: multiplex, unavailable: null, set: setMultiplex } : null}
+            controlRef={control}
+          />
           <DropdownMenuSeparator />
           <DropdownMenuItem id="change">Change model…</DropdownMenuItem>
           <DropdownMenuItem id="next">Another action…</DropdownMenuItem>
@@ -174,12 +181,13 @@ describe('the model menu’s labelled effort segments in a real layout engine', 
     await browser?.close();
   }, 120_000);
 
-  async function open(): Promise<Page> {
+  async function open(withMultiplex = false): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 800, height: 600 } });
     await tab.emulateMedia({ reducedMotion: 'reduce' });
     await tab.setContent(
       `<!doctype html><html><head><style>${css}</style></head><body><div id="root"></div></body></html>`
     );
+    await tab.addScriptTag({ content: `window.__withMultiplex = ${withMultiplex};` });
     await tab.addScriptTag({ content: script });
     await tab.click('#chip');
     await tab.waitForSelector('[data-testid="effort-control"]');
@@ -312,6 +320,31 @@ describe('the model menu’s labelled effort segments in a real layout engine', 
       await tab.keyboard.press('ArrowDown');
       await expect.poll(focused).toBe('next');
       expect(await effort(tab)).toBe('deep');
+    } finally {
+      await tab.close();
+    }
+  });
+
+  it('reaches the Multiplex switch with Up and Down, and Space and Enter switch it', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open(true);
+    try {
+      const toggle = tab.getByRole('switch', { name: 'Multiplex' });
+      const focused = () =>
+        tab.evaluate(
+          () => document.activeElement?.getAttribute('role') ?? document.activeElement?.id
+        );
+      await tab.focus('#change');
+      await tab.keyboard.press('ArrowUp');
+      expect(await focused()).toBe('switch');
+      await tab.keyboard.press('Space');
+      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true');
+      await tab.keyboard.press('Enter');
+      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false');
+      expect(await focused()).toBe('switch');
+      await tab.keyboard.press('ArrowDown');
+      expect(await tab.evaluate(() => document.activeElement?.id)).toBe('change');
+      expect(await effort(tab), 'the level is as it was').toBe('normal');
     } finally {
       await tab.close();
     }

@@ -59,6 +59,7 @@ import { usePinnedModel } from './privacy/usePinnedModel';
 import { useConfirmNewChatModel } from './privacy/useConfirmNewChatModel';
 import { useModelAndProvider, type ChangeModelOptions } from './ModelAndProviderContext';
 import { accountLabel, modelDisplayName, withAccount } from './bottom_menu/modelLabel';
+import { adoptMultiplexDraft, getMultiplexDraft } from './bottom_menu/multiplexSwitch';
 import { PendingChatModelContext, useHeldChatModel } from './settings/models/pendingChatModel';
 import type Model from './settings/models/modelInterface';
 import { scanWorkflow } from '../workflow';
@@ -1869,6 +1870,7 @@ function BaseChatContent({
     if (!session && !sessionId && (textValue.trim() || hasAttachments) && !isCreatingSession) {
       const effortScope = draftReasoningScope(reasoningDraftKey);
       const submittedEffort = getReasoningEffort(effortScope);
+      const submittedMultiplex = getMultiplexDraft(effortScope);
       // W2-PRV-6 — a model picked for this chat before it was sent. The chip
       // names it, so it (not the app-wide selection) is what this chat runs on.
       const chosenModel = pendingChatModel;
@@ -1912,6 +1914,7 @@ function BaseChatContent({
           return false;
         }
         adoptDraftReasoningEffort(effortScope, newSession.id, submittedEffort);
+        await adoptMultiplexDraft(effortScope, newSession.id, submittedMultiplex);
         customEvent.detail?.onAcceptedSession?.(newSession.id);
         if (directComposerSubmit) holdInitialComposerSubmit(newSession.id, textValue);
         navigateToRoute(
@@ -2864,6 +2867,7 @@ function BaseChatContent({
             quoteScope={quoteScope}
             sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
+            subagentChat={isSubagentTab}
             // The chat stream's own copy of the row, which the reply stream keeps
             // current from turn START. `ChatInput` still reads the tier itself for
             // the callers that thread nothing; this is the fresher of the two.

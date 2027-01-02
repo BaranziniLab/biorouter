@@ -1844,6 +1844,7 @@ fn backend_slash_command(text: &str) -> bool {
         .unwrap_or("")
         .trim_start_matches('/');
     command == "extend"
+        || command.eq_ignore_ascii_case("multiplex")
         || command == "knowledge"
         || command == "summarize"
         || biorouter::agents::execute_commands::list_commands()
@@ -6549,6 +6550,22 @@ mod tests {
         let before = app.scrollback.len();
         app.push_message(&marker_notice(vec![]), false);
         assert_eq!(app.scrollback.len(), before);
+    }
+
+    #[test]
+    fn a_subagents_result_is_drawn_as_how_it_ended() {
+        let mut app = App::new(StatusInfo::default());
+        let result = crate::session::a2ui::fixtures::subagent_result;
+        for question in [None, None, Some("Which fruit tree?")] {
+            app.push_message(&result(question), false);
+        }
+        let all = (app.scrollback.iter().map(Line::to_string)).collect::<Vec<_>>();
+        let all = all.join("\n");
+        // One list, with no blank line between two results.
+        let list = "Subagent finished: part 1\nSubagent finished: part 1\n\
+                    Subagent stopped to ask: part 1\nWhich fruit tree?";
+        assert!(all.contains(list), "{all}");
+        assert!(!all.contains("workspace-injection"), "{all}");
     }
 
     #[test]

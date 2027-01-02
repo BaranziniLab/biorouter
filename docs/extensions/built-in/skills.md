@@ -17,7 +17,10 @@ Settings → Advanced → Contexts includes Word documents (`office-word`), Powe
 (`office-pdf`). They ship in the binary and are restored at startup. They do not
 require installing a vendor skill package or the BiorOffice extension. Those
 switches set the default; one chat can differ from it, through **Built-in
-contexts** in the composer's Skills list, in either direction.
+contexts** in the composer's Skills list, in either direction. The same lists hold
+[Multiplex](../../agent-loop/multiplex.md), for a large task in stages. It is the one
+Context that starts off: until you switch it on, the agent uses it only when you type
+`/multiplex` or ask for it.
 
 The session prompt contains a short format-to-context routing hint, not the four
 instruction bodies. For a relevant request the agent calls `skills__loadSkill`

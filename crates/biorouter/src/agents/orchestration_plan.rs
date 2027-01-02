@@ -2053,8 +2053,7 @@ fn close_phase(
     if !unchecked.is_empty() {
         return Err(format!(
             "A subagent was spawned into phase \"{phase_id}\" while this call ran ({}). \
-             Watch it with workspace_watch first, then complete the phase. Nothing was \
-             changed.",
+             End your reply to collect it, then complete the phase. Nothing was changed.",
             unchecked.join(", ")
         ));
     }
@@ -2064,10 +2063,6 @@ fn close_phase(
         .filter(|agent| agent.status.is_active())
         .collect();
     if !active.is_empty() {
-        let ids: Vec<String> = active
-            .iter()
-            .map(|agent| format!("\"{}\"", agent.child_session_id))
-            .collect();
         let described: Vec<String> = active
             .iter()
             .map(|agent| {
@@ -2081,13 +2076,11 @@ fn close_phase(
             .collect();
         return Err(format!(
             "Phase \"{phase_id}\" cannot be completed yet: {} of its subagents {} still \
-             working: {}. Wait for them with workspace_watch {{\"session_ids\": [{}], \
-             \"mode\": \"all\"}}, or stop them with workspace_close, then complete the \
-             phase. Nothing was changed.",
+             working: {}. End your reply to collect them, or stop them with workspace_close, \
+             then complete the phase. Nothing was changed.",
             active.len(),
             if active.len() == 1 { "is" } else { "are" },
-            described.join("; "),
-            ids.join(", ")
+            described.join("; ")
         ));
     }
 
@@ -2237,9 +2230,9 @@ pub(crate) fn render_handoff_context(plan: &OrchestrationPlan, phase_id: &str) -
     }
     let mut text = String::from(
         "## Results from earlier phases\n\n\
-         The agent that delegated to you runs this work in phases. These are the results \
-         its earlier phases handed forward. Build on them; your task above still decides \
-         what you do.",
+         The agent that delegated to you runs this work in phases. These results are to work \
+         with, not proven facts: if your task is to check them, go to the sources first. Your \
+         task above still decides what you do.",
     );
     for source in sources {
         let handoff = source.handoff.as_ref().expect("filtered on handoff");
@@ -2522,8 +2515,8 @@ pub fn render_moim(snapshot: &OrchestrationSnapshot) -> String {
         }
     }
     text.push_str(
-        "\nSpawn into a phase with subagent phase:\"<id>\"; complete a phase only after \
-         workspace_watch mode:\"all\" on its subagents.",
+        "\nSpawn into a phase with subagent phase:\"<id>\"; end your reply to \
+         collect a phase's subagents before you complete it.",
     );
     truncate_chars(&text, 2_000)
 }
@@ -2857,8 +2850,8 @@ pub(crate) fn refuse_racing_spawns(
     }
     if now.last_begun != before.last_begun {
         return Err(format!(
-            "A subagent was spawned into phase \"{phase_id}\" while this call ran. Watch it \
-             with workspace_watch first, then complete the phase. Nothing was changed."
+            "A subagent was spawned into phase \"{phase_id}\" while this call ran. End your \
+             reply to collect it, then complete the phase. Nothing was changed."
         ));
     }
     Ok(())
@@ -4676,7 +4669,7 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("cannot be completed yet"), "{err}");
         assert!(err.contains("c2"), "{err}");
-        assert!(err.contains("\"mode\": \"all\""), "{err}");
+        assert!(err.contains("End your reply to collect them"), "{err}");
         assert!(
             !err.contains("c1 ("),
             "a finished child is not named: {err}"
@@ -4885,6 +4878,8 @@ mod tests {
         let context = render_handoff_context(&plan, "build").unwrap();
         assert!(context.starts_with("## Results from earlier phases"));
         assert!(context.contains("RESEARCH RESULT"));
+        // Right for a phase that builds on them and for one that checks them.
+        assert!(context.contains("if your task is to check them, go to the sources first"));
         // verify names no dependency, so only COMPLETED earlier phases count.
         assert!(render_handoff_context(&plan, "verify").is_none());
 

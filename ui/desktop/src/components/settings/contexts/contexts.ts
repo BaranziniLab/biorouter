@@ -51,6 +51,8 @@ export interface ContextMeta {
    * section header's tip (`chat/copy.ts`), not on each office row.
    */
   description: string;
+  /** Only on a Context that ships off: the others are on until a person turns them off. */
+  defaultOn?: false;
 }
 
 /**
@@ -106,6 +108,13 @@ export const CONTEXTS: readonly ContextMeta[] = [
     description: 'Write, test and package a skill.',
   },
   {
+    id: 'multiplex',
+    label: 'Multiplex',
+    description:
+      'Work on a large task in stages, with many subagents. Off, it starts only when you ask for it or type /multiplex.',
+    defaultOn: false,
+  },
+  {
     id: 'knowledge-bases',
     label: 'Knowledge',
     description:
@@ -130,7 +139,15 @@ export function isContextBundle(name: string): boolean {
   return CONTEXT_IDS.has(name);
 }
 
-/** The config key holding one Context's enablement. Default on when absent. */
+/** The config key holding one Context's enablement. Absent means its default (`contextIsOn`). */
 export function contextConfigKey(id: string): string {
   return `context_${id.replace(/-/g, '_')}`;
+}
+
+/** Whether the configuration has a Context on: its stored value, or its default. */
+export function contextIsOn(config: unknown, context: ContextMeta): boolean {
+  const stored = (config as Record<string, unknown> | null | undefined)?.[
+    contextConfigKey(context.id)
+  ];
+  return typeof stored === 'boolean' ? stored : (context.defaultOn ?? true);
 }

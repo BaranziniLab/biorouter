@@ -936,7 +936,7 @@ fn the_wire_form_is_refused_unless_it_is_exactly_the_readers_output() {
 #[test]
 fn every_one_of_biorouters_own_icons_reads_as_itself() {
     let files = builtin_files().count();
-    assert_eq!(files, 33, "14 skills and 19 extensions");
+    assert_eq!(files, 34, "15 skills and 19 extensions");
     assert_eq!(
         own_references().len(),
         files,

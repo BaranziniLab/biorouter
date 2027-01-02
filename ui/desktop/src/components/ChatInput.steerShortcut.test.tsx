@@ -168,6 +168,19 @@ describe('Cmd/Ctrl+Enter steers, and picks up whichever message the user can see
     expect(composer().value).toBe('');
   });
 
+  it('queues a command, which the running turn would read as words', async () => {
+    const onSteer = vi.fn(async () => true);
+    renderComposer({ onSteer });
+    fireEvent.change(composer(), { target: { value: '/multiplex check the tables' } });
+    pressSteerChord();
+    await waitFor(() => expect(queueLength()).toBe(1));
+
+    // On its own in the queue it still waits for its turn.
+    pressSteerChord();
+    expect(onSteer).not.toHaveBeenCalled();
+    expect(queueLength()).toBe(1);
+  });
+
   it('steers the front of the queue when the composer is empty', async () => {
     const onSteer = vi.fn(async () => true);
     renderComposer({ onSteer });

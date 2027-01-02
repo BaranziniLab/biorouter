@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** end users who ask for a staged run, and developers working on the agent loop or on a surface that draws the plan.
 
-Most delegation needs no plan: the agent calls `subagent`, the child runs in the background, and the parent collects its result. Some work is staged, though. A request such as "research the options, have two agents implement the best one, then verify and audit it" has an order, a point where one stage must finish before the next starts, and results that the later agents need to read. An orchestration plan makes that structure explicit. The agent declares the phases, spawns each subagent into a phase, closes a phase once its subagents are done, and the results of a closed phase reach the subagents of the phases after it.
+Most delegation needs no plan: the agent starts its subagents and ends its reply, and Biorouter waits for them and adds their answers. [Multiplex](multiplex.md) runs a large task in stages without a plan too. Some work needs more than that. A request such as "research the options, have two agents implement the best one, then verify and audit it" has an order, a point where one stage must finish before the next starts, and results that the later agents need to read. An orchestration plan writes that structure down. The agent declares the phases, spawns each subagent into a phase, closes a phase once its subagents are done, and the results of a closed phase reach the subagents of the phases after it.
 
 The plan is optional. The tool's description tells the model to use it when you ask for a multi-phase or workflow-style run, or a plan with stages, and never for a simple delegation.
 
@@ -17,7 +17,7 @@ The plan is optional. The tool's description tells the model to use it when you 
 - a subagent session is refused it, like every `workspace_*` tool (`is_workspace_tool_refused_for`), so only the main agent plans;
 - a Claude Code or Codex parent reaches it over the coding-agent tool bridge, where it is on `CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS` beside `subagent`. It reads and writes only the calling chat's own plan, a smaller reach than `workspace_send_prompt` and `workspace_close` on the same list, and it is bridged only while delegation is available, like the spawn tool.
 
-The delegation gate itself (Completely Autonomous mode, at least one ordinary extension, not a subagent, not a `gemini` model, not an app that delegates through `consult`) is described in [Workspace control](workspace-control.md#when-delegation-is-allowed).
+The delegation gate itself (Completely Autonomous mode, at least one ordinary extension, not a subagent, not an app that delegates through `consult`) is described in [Workspace control](workspace-control.md#when-delegation-is-allowed).
 
 ## The plan record
 
@@ -70,11 +70,11 @@ A refusal is an ordinary tool error the model reads: an unknown phase names the 
 
 ## Spawning into a phase
 
-The `subagent` tool takes two parameters for this: `phase`, a phase id from the plan, and `role`, a short label ("reviewer", "data loader") that every surface shows beside the child. Before any child session exists, the spawn path asks `orchestration_plan::validate_spawn_phase`, which refuses a spawn when the chat has no plan, when the phase is unknown or closed, when an earlier gate holds it, or when the plan already records 64 subagents. A refused spawn leaves nothing behind. The refusal tells the agent which kind of mistake it was: a phase the plan does not name, or a chat with no plan, is the call's fault (`invalid_args`, fix the call); a phase that is held by a gate, closed or full is a precondition (`tool_failure`, "Read the message and address its cause"), because the arguments were right and the same spawn works once the gate passes or the phase is open. Once the child's session exists, and before the child runs, `orchestration_plan::record_spawn` appends it to the phase. That record checks the phase again, in the plan's own transaction, because the phase may have changed since the first check: a `complete` may have closed it, a revision may have dropped it, or a parallel spawn may have taken the plan's last place. A record refused for any of these reasons deletes the child's new session and refuses the spawn, so no subagent runs outside the plan its parent named.
+The `subagent` tool takes two parameters for this: `phase`, a phase id from the plan, and `role`, the piece the child owns ("paper 07", "check of table 2"), which every surface shows beside it. Before any child session exists, the spawn path asks `orchestration_plan::validate_spawn_phase`, which refuses a spawn when the phase is unknown or closed, when an earlier gate holds it, or when the plan already records 64 subagents. A refused spawn leaves nothing behind. The refusal tells the agent which kind of mistake it was: a phase the plan does not name is the call's fault (`invalid_args`, fix the call); a phase that is held by a gate, closed or full is a precondition (`tool_failure`, "Read the message and address its cause"), because the arguments were right and the same spawn works once the gate passes or the phase is open. In a chat with no plan the phase names nothing: the subagent starts without it, and the receipt says "This chat has no plan, so phase was not used." Once the child's session exists, and before the child runs, `orchestration_plan::record_spawn` appends it to the phase. That record checks the phase again, in the plan's own transaction, because the phase may have changed since the first check: a `complete` may have closed it, a revision may have dropped it, or a parallel spawn may have taken the plan's last place. A record refused for any of these reasons deletes the child's new session and refuses the spawn, so no subagent runs outside the plan its parent named.
 
 ## The barrier
 
-`action:"complete"` is refused while any subagent in the phase is still queued, running or being cancelled. The refusal lists those subagents and gives the `workspace_watch` call that waits for all of them (`mode:"all"`). The tool description tells the model to complete a phase only after that watch, so a phase is closed over finished work rather than over work in flight. A skip is held by the same rule; a subagent that should not finish is stopped with `workspace_close` first.
+`action:"complete"` is refused while any subagent in the phase is still queued, running or being cancelled. The refusal lists those subagents and tells the model to end its reply to collect them, or to stop them with `workspace_close`. The tool description says the same: end the reply, and complete the phase once the answers are in. So a phase is closed over finished work rather than over work in flight. A skip is held by the same rule; a subagent that should not finish is stopped with `workspace_close` first.
 
 Each child's state is read in this order: a background handle this process is running (with no result yet, or a pending Stop-and-Send continuation) counts as active whatever else says; then the roster row; then a finished handle's own result; then the child's durable outcome record. A child none of them knows is unknown, and the barrier does not hold on it, because nothing in this process is running it. The states are read before the write, and the write is refused if a subagent was recorded into the phase in between, so a spawn racing the completion cannot be closed over unchecked.
 
@@ -211,7 +211,7 @@ A phase may also carry `monitors`: at most 4 decision-model monitors, in the sha
 
 A workflow file may declare the plan its chat starts with, as `orchestration_plan` ([workflow schema reference](../workflows/workflow-schema-reference.md#supervision-decision_settings-and-orchestration_plan)). The seed writes it once, into the new chat, before its first message, as the skeleton the file declares: no phase has started and no gate has been asked. Its gates are owned by the workflow, have no 0.50 floor, and bind the agent like any other. A gate that names no model runs for a person with no decision model, judged by the chat's own model; one that names a model the person does not have refuses the workflow, with "Remove the model from the gate to let the chat's own model judge it." A plan needs the Completely Autonomous approval mode, where the agent has the `subagent` and `workspace_orchestrate` tools; started in another mode, the workflow is refused and no chat is left behind. A subagent cannot run phases, so a sub-workflow that declares a plan cannot be spawned.
 
-## A monitor's stop stops the swarm
+## A monitor's stop stops the plan's subagents
 
 A plan's subagents are this chat's subagents, so a monitor's stop on the orchestrator stops every one of them that still has work in flight, and the turn waits a bounded time to collect what they had done. A copy of a person's "also watch subagents" monitor that stops one subagent stops its siblings and then the orchestrator. The person's own Stop does the same. The rules are in [A stop stops the chat's subagents](decision-models.md#a-stop-stops-the-chats-subagents).
 
@@ -221,7 +221,7 @@ Subagents cannot read each other: every `workspace_*` tool is refused to a subag
 
 - The parent writes a hand-off with `action:"handoff"`, or passes `summary` to `action:"complete"`.
 - When the parent completes a phase with no hand-off written, one is composed from the phase's subagents: one line per subagent with its role, status and the first line of its result.
-- A subagent spawned into a phase receives a "Results from earlier phases" block in its instructions, placed after its task. It holds the hand-offs of the phases the phase names in `depends_on`, whatever their status, or, when it names none, of every earlier phase that has completed. The block is capped at 12,000 characters.
+- A subagent spawned into a phase receives a "Results from earlier phases" block in its instructions, placed after its task. It holds the hand-offs of the phases the phase names in `depends_on`, whatever their status, or, when it names none, of every earlier phase that has completed. The block is capped at 12,000 characters. It calls them results to work with, not proven facts, and tells a subagent whose task is to check them to go to the sources first.
 
 A hand-off reaches only subagents spawned after it was written. A `meeting` phase is the explicit form: its subagents start from the earlier phases' hand-offs and reconcile them.
 
@@ -249,6 +249,8 @@ A phase's progress counts its subagents as done (completed), running (queued, ru
 
 ## Related documentation
 
+- [Multiplex](multiplex.md): how one stage of subagents runs, with or without a plan.
+- [The Multiplex playbook](multiplex-playbook.md): how to cut a task into stages and pieces, and how to check them.
 - [Subagents](subagents.md): the spawn tool, its parameters, and how a subagent runs in the background.
 - [Workspace control](workspace-control.md): delegating, watching and stopping subagents, and the delegation gate.
 - [Workspace Control tool reference](workspace-control-tools.md): the exact arguments and refusals of `workspace_orchestrate` and the other workspace tools.

@@ -858,12 +858,12 @@ pub async fn inject_anchored_moim(
         reminder,
         session_manager,
         elision_batch_ran,
-        None,
+        Vec::new(),
     )
     .await
 }
 
-/// Inject anchored context with an optional meter for this request.
+/// Inject anchored context with the parts only the agent loop knows: the meter and Multiplex.
 #[allow(clippy::too_many_arguments)]
 pub async fn inject_anchored_moim_with_meter(
     session_id: &str,
@@ -876,7 +876,7 @@ pub async fn inject_anchored_moim_with_meter(
     reminder: Option<&str>,
     session_manager: &SessionManager,
     elision_batch_ran: bool,
-    meter: Option<MoimSection>,
+    more: Vec<MoimSection>,
 ) -> (Conversation, bool) {
     inject_anchored_moim_with_meter_at(
         session_id,
@@ -890,7 +890,7 @@ pub async fn inject_anchored_moim_with_meter(
         session_manager,
         elision_batch_ran,
         chrono::Local::now(),
-        meter,
+        more,
     )
     .await
 }
@@ -907,13 +907,18 @@ async fn add_figure_looks(
         return;
     }
     let looks = super::figure_looks::context_part(session_manager, session_id, messages).await;
-    if let Some(looks) = looks {
-        // Before the side panel's parts, which a block that is too long may lose.
-        let panel =
-            |section: &MoimSection| matches!(section.key.as_str(), PANEL_TABS_KEY | PANEL_TEXT_KEY);
-        let at = sections.iter().position(panel).unwrap_or(sections.len());
-        sections.insert(at, looks);
-    }
+    insert_before_panel(sections, looks);
+}
+
+/// Before the side panel's parts, which a block that is too long may lose.
+fn insert_before_panel(
+    sections: &mut Vec<MoimSection>,
+    parts: impl IntoIterator<Item = MoimSection>,
+) {
+    let panel =
+        |section: &MoimSection| matches!(section.key.as_str(), PANEL_TABS_KEY | PANEL_TEXT_KEY);
+    let at = sections.iter().position(panel).unwrap_or(sections.len());
+    sections.splice(at..at, parts);
 }
 
 /// [`inject_anchored_moim`] at a given time, so a test can let time pass.
@@ -943,7 +948,7 @@ pub async fn inject_anchored_moim_at(
         session_manager,
         elision_batch_ran,
         now,
-        None,
+        Vec::new(),
     )
     .await
 }
@@ -961,7 +966,7 @@ async fn inject_anchored_moim_with_meter_at(
     session_manager: &SessionManager,
     elision_batch_ran: bool,
     now: chrono::DateTime<chrono::Local>,
-    meter: Option<MoimSection>,
+    more: Vec<MoimSection>,
 ) -> (Conversation, bool) {
     let conversation = strip_memory_moim(conversation);
     if SKIP.with(|f| f.get()) {
@@ -975,7 +980,7 @@ async fn inject_anchored_moim_with_meter_at(
     };
     let messages = conversation.messages();
     add_figure_looks(&mut sections, session_manager, session_id, messages).await;
-    sections.extend(meter);
+    insert_before_panel(&mut sections, more);
     let digest = if !sections.iter().any(|section| section.key == SCOPE_KEY)
         && extension_manager.is_extension_enabled("knowledge").await
     {
@@ -1825,7 +1830,7 @@ mod anchored_tests {
                 &self.sm,
                 batch,
                 now,
-                meter,
+                meter.into_iter().collect(),
             )
             .await;
             assert!(injected);

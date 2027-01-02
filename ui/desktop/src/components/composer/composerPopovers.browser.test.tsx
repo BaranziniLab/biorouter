@@ -113,11 +113,25 @@ import { ComposerPlusMenu } from './ComposerPlusMenu';
 import ModelsBottomBar from '../settings/models/bottom_bar/ModelsBottomBar';
 
 function App() {
+  const [multiplex, setMultiplex] = React.useState(false);
+  const skillCatalog = {
+    contexts: [
+      {
+        context: { id: 'multiplex', label: 'Multiplex', description: '', defaultOn: false },
+        entry: { kind: 'single', enabled: multiplex, skill: { name: 'multiplex' } },
+      },
+    ],
+    setEnabled: async (_names, on) => {
+      setMultiplex(on);
+      return { ok: true };
+    },
+  } as never;
   return (
     <AppTooltipProvider>
       <div style={{ position: 'fixed', left: 40, bottom: 64 }}>
         <ComposerPlusMenu
           sessionId="chat-1"
+          skillCatalog={skillCatalog}
           onAttachFiles={() => {}}
           onQuoteFile={() => {}}
           onInsertTrigger={() => {}}
@@ -130,6 +144,7 @@ function App() {
           privacyTier="private"
           setView={() => {}}
           reasoningScope="session:chat-1"
+          skillCatalog={skillCatalog}
           hideAlertPopover
         />
       </div>
@@ -396,6 +411,52 @@ describe('the composer’s two popovers', () => {
 
   for (const size of FONT_SIZES) {
     for (const dark of [false, true]) {
+      it(`sets Multiplex on one line under the levels, its switch on their right edge, at the ${size} Text size${dark ? ', dark' : ''}`, async (ctx) => {
+        if (!browser) return ctx.skip();
+        const tab = await load(FONT_SIZE_SCALE[size], dark);
+        try {
+          await loadAppFont(tab);
+          await openModelMenu(tab);
+          const toggle = tab.getByRole('switch', { name: 'Multiplex' });
+          const shot = async (state: string) => {
+            const name = `multiplex-${state}-${size}${dark ? '-dark' : ''}.png`;
+            if (SHOTS) await tab.screenshot({ path: resolve(SHOTS, name) });
+          };
+          await shot('off');
+          await toggle.click();
+          await expect.poll(() => tab.textContent(MODEL_CHIP)).toContain(' · Multiplex');
+          await tab.waitForTimeout(150);
+          await shot('on');
+          const [head, row] = await tab.evaluate(() =>
+            [...document.querySelectorAll('.br-effort__head')].map((node) => {
+              const label = node.querySelector('.br-effort__label')!;
+              const words = document.createRange();
+              words.selectNodeContents(label);
+              const text = words.getBoundingClientRect();
+              const info = node.querySelector('[data-slot="info-tip-trigger"]')!;
+              return {
+                left: text.left,
+                infoGap: info.getBoundingClientRect().left - text.right,
+                middle: (text.top + text.bottom) / 2,
+                lines: words.getClientRects().length,
+                font: getComputedStyle(label).font,
+              };
+            })
+          );
+          const control = await box(tab, '[data-testid="effort-control"]');
+          const track = (await toggle.boundingBox())!;
+          expect(Math.abs(row.left - head.left), 'on the Effort label’s edge').toBeLessThan(0.5);
+          expect(row.font).toBe(head.font);
+          expect(row.lines).toBe(1);
+          expect(Math.abs(row.infoGap - head.infoGap), 'its glyph as near').toBeLessThan(0.5);
+          expect(Math.abs(track.x + track.width - control.right)).toBeLessThan(0.5);
+          expect(Math.abs(track.y + track.height / 2 - row.middle)).toBeLessThan(1.5);
+          expect(track.y).toBeGreaterThan(control.bottom);
+        } finally {
+          await tab.close();
+        }
+      });
+
       it(`keeps the four segments’ labels whole and evenly spaced at the ${size} Text size${dark ? ', dark' : ''}`, async (ctx) => {
         if (!browser) return ctx.skip();
         const tab = await load(FONT_SIZE_SCALE[size], dark);

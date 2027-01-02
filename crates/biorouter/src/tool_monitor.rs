@@ -468,9 +468,18 @@ pub fn tool_outcomes_since_last_user_turn(messages: &[Message]) -> Vec<ToolOutco
     outcomes
 }
 
+/// A spawn refused by a full queue. Six pieces refused at once are no failing plan, and
+/// must not block the tool: the queue empties.
+pub(crate) fn is_full_queue(outcome: &ToolOutcome) -> bool {
+    crate::agents::agent::is_spawn_tool_call(&outcome.tool_name)
+        && outcome.kind == Some(ToolErrorKind::Transient)
+}
+
 /// The outcomes the failure run of `tool_name` is made of.
 fn counts_for(outcome: &ToolOutcome, tool_name: &str) -> bool {
-    outcome.tool_name == tool_name && !is_protected_field_refusal(outcome)
+    outcome.tool_name == tool_name
+        && !is_protected_field_refusal(outcome)
+        && !is_full_queue(outcome)
 }
 
 /// Length of the trailing run of failures of `tool_name` whose error signatures
@@ -1897,13 +1906,15 @@ impl RepetitionInspector {
             trailing_near_dup_run(window, self.semantic.similarity_threshold);
         // A run of byte-identical calls is the BR-29 guard's business; only flag
         // it here when at least one member differs (an actual argument tweak).
-        let near_dup_run = if all_exact { 0 } else { near_dup_run };
+        // One brief for many pieces is how a stage is meant to start.
+        let spawn = crate::agents::agent::is_spawn_tool_call(tool_name);
+        let near_dup_run = if all_exact || spawn { 0 } else { near_dup_run };
         let oscillation_run = trailing_oscillation_run(window);
         let mut confirmed = near_dup_completed.to_vec();
         confirmed.push(window.last()?.clone());
         let (confirmed_near, confirmed_exact) =
             trailing_near_dup_run(&confirmed, self.semantic.similarity_threshold);
-        let confirmed_near = if confirmed_exact {
+        let confirmed_near = if confirmed_exact || spawn {
             0
         } else {
             confirmed_near.saturating_sub(1)
@@ -3574,6 +3585,83 @@ mod tests {
         assert_eq!(
             inspect_next(&warn_only, &messages, "shell", args).await[0].action,
             InspectionAction::Warn
+        );
+    }
+
+    /// A stage starts with one brief for many pieces: calls that differ in a
+    /// name are not a loop, and neither are the pieces a full queue refused when
+    /// they are started again. Any other failure of the spawn still counts, and
+    /// any other tool is judged as before.
+    #[tokio::test]
+    async fn a_stage_of_like_spawns_is_not_a_loop_and_neither_is_a_full_queue() {
+        let inspector = RepetitionInspector::staged(3, 5);
+        let spawn = "workspace__subagent";
+        let brief = "Read /w/review/brief.md. Answer in the form it gives, with pages. ".repeat(8);
+        let piece = |index: usize| {
+            let name = char::from(b'a' + index as u8);
+            serde_json::json!({ "instructions": format!("{brief}Your paper is {name}.pdf") })
+        };
+        let refusal = |kind: &str| {
+            Err(rmcp::model::ErrorData {
+                code: rmcp::model::ErrorCode::INVALID_PARAMS,
+                message: "Not started: 64 subagents are running or queued.".into(),
+                data: Some(serde_json::json!({ "kind": kind })),
+            })
+        };
+
+        // All of a stage in one message, as it is meant to start.
+        let stage = |tool: &str| -> Vec<ToolRequest> {
+            let start = |message: Message, index: usize| {
+                let call = CallToolRequestParams {
+                    task: None,
+                    meta: None,
+                    name: tool.to_string().into(),
+                    arguments: piece(index).as_object().cloned(),
+                };
+                message.with_tool_request(format!("call-{index}"), Ok(call))
+            };
+            let message = (0..24).fold(Message::assistant(), start);
+            let calls = message.content.iter();
+            calls
+                .filter_map(|call| call.as_tool_request().cloned())
+                .collect()
+        };
+        let session = crate::session::Session::default();
+        let auto = BioRouterMode::Auto;
+        let calls = stage(spawn);
+        let verdict = inspector
+            .inspect(&calls, &[], auto, &session)
+            .await
+            .unwrap();
+        assert!(verdict.is_empty(), "{verdict:?}");
+        let calls = stage("fetch");
+        let verdict = inspector
+            .inspect(&calls, &[], auto, &session)
+            .await
+            .unwrap();
+        assert!(
+            verdict
+                .iter()
+                .any(|result| result.action == InspectionAction::Warn),
+            "another tool is judged as before: {verdict:?}"
+        );
+
+        // The queue was full for twelve; the twelve are started again.
+        let mut messages = Vec::new();
+        for index in 0..12 {
+            completed_call(&mut messages, spawn, piece(index), refusal("transient"));
+        }
+        for index in 0..12 {
+            let verdict = inspect_next(&inspector, &messages, spawn, piece(index)).await;
+            assert!(verdict.is_empty(), "refused piece {index}: {verdict:?}");
+        }
+        for index in 12..18 {
+            completed_call(&mut messages, spawn, piece(index), refusal("invalid_args"));
+        }
+        let verdict = inspect_next(&inspector, &messages, spawn, piece(18)).await;
+        assert_eq!(
+            verdict[0].finding_id.as_deref(),
+            Some(FAILURE_LOOP_HARD_FINDING_ID)
         );
     }
 

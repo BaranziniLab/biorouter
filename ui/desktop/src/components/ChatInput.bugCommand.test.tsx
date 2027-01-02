@@ -285,6 +285,22 @@ describe('typing /bug', () => {
   });
 });
 
+describe('typing /multiplex', () => {
+  it('draws the chip and sends a task of two paragraphs behind the command', async () => {
+    const handleSubmit = renderComposer();
+    typeProse('/multiplex ');
+
+    expect(chip()).toHaveAttribute('data-command', 'multiplex');
+    expect(composer().placeholder).toBe('Describe the task');
+
+    typeProse('first paragraph\n\nsecond paragraph');
+    fireEvent.submit(composer().closest('form')!);
+
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalled());
+    expect(submitted(handleSubmit)).toBe('/multiplex first paragraph\n\nsecond paragraph');
+  });
+});
+
 describe('removing the chip', () => {
   it('drops the command and keeps the prose when its × is clicked', async () => {
     const handleSubmit = renderComposer({ initialValue: '/bug keep these words' });

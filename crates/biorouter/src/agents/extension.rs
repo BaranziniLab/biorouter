@@ -874,6 +874,17 @@ impl ExtensionConfig {
         .to_string()
     }
 
+    /// How many seconds one call to this extension may take, where its entry says.
+    pub fn timeout(&self) -> Option<u64> {
+        match self {
+            Self::Stdio { timeout, .. }
+            | Self::Builtin { timeout, .. }
+            | Self::StreamableHttp { timeout, .. }
+            | Self::InlinePython { timeout, .. } => *timeout,
+            Self::Sse { .. } | Self::Platform { .. } | Self::Frontend { .. } => None,
+        }
+    }
+
     /// Check if a tool should be available to the LLM
     pub fn is_tool_available(&self, tool_name: &str) -> bool {
         let available_tools = match self {

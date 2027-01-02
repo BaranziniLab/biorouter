@@ -42,7 +42,7 @@ pub enum LoopPhase {
     /// Done gate, self-critique, Stop hooks.
     ExitGates = 9,
     /// The loop is waiting for delegated children to report: after it stopped,
-    /// or inside the turn once its supervision reminders are spent.
+    /// or inside the turn when the reply ended with some still out.
     SupervisionWait = 10,
     /// Persisting what the turn leaves behind.
     Settling = 11,

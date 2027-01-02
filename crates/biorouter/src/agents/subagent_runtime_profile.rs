@@ -636,6 +636,10 @@ impl Agent {
             .lock()
             .await
             .set_rendered_system_prompt(profile.system_prompt);
+        let spawn = super::subagent_roster::read_spawn_record(&session.extension_data);
+        if let Some(effort) = spawn.and_then(|spawn| spawn.effort) {
+            self.set_reasoning_effort(&session.id, effort).await;
+        }
         self.mark_subagent_runtime_installed(&session.id).await;
         Ok(true)
     }

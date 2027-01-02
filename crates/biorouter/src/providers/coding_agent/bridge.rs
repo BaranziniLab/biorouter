@@ -4199,6 +4199,18 @@ mod tests {
             notice.contains("DISABLED"),
             "does not say its own tools are off: {notice}"
         );
+        // The warning is followed by the tool that does delegate, and only by
+        // one this grant really has.
+        let delegate = "To delegate, call `mcp__biorouter__workspace__subagent`.";
+        assert!(notice.contains(delegate), "{notice}");
+        assert!(
+            notice.contains("calls you again with their answers"),
+            "{notice}"
+        );
+        let without = issue(dummy_grant()).expect("a base URL is published");
+        let notice = crate::providers::coding_agent::native_tools_notice(Some(without.url()));
+        assert!(notice.contains("spawn_agent"), "{notice}");
+        assert!(!notice.contains("To delegate"), "{notice}");
 
         // ⚠ And once the lease drops the grant is revoked, so there is nothing
         // to name — a stale URL must not produce a confident list.

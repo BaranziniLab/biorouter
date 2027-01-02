@@ -3,7 +3,8 @@
  * The model chip of a chat on a named account ("model · Lab"), laid out by Chromium (provider
  * accounts design, "Browser"): at the narrowest composer the app ships (a 304px card in a 360px
  * pane) and at Home's narrowest (673px), a model name too long for the chip is cut with an
- * ellipsis, while the account's name after it stays whole and the chip stays on the footer line.
+ * ellipsis, while the account's name after it stays whole and the chip stays on the footer line,
+ * with the effort level and Multiplex after the model's name too.
  *
  * jsdom lays nothing out, so this bundles the REAL `ComposerFooter` and `ModelsBottomBar` with
  * esbuild (their component stylesheets included), compiles `styles/main.css` with Tailwind over
@@ -93,8 +94,14 @@ import { createRoot } from 'react-dom/client';
 import { AppTooltipProvider } from '../ui/Tooltip';
 import { ComposerFooter } from './ComposerFooter';
 import ModelsBottomBar from '../settings/models/bottom_bar/ModelsBottomBar';
+import { setReasoningEffort } from '../../store/reasoningEffort';
 import '../composer/composer.css';
 
+const words = (window as unknown as { __words: boolean }).__words;
+if (words) setReasoningEffort('draft:chip-account', 'deep');
+const skillCatalog = {
+  contexts: [{ context: { id: 'multiplex' }, entry: { name: 'multiplex', enabled: words } }],
+} as never;
 const width = (window as unknown as { __width: number }).__width;
 
 function App() {
@@ -113,6 +120,7 @@ function App() {
                 sessionId={null}
                 setView={() => {}}
                 reasoningScope="draft:chip-account"
+                skillCatalog={skillCatalog}
                 hideAlertPopover
               />
             </div>
@@ -199,7 +207,7 @@ describe('the model chip of a chat on a named account', () => {
     await browser?.close();
   }, 120_000);
 
-  async function load(width: number): Promise<Page> {
+  async function load(width: number, words: boolean): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 1000, height: 600 } });
     await tab.emulateMedia({ reducedMotion: 'reduce' });
     const errors: string[] = [];
@@ -208,7 +216,7 @@ describe('the model chip of a chat on a named account', () => {
       `<!doctype html><html style="--app-font-scale: 1">` +
         `<head><style>${page.css}</style></head>` +
         `<body style="margin:0;background:var(--background-default)"><div id="root"></div>` +
-        `<script>window.__width = ${width};</script>` +
+        `<script>window.__width = ${width}; window.__words = ${words};</script>` +
         `<script>${page.script}</script></body></html>`
     );
     await tab.waitForSelector(CHIP_ACCOUNT);
@@ -216,16 +224,17 @@ describe('the model chip of a chat on a named account', () => {
     return tab;
   }
 
-  for (const width of WIDTHS) {
-    it(`cuts the model's name before the account's at a ${width}px composer`, async () => {
+  const cases = WIDTHS.flatMap((width) => [false, true].map((words) => ({ width, words })));
+  for (const { width, words } of cases) {
+    it(`cuts the model's name before the account's at a ${width}px composer${words ? ', Deep and Multiplex on' : ''}`, async () => {
       if (!browser) return;
-      const tab = await load(width);
+      const tab = await load(width, words);
       try {
         const reading = await tab.evaluate(
           ({ chip, account }) => {
             const rect = (node: Element) => {
               const r = node.getBoundingClientRect();
-              return { left: r.left, right: r.right, width: r.width };
+              return { left: r.left, right: r.right, width: r.width, height: r.height };
             };
             const chipNode = document.querySelector(chip)!;
             const name = chipNode.querySelector('.br-picker-chip__name') as HTMLElement;
@@ -238,6 +247,7 @@ describe('the model chip of a chat on a named account', () => {
               accountText: accountNode.textContent,
               accountRect: rect(accountNode),
               accountCut: accountNode.scrollWidth > accountNode.clientWidth + 0.5,
+              nameText: name.textContent ?? '',
               nameCut: name.scrollWidth > name.clientWidth + 1,
               nameEllipsis: getComputedStyle(name).textOverflow,
               label: chipNode.getAttribute('aria-label') ?? '',
@@ -248,6 +258,8 @@ describe('the model chip of a chat on a named account', () => {
         expect(reading.composer.width).toBe(width);
         expect(reading.accountText).toBe(` · ${ACCOUNT_NAME}`);
         expect(reading.accountCut, 'the account keeps its whole name').toBe(false);
+        expect(reading.nameText.endsWith(' · Deep · Multiplex')).toBe(words);
+        expect(reading.footer.height, 'one footer line').toBeLessThan(2 * reading.chip.height);
         expect(reading.nameCut, 'the model’s name gives way first').toBe(true);
         expect(reading.nameEllipsis).toBe('ellipsis');
         expect(reading.accountRect.right, 'the account is inside the chip').toBeLessThanOrEqual(

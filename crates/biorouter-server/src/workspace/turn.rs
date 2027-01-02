@@ -1325,6 +1325,7 @@ async fn record_child_turn_end(
                 note_child_turn_stop_cause(state, session_id, cancelled)
             })
             .await,
+            stop: agent.last_turn_stop(),
         },
     );
 }
@@ -1465,12 +1466,14 @@ fn record_child_turn_outcome(
 /// stop of the turn ([`biorouter::agents::Agent::take_monitor_stop`]) and the
 /// decision markers that were already in the chat before the turn began. And
 /// why the chat that started the subagent stopped the turn, when it did
-/// ([`note_child_turn_stop_cause`]).
+/// ([`note_child_turn_stop_cause`]), and how the reply loop ended, so a turn a
+/// limit stopped does not read as completed.
 #[derive(Default)]
 struct ChildTurnDecisions {
     monitor_stop: Option<biorouter::decision::settings::MonitorStopReport>,
     earlier_turns: std::collections::HashSet<String>,
     stop_cause: Option<biorouter::agents::subagent_handle::ChildStopCause>,
+    stop: Option<biorouter::agents::turn_stop_record::TurnStopRecord>,
 }
 
 fn record_child_turn_outcome_with(
@@ -1499,7 +1502,7 @@ fn record_child_turn_outcome_with(
             "Child turn ended with an error; inspect its conversation for the classified cause",
         )
     } else {
-        biorouter::agents::SubagentResult::from_conversation(&transcript, None, true)
+        biorouter::agents::SubagentResult::from_run(&transcript, None, decisions.stop)
     };
     if cancelled {
         child_result.mark_cancelled();
@@ -1600,17 +1603,15 @@ async fn drain_delegated_work_after_forced_exit(
     agent: &biorouter::agents::Agent,
     cancel_token: &CancellationToken,
 ) -> anyhow::Result<()> {
-    while let Some(message) = agent
-        .next_native_supervision_message_after_forced_exit(session_id, Some(cancel_token.clone()))
-        .await?
-    {
-        all_messages.push(message.clone());
-        session_events::publish(
-            session_id,
-            SessionBusEvent::Agent(AgentEvent::Message(message)),
-        );
-    }
-    Ok(())
+    agent
+        .collect_delegated_work_after_forced_exit(session_id, cancel_token, |message| {
+            all_messages.push(message.clone());
+            session_events::publish(
+                session_id,
+                SessionBusEvent::Agent(AgentEvent::Message(message)),
+            );
+        })
+        .await
 }
 
 /// Settle a reply stream the runner is abandoning (a cancel, or a failed
@@ -2265,6 +2266,102 @@ mod tests {
         assert!(terminal.result.human_intervened);
     }
 
+    /// A later child turn that reached its action limit did not finish, though
+    /// the loop's closing sentence reads like an answer.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_later_child_turn_stopped_by_a_limit_reads_incomplete() {
+        use biorouter::agents::subagent_handle::{self as handles, BackgroundSubagent};
+        use biorouter::agents::subagent_result::SubagentStatus;
+
+        let state = crate::state::AppState::new().await.unwrap();
+        let work_dir = tempfile::TempDir::new().unwrap();
+        let child = state
+            .session_manager()
+            .create_session(
+                work_dir.path().to_path_buf(),
+                "later turn stopped by a limit".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap()
+            .id;
+        let agent = state.get_agent(child.clone()).await.unwrap();
+        let provider = RecordingProvider {
+            always_calls_a_tool: true,
+            ..RecordingProvider::default()
+        };
+        agent
+            .update_provider(Arc::new(provider), &child)
+            .await
+            .unwrap();
+        let handle = BackgroundSubagent::register(
+            "later-turn-limit-parent",
+            &child,
+            "delegated work",
+            CancellationToken::new(),
+        );
+        handles::begin_child_turn(&child);
+        handle.complete(biorouter::agents::SubagentResult::from_error(
+            "initial generation",
+        ));
+        assert!(handles::admit_child_turn(&child));
+
+        let mut all = Conversation::new_unvalidated([Message::user().with_text("carry on")]);
+        let stream = agent
+            .reply(
+                Message::user().with_text("carry on"),
+                biorouter::agents::SessionConfig {
+                    id: child.clone(),
+                    schedule_id: None,
+                    max_turns: Some(2),
+                    max_tool_calls: None,
+                    budget: None,
+                    retry_config: None,
+                    reasoning_effort: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let record = crate::state::TurnStopRecord::detached(true);
+        let token = CancellationToken::new();
+        let failed = drive_stream(
+            &child,
+            stream,
+            (&token, &record),
+            &mut all,
+            Some(&agent),
+            &mut Vec::new(),
+        )
+        .await;
+        assert!(!failed, "a limit is an ordinary end of the turn");
+        record_child_turn_end(
+            &state,
+            &child,
+            &agent,
+            (false, false),
+            (&all, 0),
+            &AtomicU8::new(TURN_OUTCOME_NONE),
+            Default::default(),
+        )
+        .await;
+
+        let result = handle.terminal_generation().unwrap().result;
+        assert_eq!(result.status, SubagentStatus::Incomplete, "{result:?}");
+        assert!(
+            result
+                .summary
+                .starts_with("Stopped by a limit (turn_limit) after 2 actions"),
+            "{result:?}"
+        );
+        assert!(
+            result.summary.contains("on it")
+                && !result.summary.contains("action limit for this turn"),
+            "the child's words and not the loop's: {result:?}"
+        );
+    }
+
     /// A later child turn whose last reply is a tool call written as text did
     /// not finish: nothing ran, and the loop's user-only notice says so under
     /// the reply. The parent must read `incomplete`, never `completed` with the
@@ -2875,6 +2972,8 @@ mod tests {
     #[derive(Default)]
     struct RecordingProvider {
         seen: std::sync::Mutex<Vec<Vec<String>>>,
+        /// Each answer also calls a tool that is not there, so the turn goes on.
+        always_calls_a_tool: bool,
     }
 
     #[async_trait::async_trait]
@@ -2888,12 +2987,25 @@ mod tests {
             (Message, biorouter::providers::base::ProviderUsage),
             biorouter::providers::errors::ProviderError,
         > {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(messages.iter().map(|m| m.as_concat_text()).collect());
+            let call = {
+                let mut seen = self.seen.lock().unwrap();
+                seen.push(messages.iter().map(|m| m.as_concat_text()).collect());
+                seen.len()
+            };
+            let mut answer = Message::assistant().with_text("on it");
+            if self.always_calls_a_tool {
+                answer = answer.with_tool_request(
+                    format!("call-{call}"),
+                    Ok(rmcp::model::CallToolRequestParams {
+                        name: "nothing__here".into(),
+                        arguments: None,
+                        meta: None,
+                        task: None,
+                    }),
+                );
+            }
             Ok((
-                Message::assistant().with_text("on it"),
+                answer,
                 biorouter::providers::base::ProviderUsage::new(
                     "mock-model".into(),
                     biorouter::providers::base::Usage::new(Some(1), Some(1), Some(2)),

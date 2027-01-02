@@ -1785,6 +1785,9 @@ impl Agent {
                     self.config.session_manager.as_ref(),
                     session_id,
                     &info.available_tools,
+                    (prompt_tools.iter().chain(tools)).any(|tool| {
+                        tool.name == crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED
+                    }),
                 )
                 .await?;
             attach_skill_inventory(&mut extensions_info, &inventory);

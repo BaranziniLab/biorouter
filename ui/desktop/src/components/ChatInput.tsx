@@ -36,6 +36,7 @@ import { composerCardClassName } from './composer/composerCard';
 import { mentionMenuAnchor } from './composer/mentionMenuPlacement';
 import { ComposerPlusMenu, type ComposerTrigger } from './composer/ComposerPlusMenu';
 import { QuoteFileInput } from './composer/QuoteFileInput';
+import { useSkillCatalog } from './skills/useSkillCatalog';
 import { useFieldGrowth } from './composer/useFieldGrowth';
 import { useSendMotion } from './composer/useSendMotion';
 import { useConfig } from './ConfigContext';
@@ -619,6 +620,8 @@ interface ChatInputProps {
    * the chat as the start will make it.
    */
   draftDecisionSettings?: DecisionSettings | null;
+  /** A subagent's own chat. It starts no subagents, so its model menu has no Multiplex switch. */
+  subagentChat?: boolean;
 }
 
 /** Answers need this much room beside the pane's gutters (a pane of 320px). */
@@ -672,8 +675,11 @@ export default function ChatInput({
   usageLimitNoticeKey,
   privacyBasis,
   draftDecisionSettings,
+  subagentChat = false,
 }: ChatInputProps) {
   const [anonymousReasoningDraftKey] = useState(() => crypto.randomUUID());
+  // One catalog for the `+` menu's skills and the model menu's Multiplex switch, so they agree.
+  const skillCatalog = useSkillCatalog(sessionId);
   // A new chat's unsent message, as its tab last held it. Read ONCE, in the
   // first render, and used to seed state rather than applied by an effect: an
   // effect would run after a first render showing an empty box, and after the
@@ -2810,7 +2816,8 @@ export default function ChatInput({
 
   /** Cmd/Ctrl+Enter while a turn runs: steer with whatever is in the composer. */
   const handleSteerFromComposer = useCallback((): boolean => {
-    if (!canSteer) return false;
+    // A steer reaches the model as plain words, so a command waits for its own turn.
+    if (!canSteer || composerCommand) return false;
     const text = displayValue.trim();
     if (!text || pastedImages.length > 0 || allDroppedFiles.length > 0) {
       return false;
@@ -2824,6 +2831,7 @@ export default function ChatInput({
     return true;
   }, [
     canSteer,
+    composerCommand,
     displayValue,
     pastedImages.length,
     allDroppedFiles.length,
@@ -3933,9 +3941,12 @@ export default function ChatInput({
         {/* The steer chord, named only while a turn is running and plain Enter
             would queue this message instead. The tooltip's own ink: muted ink
             on the inverse ground is too faint to read. */}
-        {canSteer && !waitingAsk && !isAnyImageLoading && !isAnyDroppedFileLoading && steerKey && (
-          <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>
-        )}
+        {canSteer &&
+          !composerCommand &&
+          !waitingAsk &&
+          !isAnyImageLoading &&
+          !isAnyDroppedFileLoading &&
+          steerKey && <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>}
       </TooltipContent>
     </Tooltip>
   );
@@ -4157,6 +4168,7 @@ export default function ChatInput({
             <span className="br-composer-row__slot">
               <ComposerPlusMenu
                 sessionId={sessionId}
+                skillCatalog={skillCatalog}
                 privacyTier={sessionPrivacyTier}
                 handOffKey={handOffKey}
                 onAttachFiles={attachPickedFiles}
@@ -4269,6 +4281,7 @@ export default function ChatInput({
                   ? sessionReasoningScope(sessionId)
                   : draftReasoningScope(reasoningDraftKey ?? draftKey ?? anonymousReasoningDraftKey)
               }
+              skillCatalog={subagentChat ? undefined : skillCatalog}
               effectiveModel={effectiveModel}
               privacyTier={sessionPrivacyTier}
               privacyBasis={privacyBasis}

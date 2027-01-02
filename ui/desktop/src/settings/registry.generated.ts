@@ -270,6 +270,7 @@ export const SETTING_IDS = [
   'contexts.develop_biorouter',
   'contexts.develop_biorouter_extension',
   'contexts.develop_biorouter_skill',
+  'contexts.multiplex',
   'contexts.knowledge_bases',
   'contexts.auto_compaction',
   'app_sdk.pii_guardrail',
@@ -1559,6 +1560,17 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     store: {
       kind: 'config',
       key: 'context_develop_biorouter_skill',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    section: 'contexts',
+  },
+  'contexts.multiplex': {
+    area: 'contexts',
+    label: 'Multiplex',
+    class: 'V',
+    store: {
+      kind: 'config',
+      key: 'context_multiplex',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'contexts',
@@ -3672,6 +3684,7 @@ const CONFIG_KEY_SETTINGS: Readonly<Record<string, SettingId>> = {
   context_develop_biorouter: 'contexts.develop_biorouter',
   context_develop_biorouter_extension: 'contexts.develop_biorouter_extension',
   context_develop_biorouter_skill: 'contexts.develop_biorouter_skill',
+  context_multiplex: 'contexts.multiplex',
   context_knowledge_bases: 'contexts.knowledge_bases',
   BIOROUTER_AUTO_COMPACT_THRESHOLD: 'contexts.auto_compaction',
   brsdk_pii_guardrail: 'app_sdk.pii_guardrail',

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ComposerPlusMenu } from './ComposerPlusMenu';
 import { TOOLS_COPY } from '../bottom_menu/copy';
 import type { KnowledgePicker } from '../bottom_menu/BottomMenuKnowledgeSelection';
+import type { SkillCatalogState } from '../skills/useSkillCatalog';
 
 /**
  * rq2-107 (K-23). A draft "New chat" tab hands its composer the session id `''`:
@@ -55,6 +56,7 @@ async function knowledgeListFor(sessionId: string | null) {
   const view = render(
     <ComposerPlusMenu
       sessionId={sessionId}
+      skillCatalog={{} as SkillCatalogState}
       onAttachFiles={vi.fn()}
       onQuoteFile={vi.fn()}
       onInsertTrigger={vi.fn()}

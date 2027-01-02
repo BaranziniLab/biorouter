@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import MarkdownContent from '../MarkdownContent';
 import { ToolContentPreview } from '../ToolContentPreview';
 import { TranscriptRow, TranscriptRowSection } from '../TranscriptRow';
@@ -142,8 +143,9 @@ export function SubagentResultRow({
   return (
     // `biorouter-message-tool` is the tool rows' own wrapper: the same entrance
     // when it arrives live, and the same room left for an answer's floating
-    // actions when one sits right under it (`message-meta.css`).
-    <div className="biorouter-message-tool">
+    // actions when one sits right under it (`message-meta.css`). Full width, or
+    // that room comes out of the label.
+    <div className="biorouter-message-tool w-full min-w-0">
       <TranscriptRow
         icon={SUBAGENT_GLYPH.Icon}
         glyph={SUBAGENT_GLYPH.kind}
@@ -153,6 +155,27 @@ export function SubagentResultRow({
         data-testid="subagent-result-row"
       >
         {sections.length > 0 ? sections : undefined}
+      </TranscriptRow>
+    </div>
+  );
+}
+
+/**
+ * `12 subagents finished ›`: one line for a run of finished subagents, opening onto their own rows
+ * (`foldSubagentResults` decides the run). Its body has `ExploredRow`'s shape, for the same reason.
+ */
+export function SubagentResultsFold({ count, children }: { count: number; children: ReactNode }) {
+  return (
+    <div className="biorouter-message-tool">
+      <TranscriptRow
+        icon={SUBAGENT_GLYPH.Icon}
+        glyph={SUBAGENT_GLYPH.kind}
+        label={copy.finishedMany(count)}
+        body="plain"
+        triggerClassName="br-tool-disclosure"
+        data-testid="subagent-results-fold"
+      >
+        <div className="flex min-w-0 flex-col gap-0.5">{children}</div>
       </TranscriptRow>
     </div>
   );

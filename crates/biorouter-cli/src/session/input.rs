@@ -571,6 +571,10 @@ const HELP_ROWS: &[(&str, &str)] = &[
         "Set how hard the model thinks (no argument shows it)",
     ),
     (
+        "/multiplex <task>",
+        "Split a large task among subagents that work in stages",
+    ),
+    (
         "/bug [description]",
         "Report a Biorouter bug: investigate, draft, you approve the text",
     ),

@@ -138,14 +138,15 @@ pub mod self_critique;
 pub mod stall;
 pub mod structured_output;
 pub mod subagent_execution_tool;
-// BR-40: the async half — a background `subagent` call returns a handle the
-// parent waits on with `workspace_watch`, instead of blocking the turn.
+// BR-40: the async half. A `subagent` call returns at once, and the reply loop
+// waits for the handle when the parent ends its reply.
 pub mod subagent_handle;
 pub mod subagent_handler;
 pub mod subagent_presets;
 pub mod subagent_result;
 pub mod subagent_roster;
 pub(crate) mod subagent_runtime_profile;
+mod subagent_stage;
 mod subagent_task_config;
 pub mod subagent_tool;
 pub(crate) mod todo_extension;

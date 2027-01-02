@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 import type { UserAttachment } from '../types/message';
 import { ResourceRefText } from './ResourceRefChip';
 import { joinComposerText, splitComposerText } from '../utils/composerRefs';
+import { splitSentCommand } from '../utils/composerCommand';
 import { shortcutAria, shortcutText } from '../shortcuts/format';
 import { shortcutSurface, shortcutSystem } from '../shortcuts/platform';
 import { shortcut } from '../shortcuts/registry';
@@ -52,14 +53,16 @@ interface QueuedMessage {
  * Is this message eligible for a soft interrupt?
  *
  * A soft interrupt is plain text: a message with attachments still has to wait
- * for the turn to end (or stop it). Exported because `ChatInput`'s
+ * for the turn to end (or stop it), and so does a command, which would reach the
+ * model as words. Exported because `ChatInput`'s
  * Cmd/Ctrl+Enter fallback steers the front of the queue, and a shortcut that
  * re-derived eligibility would drift from the button it mirrors: the two must
  * ask ONE question. The caller supplies the other half, whether steering is
  * available at all (`onSteerMessage` here, `canSteer` there).
  */
-export const canSteerMessage = (message: Pick<QueuedMessage, 'attachments'>): boolean =>
-  !message.attachments?.length;
+export const canSteerMessage = (
+  message: Pick<QueuedMessage, 'attachments'> & { content?: string }
+): boolean => !message.attachments?.length && !splitSentCommand(message.content ?? '').command;
 
 interface MessageQueueProps {
   queuedMessages: QueuedMessage[];

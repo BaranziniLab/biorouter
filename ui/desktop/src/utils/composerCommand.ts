@@ -1,5 +1,5 @@
 /**
- * Slash commands the composer draws as a chip instead of as text (`/bug`).
+ * Slash commands the composer draws as a chip instead of as text (`/bug`, `/multiplex`).
  *
  * ## The wire format does not change
  *
@@ -40,18 +40,26 @@ export interface ChipCommandDef {
  */
 export const CHIP_COMMANDS = {
   bug: COMPOSER_COPY.chipCommands.bug,
+  multiplex: COMPOSER_COPY.chipCommands.multiplex,
 } as const satisfies Record<string, ChipCommandDef>;
 
 export type ChipCommand = keyof typeof CHIP_COMMANDS;
 
 const CHIP_COMMAND_NAMES = Object.keys(CHIP_COMMANDS) as ChipCommand[];
 
-/** Whether `name` (no leading `/`) is a chip command. Case-sensitive, as the daemon is. */
+/** Whether `name` (no leading `/`) is a chip command. */
 export const isChipCommand = (name: string): name is ChipCommand =>
   Object.prototype.hasOwnProperty.call(CHIP_COMMANDS, name);
 
 /** `/bug`: the command as typed. */
 export const commandToken = (command: ChipCommand): string => `/${command}`;
+
+/** Whether `text` starts with the command word, in the letter case the daemon takes. */
+function startsWithCommand(text: string, command: ChipCommand): boolean {
+  const token = commandToken(command);
+  const start = text.slice(0, token.length);
+  return start === token || (command === 'multiplex' && start.toLowerCase() === token);
+}
 
 export interface LeadingCommand {
   /** The chip command the body starts with, or `null`. */
@@ -63,8 +71,10 @@ export interface LeadingCommand {
 /** Split a composer body into the chip command it starts with and the prose after it. */
 export function splitLeadingCommand(body: string): LeadingCommand {
   for (const command of CHIP_COMMAND_NAMES) {
-    const prefix = `${commandToken(command)} `;
-    if (body.startsWith(prefix)) return { command, prose: body.slice(prefix.length) };
+    const end = commandToken(command).length;
+    if (startsWithCommand(body, command) && body[end] === ' ') {
+      return { command, prose: body.slice(end + 1) };
+    }
   }
   return { command: null, prose: body };
 }
@@ -100,10 +110,8 @@ export interface SentCommand {
  */
 export function splitSentCommand(text: string): SentCommand {
   for (const command of CHIP_COMMAND_NAMES) {
-    const token = commandToken(command);
-    if (text === token || (text.startsWith(token) && /\s/.test(text[token.length]))) {
-      return { command, rest: text.slice(token.length) };
-    }
+    const rest = text.slice(commandToken(command).length);
+    if (startsWithCommand(text, command) && /^(\s|$)/.test(rest)) return { command, rest };
   }
   return { command: null, rest: text };
 }

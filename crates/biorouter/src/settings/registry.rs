@@ -922,7 +922,7 @@ pub enum KeysSource {
     Tools,
     /// The registry's built-in capability keys.
     Capabilities,
-    /// The nine context ids.
+    /// The context ids.
     Contexts,
 }
 

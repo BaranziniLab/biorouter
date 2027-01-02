@@ -885,6 +885,9 @@ pub fn home_environment(home: &Path) -> BTreeMap<&'static str, PathBuf> {
     env.insert("XDG_STATE_HOME", home.join(".local").join("state"));
     env.insert("XDG_CACHE_HOME", home.join(".cache"));
     env.insert("BIOROUTER_DISABLE_KEYRING", PathBuf::from("true"));
+    // No decision model, whatever this machine's own Ollama has pulled: with one, the spawn
+    // tool also offers `monitors`. Port 9 answers nobody.
+    env.insert("OLLAMA_HOST", PathBuf::from("http://127.0.0.1:9"));
     if cfg!(unix) {
         env.insert("SHELL", PathBuf::from("/bin/bash"));
     }

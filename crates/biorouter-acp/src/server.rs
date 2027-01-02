@@ -1043,9 +1043,12 @@ impl BioRouterAcpAgent {
             MessageContent::Text(text) if message.is_user_visible() => {
                 let chunk =
                     ContentChunk::new(ContentBlock::Text(TextContent::new(text.text.clone())));
-                send(match message.role {
-                    Role::User => SessionUpdate::UserMessageChunk(chunk),
-                    Role::Assistant => SessionUpdate::AgentMessageChunk(chunk),
+                // A subagent's result is JSON for the model.
+                let result = biorouter::agents::subagent_result::result_line(message);
+                send(match (message.role.clone(), result) {
+                    (_, Some(result)) => crate::turn_end::line(&result),
+                    (Role::User, None) => SessionUpdate::UserMessageChunk(chunk),
+                    (Role::Assistant, None) => SessionUpdate::AgentMessageChunk(chunk),
                 })?;
             }
             MessageContent::ToolRequest(tool_request) if message.is_user_visible() => {

@@ -46,6 +46,7 @@ pub(crate) const SLASH_COMMANDS: &[&str] = &[
     "/mode",
     // After `/mode`, so `/m` and `/mo` still ghost to it.
     "/model",
+    "/multiplex",
     "/plan",
     "/endplan",
     "/workflow",

@@ -161,8 +161,11 @@ export const transcriptCopy = {
     },
     /** A result that could not be read still ended. */
     ended: 'Subagent finished',
+    /** The one row of a run of finished subagents. */
+    finishedMany: (count: number) => `${count} subagents finished`,
     label: (outcome: string, title: string | null) => (title ? `${outcome}: ${title}` : outcome),
     summary: 'Summary',
+    shortened: "Shortened here. The whole answer is in the subagent's chat.",
     error: 'Error',
     question: 'Question',
     files: 'Files changed',

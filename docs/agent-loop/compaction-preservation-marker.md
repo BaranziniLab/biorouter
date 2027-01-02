@@ -5,8 +5,7 @@
 > that budget is exceeded. Read it with
 > [Conversation writeback freshness](conversation-writeback-freshness.md): the two are the
 > two halves of one guarantee, and each is useless alone.
-> **Status:** Current. The mechanism ships; nothing sets the marker yet — BR-71's
-> `workspace_send_prompt { mode: "note" }` is the first consumer and is unbuilt.
+> **Status:** Current.
 > **Audience:** developers touching compaction, the session store, or any feature that
 > promises a message will reach the model.
 
@@ -95,7 +94,7 @@ recurs on every compaction for the life of the session.
 A pin is not honoured on a message carrying `tool_request` or `tool_response` content. A
 request and its response are one unit to every provider; exempting one half from a
 summarization that hides the other hands the provider a dangling call. Pinning is for
-standalone messages, which is exactly the shape of the intended consumer.
+standalone messages, which is what the two features that use it write.
 
 An already agent-invisible message is not eligible either. A pin means "do not summarize
 this away", not "resurrect this" — otherwise a pin would undo `/compact`'s own hiding on the
@@ -175,17 +174,14 @@ Two properties the suite is built around, and which a change here must keep:
   `a_pinned_message_is_not_also_summarized` was caught asserting on a mock's canned summary
   body instead of on the summarizer's actual payload.
 
-## The first consumer
+## What sets the marker
 
-Nothing sets the marker, deliberately. BR-71's `workspace_send_prompt { mode: "note" }`
-([#30](https://github.com/BaranziniLab/biorouter/issues/30)) is the first: it appends a note
-to another session's conversation and returns success, so it needs to be able to promise the
-note reaches the model wherever that conversation has got to. It attaches at
-`Message::pinned()`, which documents itself as the attachment point.
+Two features do, each with `Message::pinned()`. There is no control for it in any interface.
 
-Shipping the mechanism without a user-facing way to set it is intentional. A marker with no
-producer cannot regress anything, and the alternative — inventing a way to pin messages
-before the feature that needs it exists — would fix the shape of the API around a guess.
+| Feature | The message | Why it must stay |
+|---|---|---|
+| `workspace_send_prompt { mode: "note" }` (`workspace_extension.rs`) | The note added to another chat | The tool reports success, so the note has to reach that chat's model whenever it next runs |
+| [`/multiplex`](multiplex.md) (`execute_commands.rs`) | The steps and the task, stored for the model beside the typed line | A long run compacts, and the model still needs both |
 
 ## Related documentation
 

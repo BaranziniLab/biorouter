@@ -438,15 +438,8 @@ async fn a_default_worker_that_cannot_start_falls_back() {
 }
 
 #[test]
-fn the_tool_description_says_which_model_an_unnamed_subagent_uses() {
+fn the_schema_says_which_model_an_unnamed_subagent_uses() {
     let tool = create_subagent_tool(&[]);
-    let description = tool.description.as_deref().unwrap();
-    assert!(
-        description.contains(
-            "Without settings.provider or settings.model, it uses the default worker or this chat's model."
-        ),
-        "{description}"
-    );
     let provider = tool.input_schema["properties"]["settings"]["properties"]["provider"]
         ["description"]
         .as_str()

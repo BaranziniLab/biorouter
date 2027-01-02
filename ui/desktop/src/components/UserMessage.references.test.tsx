@@ -138,6 +138,12 @@ describe('a sent /bug message', () => {
     expect(screen.queryByRole('button', { name: /^remove/i })).not.toBeInTheDocument();
   });
 
+  it('draws /multiplex as a chip too', () => {
+    render(<UserMessage message={userMessage('/multiplex check the tables')} />);
+    expect(screen.getByText('Multiplex')).toBeInTheDocument();
+    expect(screen.queryByText(/^\/multiplex/)).not.toBeInTheDocument();
+  });
+
   it('draws a bare /bug, sent with no prose, as the chip alone', () => {
     render(<UserMessage message={userMessage('/bug')} />);
 
