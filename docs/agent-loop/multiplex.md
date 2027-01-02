@@ -18,7 +18,7 @@ It is off, and starts only when you ask for it:
 
 - **Ask for it in words**, such as "use Multiplex for this". The model then loads the steps, which needs the Skills capability. The command works without it.
 
-However large a task is, no model starts Multiplex by itself. That holds for every model, so a chat behaves the same whichever one it uses.
+Every model is told not to start Multiplex by itself, however large a task is, so a chat behaves the same whichever model it uses.
 
 **Switch it on** to have the model use it for large tasks without being asked. The switch is under **Effort** in the composer's model menu. It holds for that chat. A new chat starts with it off, unless Settings has it on. The same switch is under Built-in contexts in the composer's Skills list. Before the first message that list sets the default instead, as **Settings → Advanced → Contexts** does: it holds for every chat that has not set its own. While it is on, the steps go to the model beside your message, and it still does small tasks directly.
 
@@ -42,7 +42,7 @@ With the command, the steps and your task go to the model in one message, with a
    ends your work.
    ```
 
-5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each run gets further and at most five times, and has other subagents check the result. Then it starts the next stage, or answers.
+5. The model goes on in the same turn. It compares the answers with its list, starts a piece again that failed or came back undone, for as long as each run gets further and up to five runs, and has other subagents check the result. Then it starts the next stage, or answers.
 
 Steps 1, 2 and 5 are what Multiplex asks of the model. The rest Biorouter does for every subagent, with or without Multiplex: it waits after the reply, adds each answer, and counts what is missing. It also refuses a call whose work would be lost, such as one with a field that does not exist. When a coding agent ends its reply on a call it only wrote as text, Biorouter tells it that nothing ran.
 
@@ -83,7 +83,7 @@ Multiplex needs no [decision model](decision-models.md): other subagents do the 
 
 ## What was measured
 
-Ten scored tasks ran on Claude Haiku 5.5, Claude Sonnet 5.6, GPT-6 Luna and GPT-6.2 Sol, on December 31, 2026 and January 1, 2027. Each ran on the program before this design, on the program with it, and on that program with `/multiplex`. Points are the mean of the four models, with one to three runs per model and task. The prompts of all but one task ask for subagents in words.
+Ten scored tasks ran on Claude Haiku 5.5, Claude Sonnet 5.6, GPT-6 Luna and GPT-6.2 Sol, on December 31, 2026 and January 1, 2027: on the program before this design, with it, and with `/multiplex`. Points are the mean of the four models, with one to three runs per model and task, and up to six for Sol in the last row. The prompts of all but one task ask for subagents in words.
 
 | Task | Before | With this design | With `/multiplex` |
 |---|---|---|---|
@@ -94,13 +94,13 @@ Ten scored tasks ran on Claude Haiku 5.5, Claude Sonnet 5.6, GPT-6 Luna and GPT-
 | A task that needs no subagents (12) | 11.5 | 12.0 | 12.0 |
 | Five chains of slow steps (5) | 5.0, two models | 5.0 | 5.0 |
 
-- **The gain is in the subagents themselves.** In the small tasks a parent looked at its running subagents 27 times before, and 4 times now.
-- **`/multiplex` did not score better than subagents asked for in words.** All these tasks fit into one chat. Work that lasts for hours was not measured.
-- **It costs time.** The small tasks took 16.6 minutes together instead of 13.0, with 48 subagents instead of 30. The task that needs no subagents took 5.0 minutes instead of 1.4. So do not use it for small work.
-- **It keeps the main chat smaller on large tasks.** With the 35 reports the main chat read 929,000 tokens instead of 1,079,000, and 513,000 instead of 629,000 in the audit.
-- **Small models vary.** With `/multiplex`, Luna got 208, 166 and 210 of 210 points for the reports, and Haiku 196, 193 and 210.
+- **The points show no clear difference.** The 192.5 comes from one Luna run that wrote no file, and the seven other runs of that cell scored 210. All these tasks fit into one chat. Work that lasts for hours, which Multiplex is for, was not measured.
+- **A parent watches less.** In the small tasks it looked at its running subagents 27 times before, 4 times with this design, and hardly ever with `/multiplex`.
+- **It takes longer.** The small tasks took 10.0 minutes together before, 13.0 with this design and 17.4 with `/multiplex`, with 24, 30 and 49 subagents. The task that needs no subagents took 1.4 minutes, and 5.0 with `/multiplex`. So do not use it for small work. The load of the computer varied, so the minutes are rough.
+- **The main chat is not always smaller.** With `/multiplex` it read 929,000 tokens instead of 1,079,000 for the reports and 513,000 instead of 629,000 in the audit, but 1,045,000 instead of 769,000 with the pieces too long for one subagent.
+- **Small models vary.** With `/multiplex`, Luna got 208, 166 and 210 of 210 points for the reports, and Haiku 196, 193 and 210. With the pieces too long for one subagent, Luna also made up numbers, more often than without it.
 
-The steps lost one sentence after these runs, which asked to keep dependent steps in one piece. With it, Sol finished all five chains in 6 of 11 runs over several drafts of the steps, and without it in 5 of 6. Both are few runs. The last row was measured without it, the others with it. Two runs that a provider's usage limit cut off are left out. No Gemini model was tried.
+The runs used several builds of this design. After them the steps lost one sentence, which asked to keep dependent steps in one piece. With it, Sol finished all five chains in 6 of 11 runs with `/multiplex`, and without it in 5 of 6. Both are few runs. In the last column, only the chains ran on the final steps. Haiku and Sonnet then repeated two tasks on them with `/multiplex`, two runs each: 210 of 210 in all four runs for the reports, and 12, 12, 12 and 9 of 12 for the pieces too long for one subagent. Two runs that a provider's usage limit cut off are left out. No Gemini model was tried.
 
 ## What was left out on purpose
 
