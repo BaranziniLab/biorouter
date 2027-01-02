@@ -19,7 +19,7 @@ Do the task in stages, with one `subagent` per piece, even where you could do it
 
 ## Pieces and briefs
 
-- Cut by file, item, question, source, period or point of view, whichever leaves the pieces independent. What builds on a piece belongs in a later stage. Steps that each need the one before stay in one piece.
+- Cut by file, item, question, source, period or point of view, whichever leaves the pieces independent. What builds on a piece belongs in a later stage.
 - Make a piece as large as one subagent can finish in about 25 steps, such as opening a few files or running one command. Group small items.
 - Ask for what each statement rests on (the page, line or file) and for what could not be done.
 - No subagent sees another's answer. Have long results saved to one file per piece, name those files in the next stage's briefs, and join them with a command, never by retyping.
