@@ -81,6 +81,27 @@ Multiplex needs no [decision model](decision-models.md): other subagents do the 
 - A whole run has no time limit. The limit on silence is longer when an extension or a coding agent allows longer calls. There is none when approval cards wait for ever (`BIOROUTER_CONFIRMATION_TIMEOUT_SECS=0`), or for a model on this computer, which may serve one chat at a time.
 - A call past 64 is refused before anything starts, and the refusal says what to do. To allow more, raise both `BIOROUTER_SUBAGENT_MAX_INFLIGHT` and `BIOROUTER_SUBAGENT_MAX_PENDING`: a subagent that finds the queue full ends as an error.
 
+## What was measured
+
+Ten scored tasks ran on Claude Haiku 5.5, Claude Sonnet 5.6, GPT-6 Luna and GPT-6.2 Sol, on December 31, 2026 and January 1, 2027. Each ran on the program before this design, on the program with it, and on that program with `/multiplex`. Points are the mean of the four models, with one to three runs per model and task. The prompts of all but one task ask for subagents in words.
+
+| Task | Before | With this design | With `/multiplex` |
+|---|---|---|---|
+| Five small tasks: code, analysis, literature, curation, logs (56 points) | 55.7 | 55.9 | 55.1 |
+| Six values and their sentences from 35 reports (210) | 192.5 | 207.3 | 203.6 |
+| An audit of many small files (14) | 12.9 | 13.2 | 13.2 |
+| Pieces too long for one subagent's limit (12) | 10.5 | 10.2 | 10.3 |
+| A task that needs no subagents (12) | 11.5 | 12.0 | 12.0 |
+| Five chains of slow steps (5) | 5.0, two models | 5.0 | 5.0 |
+
+- **The gain is in the subagents themselves.** In the small tasks a parent looked at its running subagents 27 times before, and 4 times now.
+- **`/multiplex` did not score better than subagents asked for in words.** All these tasks fit into one chat. Work that lasts for hours was not measured.
+- **It costs time.** The small tasks took 16.6 minutes together instead of 13.0, with 48 subagents instead of 30. The task that needs no subagents took 5.0 minutes instead of 1.4. So do not use it for small work.
+- **It keeps the main chat smaller on large tasks.** With the 35 reports the main chat read 929,000 tokens instead of 1,079,000, and 513,000 instead of 629,000 in the audit.
+- **Small models vary.** With `/multiplex`, Luna got 208, 166 and 210 of 210 points for the reports, and Haiku 196, 193 and 210.
+
+The steps lost one sentence after these runs, which asked to keep dependent steps in one piece. With it, Sol finished all five chains in 6 of 11 runs over several drafts of the steps, and without it in 5 of 6. Both are few runs. The last row was measured without it, the others with it. Two runs that a provider's usage limit cut off are left out. No Gemini model was tried.
+
 ## What was left out on purpose
 
 - **A list of tasks in one call, a declared stage, a check field.** One message starts all pieces. A stage is whatever is out when the reply ends, and a check is one more stage.
